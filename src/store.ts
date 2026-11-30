@@ -14,7 +14,7 @@ import { FieldPatch, applyPatch, applyDetailPatch, patchTarget, normalizeModel, 
 import { promoteIndex, promoteIndexIfReady, promoteDetail, demoteIndex, demoteDetail, acceptDetail, acceptDoneEntry, moveEntry, MoveOutcome } from './gates';
 import { isEmptyOrMissing, planSync, SyncPlan } from './sync';
 import { Mutex } from './serialize';
-import { stripAttachmentLink, unreferencedAttachments } from './attachments';
+import { attachRoute, stripAttachmentLink, unreferencedAttachments } from './attachments';
 import { parseRegistry, serializeRegistry, registryEntries, registryUnparsedCount, applyTagColor } from './tags';
 
 export type SaveOutcome = { status: 'applied' | 'conflict' | 'notfound' | 'error' | 'unsupported'; message?: string };
@@ -256,6 +256,7 @@ export class Store {
         problem: detail.problem,
         description: detail.description,
         goals: detail.goals,
+        approach: detail.approach,
         delivered: detail.delivered,
         tags: detail.tags,
       });
@@ -309,20 +310,23 @@ export class Store {
   }
 
   // Stage an attachment's bytes under .loopboard/cache/<id>/ (any file type, size-capped only —
-  // t-058e; ephemeral, cleared on acceptance — see clearAttachments). No task-file grammar
-  // change; a returned markdown link reuses the existing description-link rendering.
-  // `appendToDescription`: true (default) appends the link to the task's Description directly —
-  // used when the caller has no specific field open (whole-card drop, or a brand-new draft).
-  // false only stages the bytes and returns the path/link, leaving the caller (a description or
-  // answer field already open in the webview) to fold it into that field's own value and persist
-  // it via the normal field-patch path, so field-scoped inserts land in the right place.
-  async stageAttachment(taskId: string, filename: string, bytes: Uint8Array, maxBytes = DEFAULT_MAX_ATTACHMENT_BYTES, appendToDescription = true): Promise<AttachOutcome> {
+  // t-058e; ephemeral, cleared on acceptance, see clearAttachments). `appendToDraft` false (a
+  // field-scoped stage: draft text, answer or feedback editor, New Story composer) only stages and
+  // returns the path; the caller folds the link into its own field and saves it. true (an
+  // unscoped card drop) appends the link to a DRAFT's text; for a groomed task it is refused
+  // before anything is written (t-24da, `attachRoute`): the board never writes the Description.
+  async stageAttachment(taskId: string, filename: string, bytes: Uint8Array, maxBytes = DEFAULT_MAX_ATTACHMENT_BYTES, appendToDraft = true): Promise<AttachOutcome> {
     if (bytes.byteLength > maxBytes) {
       return { status: 'error', message: `Attachment is too large (max ${Math.round(maxBytes / (1024 * 1024))}MB).` };
     }
     const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
     const entry = doc.entries.find((e) => e.id === taskId);
     if (!entry) return { status: 'notfound' };
+    const route = attachRoute(entry.isDraft, !appendToDraft);
+    if (route === 'refuse') {
+      this.debugLog('info', 'attach-refused', `${taskId} -> ${filename}: unscoped attach on a groomed task, nothing staged`);
+      return { status: 'error', message: 'A file for a groomed story goes into its feedback composer. Reload the board and drop it again.' };
+    }
 
     const taskCacheDir = this.taskCacheDir(taskId);
     await vscode.workspace.fs.createDirectory(taskCacheDir);
@@ -330,29 +334,15 @@ export class Store {
     await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(taskCacheDir, safeName), bytes);
     const relPath = `.loopboard/cache/${taskId}/${safeName}`;
     this.debugLog('verbose', 'attach', `${taskId} -> ${relPath} (${bytes.byteLength}b)`);
-    if (!appendToDescription) return { status: 'applied', path: relPath };
+    if (route === 'field') return { status: 'applied', path: relPath };
 
     // Drafts (t-att1 rework): the raw draft text IS the story the groomer structures, so the
     // link must land there — a link only in the task-file Description never shows in the text
     // and can be lost when grooming rewrites ## Description. Append to the index title instead,
     // as `[name](path)` (image name, then the path in brackets).
-    if (entry.isDraft) {
-      entry.title = `${entry.title} [${safeName}](${relPath})`;
-      await this.atomicWrite(this.todoUri, serializeTodo(doc));
-      return { status: 'applied', path: relPath, title: entry.title };
-    }
-
-    const detailText = await this.readFile(this.taskUri(entry.id));
-    const detail = detailText === undefined ? emptyDetail() : parseTaskFile(detailText);
-    const link = `[${safeName}](${relPath})`;
-    detail.description = detail.description ? `${detail.description}\n\n${link}` : link;
-    await this.ensureTasksDir();
-    // ONE file per save (non-negotiable 4): the description lives in the task file, and with the
-    // `rev:` marker gone (t-f1b0) nothing in the index needs touching for a detail-only change.
-    await this.atomicWrite(this.taskUri(entry.id), serializeTaskFile(detail, entry.title, entry.id));
-    // Return the task's new Description so the webview can mirror it verbatim — the store stays
-    // the single owner of the append format.
-    return { status: 'applied', path: relPath, description: detail.description };
+    entry.title = `${entry.title} [${safeName}](${relPath})`;
+    await this.atomicWrite(this.todoUri, serializeTodo(doc));
+    return { status: 'applied', path: relPath, title: entry.title };
   }
 
   // Rewrite a fresh draft's pending-attachment placeholders (t-att1 rework: the composer inserts
@@ -413,11 +403,13 @@ export class Store {
     }
   }
 
-  // Remove ONE staged attachment (t-att1 rework: the attachments area's × on a card): delete the
-  // file under .loopboard/cache/<id>/ and strip its markdown link(s) from the task's Description.
-  // The path must point inside this task's own cache dir (no separators/.. in the filename). The
-  // store owns both the delete and the link removal so the webview and disk can't diverge; the
-  // returned description lets the webview mirror the result verbatim (same as stageAttachment).
+  // Remove ONE staged attachment: a draft chip's × or a feedback chip's × (t-ae10). The path must
+  // point inside this task's own cache dir (no separators/.. in the filename). The store owns
+  // both the delete and the link removal so the webview and disk can't diverge; the returned
+  // title/feedback let the webview mirror the result verbatim. A DRAFT: delete the file, strip
+  // the link from the draft text and the Description. A groomed task (t-24da): strip the link
+  // from its `feedback:` lines only, never touch the task file, and delete the cached file only
+  // when nothing else of the task (the Description included) still links it.
   async removeAttachment(taskId: string, relPath: string): Promise<AttachOutcome> {
     const prefix = `.loopboard/cache/${taskId}/`;
     const name = relPath.startsWith(prefix) ? relPath.slice(prefix.length) : '';
@@ -428,6 +420,17 @@ export class Store {
       const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
       const entry = doc.entries.find((e) => e.id === taskId);
       if (!entry) return { status: 'notfound' as const };
+      if (!entry.isDraft) {
+        const removed = entry.feedback.filter((f) => stripAttachmentLink(f, relPath) !== f).join('\n');
+        if (removed) {
+          entry.feedback = entry.feedback.map((f) => stripAttachmentLink(f, relPath)).filter((f) => f.length > 0);
+          await this.atomicWrite(this.todoUri, serializeTodo(doc));
+          this.debugLog('verbose', 'detach-feedback', `${taskId} -> stripped ${relPath} from feedback`);
+          await this.deleteUnreferencedAttachments(entry, removed);
+        }
+        this.debugLog('verbose', 'detach', `${taskId} -> ${relPath}${removed ? '' : ' (no feedback line links it, nothing changed)'}`);
+        return { status: 'applied' as const, title: entry.title, feedback: entry.feedback };
+      }
       try {
         await vscode.workspace.fs.delete(vscode.Uri.joinPath(this.taskCacheDir(taskId), name));
       } catch {

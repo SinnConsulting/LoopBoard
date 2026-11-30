@@ -7,10 +7,11 @@
 // is admitted, and each editor gains one clean-close range; its own pins live in
 // test/board-clean-close.test.js.
 //
-// The five card editors with a Save button: the title (renderCard's commitTitle), the DRAFT text
-// (renderDraft's commitDraft — not the New-story composer's own commitDraft), the three story
-// sections (renderDetailSection's commitSection), the answer rows (renderQuestions' commitAnswer)
-// and the feedback composer (renderFeedbackComposer's commitFeedback).
+// The four card editors with a Save button: the title (renderCard's commitTitle), the DRAFT text
+// (renderDraft's commitDraft, not the New-story composer's own commitDraft), the answer rows
+// (renderQuestions' commitAnswer) and the feedback composer (renderFeedbackComposer's
+// commitFeedback). The story-section editor (renderDetailSection's commitSection) is gone: the
+// groomed story is read-only on the board (t-24da, human decision).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -38,7 +39,6 @@ const fn = (name) => block(src, 'function ' + name + '(').text;
 const EDITORS = [
   { fn: 'renderCard', commit: 'commitTitle' },
   { fn: 'renderDraft', commit: 'commitDraft' },
-  { fn: 'renderDetailSection', commit: 'commitSection' },
   { fn: 'renderQuestions', commit: 'commitAnswer' },
   { fn: 'renderFeedbackComposer', commit: 'commitFeedback' },
 ];
@@ -81,9 +81,6 @@ test('each commit is called only from its Save, ⌘S, Enter, Accept, chip × and
     commitDraft: [/^title: 'Save \(Cmd\/Ctrl\+S\)', onclick: commitDraft,$/,
       /^if \(isSaveShortcut\(e\)\) \{ e\.preventDefault\(\); commitDraft\(\); return; \}$/,
       /^if \(!e\.shiftKey\) commitDraft\(\);$/],
-    commitSection: [/^title: 'Save \(Cmd\/Ctrl\+S\)', onclick: commitSection,$/,
-      /^if \(isSaveShortcut\(e\)\) \{ e\.preventDefault\(\); commitSection\(\); \}$/,
-      /^commitSection\(\);$/],
     commitAnswer: [/^const area = renderFieldAttachmentsArea\(val, \(newVal\) => \{ ta\.value = newVal; commitAnswer\(\); \}, t\.id\);$/,
       /^title: 'Save \(Cmd\/Ctrl\+S\)', onclick: commitAnswer,$/,
       /^if \(isSaveShortcut\(e\)\) \{ e\.preventDefault\(\); commitAnswer\(\); return; \}$/,
@@ -104,11 +101,7 @@ test('each commit is called only from its Save, ⌘S, Enter, Accept, chip × and
   for (const [name, id] of [['renderDraft', 'commitDraft'], ['renderQuestions', 'commitAnswer']]) {
     assert.match(block(fn(name), "if (e.key === 'Enter') {").text, new RegExp('if \\(!e\\.shiftKey\\) ' + id + '\\(\\);'));
   }
-  // The bare commitSection() is the Description's attach callback only (section.attach), and the
-  // bare commitAnswer() the answer's.
-  const section = fn('renderDetailSection');
-  const attach = block(section, 'if (section.attach) {').text;
-  assert.match(block(attach, "wireFieldAttach(ta, t.id, field, undefined, (path, filename) => {").text, /commitSection\(\);/);
+  // The bare commitAnswer() is the answer's attach callback.
   assert.match(block(fn('renderQuestions'), "wireFieldAttach(ta, t.id, 'answer', i, (path, filename) => {").text, /commitAnswer\(\);/);
   // The Save All registry never calls a row's commit: it stages and flushes once.
   assert.doesNotMatch(fn('renderQuestions'), /\bc\.commit\(/);
@@ -118,23 +111,32 @@ test('each commit is called only from its Save, ⌘S, Enter, Accept, chip × and
   assert.match(uses(fn('renderQuestions'), 'acceptSuggestion')[0], /^\}, acceptSuggestion, s\)\);$/);
 });
 
-test('the Problem/Description/Goals chevron folds without saving and keeps the unsaved text', () => {
+// t-24da replaces the t-4877 case "the Problem/Description/Goals chevron folds without saving and
+// keeps the unsaved text": the section editor it pinned is removed by human decision. What stays
+// is the chevron that commits nothing; what is pinned now is that no story-section editor is left.
+test('the story sections have no editor left: renderCard reaches them only through renderReadOnlySection, and the chevron commits nothing', () => {
   assert.doesNotMatch(src, /\bcommitOpenEditor\b/, 'commitOpenEditor is gone');
   const toggle = fn('sectionToggle');
   assert.match(toggle, /^function sectionToggle\(taskId, name, label\) \{/, 'sectionToggle takes no commit hook');
   assert.match(toggle, /onclick: \(\) => toggleSection\(taskId, name\),/);
   assert.doesNotMatch(toggle, /commit|onBefore/);
-  const section = fn('renderDetailSection');
-  assert.match(section, /sectionToggle\(t\.id, field, section\.label\.toLowerCase\(\)\),/, 'no commit handed to the chevron');
-  // Neither the fold itself nor the folded branch touches the editor state.
-  const toggleSectionBody = fn('toggleSection');
-  assert.doesNotMatch(toggleSectionBody, /sectionEditing|sectionDrafts|commit|sendPatch/);
-  const folded = block(section, 'if (folded) {').text;
-  assert.doesNotMatch(folded, /sectionEditing|sectionDrafts|commit/);
-  // Unfolded, the still-open editor is reseeded from the unsaved draft with Save enabled against disk.
-  assert.match(section, /if \(u\.sectionEditing\[field\]\) \{/);
-  assert.match(section, /ta\.value = u\.sectionDrafts\[field\] != null \? u\.sectionDrafts\[field\] : current\(\);/);
-  assert.match(section, /disabled: ta\.value === current\(\),/);
+  assert.doesNotMatch(fn('toggleSection'), /sectionEditing|sectionDrafts|commit|sendPatch/);
+  for (const gone of ['renderDetailSection', 'DETAIL_SECTIONS', 'sectionEditing', 'sectionDrafts', 'sectionNeedsFocus', 'commitSection', 'desc-rendered']) {
+    assert.ok(!source.includes(gone), gone + ' is gone from media/board.js');
+  }
+  assert.doesNotMatch(src, /role: 'button'/, 'no click-to-edit view is left');
+  for (const placeholder of ['Add a problem statement', 'Add a description', 'Add goals']) {
+    assert.ok(!src.includes(placeholder), 'no "' + placeholder + '" placeholder');
+  }
+  const card = fn('renderCard');
+  assert.match(card, /for \(const \[name, label\] of STORY_SECTIONS\) \{\n\s+if \(\(t\[name\] \|\| ''\)\.trim\(\)\) card\.append\(renderReadOnlySection\(t, name, label, t\[name\]\)\);\n\s+\}/);
+  for (const name of ['problem', 'description', 'goals', 'approach']) {
+    assert.ok(!new RegExp('t\\.' + name + '\\b').test(card), 'renderCard reads t.' + name + ' only through the section list');
+  }
+  // No path in the board sends a story-section patch.
+  for (const field of ['description', 'problem', 'goals', 'approach']) {
+    assert.doesNotMatch(src, new RegExp("(commitPatch|sendPatch)\\([^\\n]*'" + field + "'"), 'no ' + field + ' patch');
+  }
 });
 
 test('a click outside leaves every edited editor open: drafts and editing flags clear only in commit, Escape or the clean close', () => {
@@ -181,10 +183,6 @@ test('a click outside leaves every edited editor open: drafts and editing flags 
   check(['draftText', 'editingDraft'],
     [commitOf('const commitDraft = () => {', 'renderDraft'), escBranch('const commitDraft = () => {', 'renderDraft', 'u.draftText = null'),
       cleanCloseOf('renderDraft', 'draftEditor')], 'DRAFT');
-  check(['sectionDrafts', 'sectionEditing'],
-    [commitOf('const commitSection = () => {', 'renderDetailSection'),
-      escBranch('const commitSection = () => {', 'renderDetailSection', 'u.sectionDrafts[field] = null'),
-      cleanCloseOf('renderDetailSection', 'wrap')], 'section');
   // Answers: the row commit (stageRow) and the set write it leads to (flushAnswers, reached only via
   // maybeFlush — i.e. a Save, Save All, ⌘S, Enter, Accept, chip × or attach), plus Escape.
   check(['answerDrafts', 'qaEditOpen'],
@@ -221,7 +219,6 @@ test('the title editor takes focus once, when it opens — not on every render',
   assert.equal(arms.length, 1, 'armed in exactly one place');
   assert.match(arms[0], /class: 'card-title', type: 'button', onclick: \(\) => \{ u\.editingTitle = true; u\.titleDraft = t\.title; u\.titleNeedsFocus = true; render\(\); \}/,
     'armed where the title editor opens');
-  // Same one-shot idiom as the DRAFT and section editors.
+  // Same one-shot idiom as the DRAFT editor.
   assert.match(fn('renderDraft'), /if \(u\.draftNeedsFocus\) \{ u\.draftNeedsFocus = false; requestAnimationFrame\(\(\) => ta\.focus\(\)\); \}/);
-  assert.match(fn('renderDetailSection'), /if \(u\.sectionNeedsFocus\[field\]\) \{ u\.sectionNeedsFocus\[field\] = false; requestAnimationFrame\(\(\) => ta\.focus\(\)\); \}/);
 });

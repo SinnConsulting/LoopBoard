@@ -168,12 +168,12 @@
   // (first load, or an upgrade from before the setting): the first board only records it.
   let appliedCardsCollapsed = typeof saved.appliedCardsCollapsed === 'boolean' ? saved.appliedCardsCollapsed : null;
   // Per-SECTION collapse overrides (t-aee3), same per-tab shape as `collapsed` one level deeper:
-  // `sections[phaseKey][taskId] = { problem?, description?, goals?, questions?, delivered?: boolean }`
-  // — `delivered` is the read-only Delivered fold on a Review card, and under `sections.done` the
-  // same four names (delivered/problem/description/goals) are an opened Done row's read-only folds
-  // (t-c7e3). A section with no entry is folded (t-d5f2), whatever the tab default says. New key,
-  // so nothing to migrate — an unrecognized value just means "no overrides", i.e. every section
-  // starts folded. Ids are never pruned, for the same reason as `collapsed` above.
+  // `sections[phaseKey][taskId] = { problem?, description?, goals?, approach?, questions?, delivered?: boolean }`.
+  // Every story section and `delivered` (on a Review card) are read-only folds (t-24da), and under
+  // `sections.done` the same five names are an opened Done row's read-only folds (t-c7e3). A
+  // section with no entry is folded (t-d5f2), whatever the tab default says. New key, so nothing
+  // to migrate: an unrecognized value just means "no overrides", i.e. every section starts folded.
+  // Ids are never pruned, for the same reason as `collapsed` above.
   let sections = saved.sections && typeof saved.sections === 'object' ? saved.sections : {};
   // Tolerant migration of the pre-t-7679 flat shape (boolean `collapsedDefault`, flat
   // `collapsed` map): seed the old values into every phase bucket so an upgrade keeps the view the
@@ -227,7 +227,7 @@
   // The card being dragged by its handle ({ taskId, phase } as rendered), or null.
   let reorderDrag = null;
   // Local in-tab search (Cmd/Ctrl+F while the board webview is focused): filters ONLY the current
-  // tab's cards by id/title/problem/description/goals — no cross-phase search, no next/prev nav
+  // tab's cards by id/title/problem/description/goals/approach; no cross-phase search, no next/prev nav
   // (filter-only).
   // The bar is always visible and cannot be dismissed — searchOpen stays true forever.
   let searchOpen = true;
@@ -478,7 +478,7 @@
     saveState();
     render();
   }
-  // Every section fold (Problem / Description / Goals and the Open questions panel) with no
+  // Every section fold (the story sections and the Open questions panel) with no
   // override is FOLDED, whatever the tab default says: an expanded card opens to its one-line
   // previews and its questions head (count, meter, re-groom badge), and only a section's own
   // chevron opens it (t-d5f2; the questions panel joined on review feedback).
@@ -544,13 +544,21 @@
     const el = document.activeElement;
     return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') && el.closest('#root');
   }
+  // Text selected inside the board (t-24da): a repaint would clear it, so it holds a refresh the
+  // same way a focused field does, until the selection is released.
+  function hasBoardSelection() {
+    const sel = document.getSelection();
+    const root = document.getElementById('root');
+    return !!sel && !sel.isCollapsed && !!root && root.contains(sel.anchorNode);
+  }
+  function holdsRefresh() { return isEditing() || hasBoardSelection(); }
 
   // Repaints from async/external events (toasts, conflict-clear timers) must not wipe a field the
-  // user is mid-typing in — a full render() does `root.textContent = ''`. Defer them while editing;
-  // the focusout handler flushes the pending one. Synchronous user-initiated renders (tab switch,
-  // click-to-edit, Escape-to-close, blur) stay immediate — they call render() directly.
+  // user is mid-typing in, or text they selected: a full render() does `root.textContent = ''`.
+  // Defer them while held; flushDeferred applies the pending one. Synchronous user-initiated
+  // renders (tab switch, Escape-to-close, blur) stay immediate: they call render() directly.
   function scheduleRender() {
-    if (isEditing()) { pendingRender = true; return; }
+    if (holdsRefresh()) { pendingRender = true; return; }
     render();
   }
 
@@ -586,11 +594,12 @@
     if (!q) return true;
     return (t.id || '').toLowerCase().includes(q)
       || (t.title || '').toLowerCase().includes(q)
-      // All three story sections (t-2191) — a filter that read only Description would miss text
-      // the groomer put in Problem or Goals.
+      // All four story sections (t-2191, t-24da): a filter that read only Description would miss
+      // text the groomer put in Problem, Goals or Approach.
       || (t.problem || '').toLowerCase().includes(q)
       || (t.description || '').toLowerCase().includes(q)
-      || (t.goals || '').toLowerCase().includes(q);
+      || (t.goals || '').toLowerCase().includes(q)
+      || (t.approach || '').toLowerCase().includes(q);
   }
   function matchesQuery(t) { return taskMatches(t, effectiveQuery()); }
   function filterList(list) {
@@ -759,7 +768,7 @@
     if (activeToastBtn) restoreActiveToastBtn(activeToastBtn);
     // Textareas can only measure their scrollHeight once attached to the DOM.
     requestAnimationFrame(() => {
-      root.querySelectorAll('textarea.desc, textarea.field').forEach(autoGrow);
+      root.querySelectorAll('textarea.field').forEach(autoGrow);
     });
     // A full repaint drops focus; restore it to the search box so typing a query is uninterrupted.
     if (searchOpen && searchNeedsFocus) {
@@ -861,7 +870,7 @@
   }
 
   // ---- a click outside closes a CLEAN editor (t-e347; amends t-4877, still never saves) ----
-  // Each of the five card editors with a Save button registers here while it is open: its
+  // Each of the four card editors with a Save button (title, DRAFT text, answer, feedback) registers here while it is open: its
   // container, its own clean test (the very expression that keeps its Save disabled; the feedback
   // composer's is openFeedbackComposer's "may be replaced without loss" test), a `close` that clears
   // its editing flag and draft exactly as its Escape does, and a `swap` that puts its view back in
@@ -1216,13 +1225,14 @@
     for (const t of list) {
       const u = getUi(t.id);
       // Delivered first (what shipped), then the story in file order: Problem → Description →
-      // Goals — Delivered is read against Goals, so both have to be on the same expanded row.
-      // Each one is a read-only fold (t-c7e3), keyed by its lowercase name in `sections.done`.
+      // Goals → Approach. Delivered is read against Goals, so both have to be on the same expanded
+      // row. Each one is a read-only fold (t-c7e3), keyed by its lowercase name in `sections.done`.
       const doneSections = [
         ['delivered', 'Delivered', t.delivered],
         ['problem', 'Problem', t.problem],
         ['description', 'Description', t.description],
         ['goals', 'Goals', t.goals],
+        ['approach', 'Approach', t.approach],
       ].filter(([, , text]) => text && text.trim());
       const hasDetail = doneSections.length > 0;
       const toggleOpen = () => { u.doneOpen = !u.doneOpen; render(); };
@@ -1660,14 +1670,13 @@
     return card;
   }
 
-  // ---- attachments (t-att1, broadened to all file types by t-058e): drag-drop / clipboard
-  // paste only, no attach button — read bytes in the webview and base64-encode them for
-  // postMessage (the only path bytes can cross that boundary). Any file type is accepted here;
-  // the host (store.stageAttachment) is the size-cap gate, the only remaining one. A whole-card
-  // drop/paste (no field open) appends straight to Description (attachFile/wireAttachDropAndPaste
-  // below); a drop/paste inside an already-open Description, answer, feedback, or
-  // draft-text field instead folds the link into that field's own value (wireFieldAttach, below)
-  // so it saves through the normal field-patch path.
+  // ---- attachments (t-att1, broadened to all file types by t-058e): read bytes in the webview
+  // and base64-encode them for postMessage (the only path bytes can cross that boundary). Any
+  // file type is accepted here; the host (store.stageAttachment) is the size-cap gate, the only
+  // remaining one. A drop/paste on a DRAFT card appends to the draft text (attachFile); on a
+  // groomed card it lands in the feedback composer, unsaved (attachToFeedback, t-24da: the board
+  // never writes a groomed Description); inside an open draft-text, answer or feedback editor it
+  // folds the link into that field's own value (wireFieldAttach, below).
   const ATTACH_MIME_EXT = {
     'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif',
     'image/webp': 'webp', 'image/bmp': 'bmp', 'image/svg+xml': 'svg',
@@ -1693,11 +1702,49 @@
       post({ type: 'attach', reqId, taskId, filename, dataBase64 });
     });
   }
-  // Whole-card attach (t-att1 feedback): the host's board refresh is deferred while any field is
+  // A file dropped or pasted on a groomed card (t-24da): the host only stages it (`field:
+  // 'feedback'`), and the link goes into the card's feedback composer. Nothing is saved before
+  // the composer's own Save.
+  function attachToFeedback(taskId, file) {
+    const field = 'feedback';
+    readAttachmentFile(file, (filename, dataBase64) => {
+      const reqId = 'a' + attachReqSeq++;
+      pendingAttach[reqId] = (msg) => linkIntoFeedback(taskId, '[' + msg.filename + '](' + msg.path + ')');
+      post({ type: 'attach', reqId, taskId, filename, dataBase64, field });
+    });
+  }
+  // An open, painted composer (add or edit) takes the link at its caret and keeps its text.
+  // Otherwise the card is expanded first, so a refused feedback text it holds is reopened by
+  // renderFeedback before it could be replaced; then an open composer gets the link appended to
+  // its draft, and a card without one opens the add composer holding the link.
+  function linkIntoFeedback(taskId, link) {
+    const u = getUi(taskId);
+    const live = document.querySelector('[data-task="' + taskId + '"] textarea[data-field="feedback"]');
+    if (u.feedbackOpen && live) {
+      insertLinkAtCursor(live, link);
+      u.feedbackDraft = live.value;
+      keepRescuedFeedback(taskId, live.value);
+      autoGrow(live);
+      const liveSave = live.parentNode && live.parentNode.querySelector('.field-save-btn');
+      if (liveSave) liveSave.disabled = live.value.trim().length === 0;
+      return;
+    }
+    if (isCollapsed(taskId)) { phaseOverrides()[taskId] = false; saveState(); render(); }
+    if (u.feedbackOpen) {
+      const draft = u.feedbackDraft || '';
+      u.feedbackDraft = draft + (draft && !/\s$/.test(draft) ? ' ' : '') + link;
+      keepRescuedFeedback(taskId, u.feedbackDraft);
+      u.feedbackNeedsFocus = true;
+      render();
+      return;
+    }
+    openFeedbackComposer(u, -1, link);
+  }
+  // Draft-card attach (t-att1 feedback): the host's board refresh is deferred while any field is
   // focused, so apply the store's post-append text locally and repaint just this card — the
   // attachment shows immediately instead of after the next outside click. The text comes from
-  // the host verbatim; the store is the single owner of the append format. Full cards carry
-  // their links in `description`; drafts carry them in the raw draft text (`title`).
+  // the host verbatim; the store is the single owner of the append format. Drafts carry their
+  // links in the raw draft text (`title`); a detach also returns the post-strip feedback items.
   function findBoardTask(taskId) {
     if (!board) return null;
     for (const key in board.phases) for (const t of board.phases[key]) if (t.id === taskId) return t;
@@ -1804,7 +1851,9 @@
       post({ type: 'reorder', taskId: drag.taskId, phase: drag.phase, beforeId });
     });
   }
-  function wireAttachDropAndPaste(card, taskId) {
+  // `onFile` (t-24da): a groomed card passes attachToFeedback; a draft omits it and attaches.
+  function wireAttachDropAndPaste(card, taskId, onFile) {
+    const take = onFile || ((file) => attachFile(taskId, file));
     card.addEventListener('dragover', (e) => { if (isReorderDrag(e.dataTransfer)) return; e.preventDefault(); card.classList.add('drag-over'); });
     card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
     card.addEventListener('drop', (e) => {
@@ -1812,7 +1861,7 @@
       e.preventDefault();
       card.classList.remove('drag-over');
       const files = e.dataTransfer && e.dataTransfer.files;
-      if (files && files.length) attachFile(taskId, files[0]);
+      if (files && files.length) take(files[0]);
     });
     card.addEventListener('paste', (e) => {
       const items = e.clipboardData && e.clipboardData.items;
@@ -1820,17 +1869,16 @@
       for (const item of items) {
         if (item.kind === 'file') {
           const file = item.getAsFile();
-          if (file) { e.preventDefault(); attachFile(taskId, file); }
+          if (file) { e.preventDefault(); take(file); }
           break;
         }
       }
     });
   }
 
-  // Field-scoped attach (t-att1 feedback: description edits and question answers — "story
-  // comments" — need the same drag-drop/paste attach, folded into that specific field's own
-  // value rather than always the Description). Stages the bytes via the host, then the caller's
-  // `onStaged(path, filename)` inserts the link and saves through the normal field-patch path.
+  // Field-scoped attach (t-att1 feedback): the draft text, question answers and the feedback
+  // composer stage the bytes via the host, then the caller's `onStaged(path, filename)` folds the
+  // link into that field's own value.
   let attachReqSeq = 1;
   const pendingAttach = {};
   // Insert at the caret (replacing any selection), padded with single spaces so the link lands
@@ -1892,8 +1940,9 @@
   }
 
   // Attachments area (t-att1 rework): a consistent block on drafts and full cards listing every
-  // staged `.loopboard/cache/...` link found in the description — click opens the file, the ×
-  // on the right deletes it from the story AND the cache folder (store-owned `detach`).
+  // staged `.loopboard/cache/...` link found in the draft text or the description; click opens
+  // the file. Only a DRAFT's chips carry a × (store-owned `detach`); a groomed card's are
+  // display-only, the board never writes its Description (t-24da).
   // A cache path QUOTED as documentation is not an attachment (t-9e27): the extractor used to run
   // its regex over the raw text, so prose explaining the link format grew phantom chips whose ×
   // could delete a real file and mangle the surrounding sentence. Blank out fenced code blocks and
@@ -1937,7 +1986,7 @@
     pendingAttach[reqId] = (msg) => applyAttachedMirror(taskId, msg);
     post({ type: 'detach', reqId, taskId, path });
   }
-  // Shared attachment chip (t-f51c): ext badge + name + remove, in the qa-* visual idiom
+  // Shared attachment chip (t-f51c): ext badge + name + remove (only with an `onRemove`), in the qa-* visual idiom
   // the old notes-to-worker introduced (t-b149) — every attachment-list surface (description/draft area,
   // answer, feedback, new-story composer) renders through this one helper so the look and
   // CSS block (`.qa-attachment*`) stay single-sourced. `clickable === false` renders a static
@@ -1954,10 +2003,10 @@
     return h('div', { class: 'qa-attachment' },
       h('span', { class: 'qa-attachment-ext' }, ext || '?'),
       nameEl,
-      h('button', {
+      typeof onRemove === 'function' ? h('button', {
         class: 'icon-btn qa-attachment-remove', type: 'button', 'aria-label': 'Remove attachment', title: 'Remove attachment',
         onclick: (e) => { e.stopPropagation(); onRemove(); },
-      }, icon(SVG.x)));
+      }, icon(SVG.x)) : null);
   }
   function renderAttachmentsArea(t) {
     // Drafts carry their links in the raw draft text (title); scan the description too for
@@ -1966,7 +2015,7 @@
     if (!items.length) return null;
     return h('div', { style: { marginTop: '8px' } },
       h('div', { class: 'muted-11', style: { marginBottom: '4px' } }, 'Attachments'),
-      h('div', { class: 'qa-attachments' }, items.map((it) => attachmentChip(it, () => detachAttachment(t.id, it.path)))));
+      h('div', { class: 'qa-attachments' }, items.map((it) => attachmentChip(it, t.isDraft ? () => detachAttachment(t.id, it.path) : null))));
   }
   // Attachment list for a field whose links live inline in its own free text (answers,
   // t-f51c) — extracts the same `[name](.loopboard/cache/...)` links renderAttachmentsArea does,
@@ -2153,7 +2202,7 @@
     // phases). The extension shows a native confirmation modal before removing anything.
     head.append(h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete task', title: 'Delete task', onclick: () => post({ type: 'gate', taskId: t.id, action: 'delete' }) }, icon(SVG.x)));
     card.append(head);
-    wireAttachDropAndPaste(card, t.id);
+    wireAttachDropAndPaste(card, t.id, (file) => attachToFeedback(t.id, file));
 
     // chips (always shown, even collapsed)
     card.append(renderChips(t));
@@ -2186,10 +2235,13 @@
         }
       }
 
-      // story sections, in the task file's canonical order: Problem → Description → Goals (t-2191)
-      for (const section of DETAIL_SECTIONS) card.append(renderDetailSection(t, section));
+      // The groomed story, read-only in every phase (t-24da), in the task file's canonical order.
+      // A change goes through feedback or the file; only a DRAFT's text stays editable.
+      for (const [name, label] of STORY_SECTIONS) {
+        if ((t[name] || '').trim()) card.append(renderReadOnlySection(t, name, label, t[name]));
+      }
 
-      // attachments area (t-att1 rework: same block as on drafts, with per-image delete)
+      // attachments area (t-att1 rework): the links the groomer carried into the Description, display-only
       const attArea = renderAttachmentsArea(t);
       if (attArea) card.append(attArea);
 
@@ -2347,12 +2399,15 @@
     return '';
   }
 
-  // Read-only fold (t-c7e3): Delivered on a Review card, and each non-empty section of an opened
-  // Done row. Same header, chevron, one-line preview and `sections[phase][id]` fold state as the
-  // story sections — so it starts FOLDED through isSectionCollapsed's fallback, persists per tab,
-  // and Expand all / Collapse all never touch it — but no editor: Delivered is the worker's report
-  // and a Done task is archived (merge.ts has no patch path for either), so this is deliberately
-  // not renderDetailSection. Folded, the markdown is never rendered at all.
+  // The four story sections of tasks/<id>.md (t-2191, t-24da) in canonical order. The name is
+  // the fold key in `sections[...]`.
+  const STORY_SECTIONS = [['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals'], ['approach', 'Approach']];
+
+  // The only section renderer (t-c7e3, t-24da): a card's story sections, Delivered on a Review
+  // card, and each non-empty section of an opened Done row. Starts FOLDED through
+  // isSectionCollapsed's fallback, persists per tab, and Expand all / Collapse all never touch it.
+  // No editor and no click handler on the body besides links, so its text can be selected and
+  // copied. Folded, the markdown is never rendered at all.
   function renderReadOnlySection(t, name, label, text) {
     const wrap = h('div', { class: 'desc-wrap' });
     const folded = isSectionCollapsed(t.id, name);
@@ -2370,107 +2425,6 @@
       a.addEventListener('click', (e) => { e.preventDefault(); post({ type: 'openLink', url: a.getAttribute('data-mdlink') }); });
     });
     wrap.append(head, body);
-    return wrap;
-  }
-
-  // The three free-markdown story sections of tasks/<id>.md (t-2191), rendered by ONE
-  // implementation: Problem, Description, Goals. A second copy of the editor would drift, so the
-  // FIELD NAME drives everything — the fold key in `sections[...]`, `data-field`, the patch field,
-  // and the per-field editor state on the transient `ui[id]` map. `attach` is Description-only:
-  // attachments belong to the story text, and controller.ts's field-scoped attach allowlist
-  // deliberately does not carry problem/goals, so those two get no ＋ Attach and no drop/paste.
-  const DETAIL_SECTIONS = [
-    { field: 'problem', label: 'Problem', placeholder: 'Add a problem statement…', attach: false },
-    { field: 'description', label: 'Description', placeholder: 'Add a description…', attach: true },
-    { field: 'goals', label: 'Goals', placeholder: 'Add goals…', attach: false },
-  ];
-
-  function renderDetailSection(t, section) {
-    const field = section.field;
-    const u = getUi(t.id);
-    if (!u.sectionEditing) u.sectionEditing = {};
-    if (!u.sectionDrafts) u.sectionDrafts = {};
-    if (!u.sectionNeedsFocus) u.sectionNeedsFocus = {};
-    const current = () => t[field] || '';
-    const wrap = h('div', { class: 'desc-wrap' });
-    const folded = isSectionCollapsed(t.id, field);
-    // Folding an open editor saves nothing (t-4877, reverses t-aee3's commit-on-collapse): the fold
-    // leaves sectionEditing[field] and sectionDrafts[field] alone, so unfolding reopens the editor
-    // reseeded with the unsaved text and an enabled Save.
-    const head = h('div', { class: 'desc-head' },
-      sectionToggle(t.id, field, section.label.toLowerCase()),
-      h('div', { class: 'section-title' }, section.label));
-    if (folded) {
-      // Empty section => no preview, but the header still renders so the "Add a …" affordance
-      // stays one click away. For Goals the preview is the first bullet, markers stripped.
-      const preview = descPreview(current());
-      if (preview) head.append(h('div', { class: 'desc-preview', title: preview }, preview));
-      wrap.append(head);
-      return wrap;
-    }
-    wrap.append(head);
-    if (u.sectionEditing[field]) {
-      const ta = h('textarea', { class: 'desc', rows: '2', placeholder: section.placeholder, 'data-field': field });
-      ta.value = u.sectionDrafts[field] != null ? u.sectionDrafts[field] : current();
-      autoGrow(ta);
-      const commitSection = () => {
-        const val = ta.value;
-        u.sectionEditing[field] = false;
-        u.sectionDrafts[field] = null;
-        commitPatch(t.id, field, val, current(), t, field);
-        render();
-      };
-      const saveBtn = h('button', {
-        class: 'btn-sm primary field-save-btn', type: 'button',
-        disabled: ta.value === current(),
-        title: 'Save (Cmd/Ctrl+S)', onclick: commitSection,
-      }, 'Save');
-      ta.addEventListener('input', () => { u.sectionDrafts[field] = ta.value; autoGrow(ta); saveBtn.disabled = ta.value === current(); });
-      ta.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') { exitFieldEdit(() => { u.sectionEditing[field] = false; u.sectionDrafts[field] = null; }, wrap); return; }
-        if (isSaveShortcut(e)) { e.preventDefault(); commitSection(); }
-      });
-      const controls = [saveBtn];
-      if (section.attach) {
-        const stageDesc = wireFieldAttach(ta, t.id, field, undefined, (path, filename) => {
-          insertLinkAtCursor(ta, '[' + filename + '](' + path + ')');
-          commitSection();
-        });
-        // Behavioural parity with the feedback composer (t-f51c): a discoverable ＋ Attach button
-        // alongside the existing silent drag-drop/paste support.
-        controls.push(h('button', {
-          class: 'qa-btn is-secondary', type: 'button', title: 'Attach a file',
-          onclick: () => {
-            const input = document.createElement('input');
-            input.type = 'file';
-            input.addEventListener('change', () => { if (input.files && input.files[0]) stageDesc(input.files[0]); });
-            input.click();
-          },
-        }, '＋ Attach'));
-      }
-      controls.push(h('span', { class: 'qa-hint' }, section.attach ? '⌘V pastes screenshots · ⌘S saves' : '⌘S saves'));
-      wrap.append(ta, h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', marginTop: '6px' } }, controls));
-      // One-shot: only grab focus when the editor first opens — refocusing on every render
-      // re-selects the card after the user already clicked outside (t-att1 feedback).
-      if (u.sectionNeedsFocus[field]) { u.sectionNeedsFocus[field] = false; requestAnimationFrame(() => ta.focus()); }
-      // A click outside an UNCHANGED section closes it, saving nothing (t-e347); an edited one stays.
-      // Its container is the whole section, so the chevron fold (t-4877) never counts as outside.
-      registerCleanClose(wrap, () => ta.value === current(),
-        () => { u.sectionEditing[field] = false; u.sectionDrafts[field] = null; },
-        () => wrap.replaceWith(renderDetailSection(t, section)));
-    } else {
-      const open = () => { u.sectionEditing[field] = true; u.sectionNeedsFocus[field] = true; render(); };
-      const has = !!current().trim();
-      const view = has
-        ? h('div', { class: 'desc-rendered', role: 'button', tabindex: '0', html: mdToHtml(current()) })
-        : h('div', { class: 'desc-rendered desc-empty', role: 'button', tabindex: '0' }, section.placeholder);
-      view.addEventListener('click', open);
-      view.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); open(); } });
-      view.querySelectorAll('a[data-mdlink]').forEach((a) => {
-        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); post({ type: 'openLink', url: a.getAttribute('data-mdlink') }); });
-      });
-      wrap.append(view);
-    }
     return wrap;
   }
 
@@ -3057,7 +3011,7 @@
       const incoming = msg.board;
       // Flag changed cards for the refresh flash.
       flashSet = computeChanged(prev, incoming);
-      if (isEditing() && !forceNextBoard) {
+      if (holdsRefresh() && !forceNextBoard) {
         pendingBoard = incoming;
         return;
       }
@@ -3083,8 +3037,8 @@
       if (typeof msg.tag === 'string') openTagOverview(msg.tag);
       else revealTask(msg.taskId, msg.phase, msg.composer, msg.search);
     } else if (msg.type === 'attachStaged' || msg.type === 'attachRemoved') {
-      // Reply to an attach (field-scoped wireFieldAttach, or whole-card attachFile) or to the
-      // attachments area's × (detach) — resolved outside the normal board repaint so it works
+      // Reply to an attach (field-scoped wireFieldAttach, attachToFeedback, or a draft's attachFile)
+      // or to a chip's × (detach), resolved outside the normal board repaint so it works
       // while a field is still focused/mid-edit.
       const onStaged = pendingAttach[msg.reqId];
       delete pendingAttach[msg.reqId];
@@ -3196,13 +3150,17 @@
     }
   });
 
-  // Apply a deferred board once the user stops editing.
+  // Apply a deferred board once the user stops editing and no board text is selected.
+  function flushDeferred() {
+    if (holdsRefresh()) return; // focus moved to another field, or a selection is still open
+    if (pendingBoard) { const b = pendingBoard; pendingBoard = null; applyBoard(b); }
+    else if (pendingRender) { pendingRender = false; render(); }
+  }
   document.addEventListener('focusout', () => {
-    setTimeout(() => {
-      if (isEditing()) return; // focus moved to another field — keep deferring
-      if (pendingBoard) { const b = pendingBoard; pendingBoard = null; applyBoard(b); }
-      else if (pendingRender) { pendingRender = false; render(); }
-    }, 50);
+    setTimeout(flushDeferred, 50);
+  });
+  document.addEventListener('selectionchange', () => {
+    if (pendingBoard || pendingRender) setTimeout(flushDeferred, 50);
   });
 
   render();

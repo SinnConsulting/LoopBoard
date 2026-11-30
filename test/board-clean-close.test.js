@@ -48,9 +48,6 @@ const EDITORS = [
   { fn: 'renderDraft', container: 'draftEditor', clean: 'canonAnswer(ta.value) === t.title',
     save: 'canonAnswer(ta.value) === t.title',
     close: '{ u.editingDraft = false; u.draftText = null; }', swap: 'draftEditor.replaceWith(draftView())' },
-  { fn: 'renderDetailSection', container: 'wrap', clean: 'ta.value === current()',
-    save: 'ta.value === current()',
-    close: '{ u.sectionEditing[field] = false; u.sectionDrafts[field] = null; }', swap: 'wrap.replaceWith(renderDetailSection(t, section))' },
   { fn: 'renderQuestions', container: 'item', clean: 'isGiven(i) && u.qaEditOpen[i] && ta.value === answerAt(i)',
     save: 'ta.value === answerAt(i)',
     close: '{ delete u.answerDrafts[i]; u.qaEditOpen[i] = false; }', swap: 'setCollapsed(true)' },
@@ -62,7 +59,10 @@ const EDITORS = [
 
 const COMMITS = /\bcommit\w*\(|\bcommitPatch\b|\bsendPatch\b|\bstageRow\b|\bmaybeFlush\b|\bflushAnswers\b|\bcommitFeedbackPatch\b|\bpost\(/;
 
-test('all five editors register a click-outside close gated on their own clean test', () => {
+// t-24da: the story-section editor (renderDetailSection) is removed by human decision, so its
+// EDITORS entry and open-branch check are gone; the four remaining editors are pinned unchanged and
+// test/board-no-autosave.test.js pins that no section editor is left.
+test('all four editors register a click-outside close gated on their own clean test', () => {
   for (const e of EDITORS) {
     const r = registration(e.fn);
     assert.equal(r.container, e.container, e.fn + ': container');
@@ -83,7 +83,6 @@ test('all five editors register a click-outside close gated on their own clean t
   // Each editor registers only while it is open: the call sits in its open branch.
   assert.ok(block(fn('renderCard'), 'if (u.editingTitle) {').text.includes('registerCleanClose('));
   assert.ok(block(fn('renderDraft'), 'if (u.editingDraft) {').text.includes('registerCleanClose('));
-  assert.ok(block(fn('renderDetailSection'), 'if (u.sectionEditing[field]) {').text.includes('registerCleanClose('));
 });
 
 test('no close path commits: each only clears its own flag and draft, then repaints or collapses', () => {
@@ -119,7 +118,7 @@ test('exactly one document-level capture-phase pointerdown listener, committing 
   // render() empties the registry before the renderers re-register.
   const render = fn('render');
   assert.ok(render.indexOf('cleanCloses = [];') >= 0 && render.indexOf('cleanCloses = [];') < render.indexOf("root.textContent = '';"));
-  // No blur/focusout handler in the five renderers: Tab or a window switch closes nothing.
+  // No blur/focusout handler in the four renderers: Tab or a window switch closes nothing.
   for (const e of EDITORS) assert.doesNotMatch(fn(e.fn), /addEventListener\('(blur|focusout)'|\bon(blur|focusout)\b/, e.fn);
 });
 

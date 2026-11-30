@@ -142,6 +142,34 @@ test('paste, drop and ＋ Attach stage into the composer without saving', () => 
   assert.match(composer, /stage\(input\.files\[0\]\)/, '＋ Attach goes through the same stage');
 });
 
+// t-24da: a file dropped or pasted on a groomed card lands in its feedback composer, unsaved. The
+// host only stages it (field-scoped), and linkIntoFeedback never saves or closes a composer.
+test('a drop on a groomed card stages into the feedback composer without saving (t-24da)', () => {
+  assert.match(card, /wireAttachDropAndPaste\(card, t\.id, \(file\) => attachToFeedback\(t\.id, file\)\);/);
+  assert.match(draft, /wireAttachDropAndPaste\(card, t\.id\);/, 'a DRAFT card keeps its draft-text attach');
+  const attach = extractFunction('attachToFeedback');
+  assert.match(attach, /const field = 'feedback';/);
+  assert.match(attach, /post\(\{ type: 'attach', reqId, taskId, filename, dataBase64, field \}\);/, 'staged as a field-scoped attach');
+  assert.match(attach, /pendingAttach\[reqId\] = \(msg\) => linkIntoFeedback\(taskId, /);
+  const link = extractFunction('linkIntoFeedback');
+  assert.doesNotMatch(link, /commitFeedback|commitFeedbackPatch|sendPatch|closeFeedbackComposer|post\(/, 'nothing saved, nothing closed');
+  assert.match(link, /if \(u\.feedbackOpen && live\) \{\n\s+insertLinkAtCursor\(live, link\);/, 'an open, painted composer takes the link at its caret');
+  assert.match(link, /if \(isCollapsed\(taskId\)\) \{ phaseOverrides\(\)\[taskId\] = false; saveState\(\); render\(\); \}/, 'a collapsed card expands first');
+  assert.match(link, /openFeedbackComposer\(u, -1, link\);/, 'no open composer: the add composer opens holding the link');
+  // The order matters: the expand repaint lets renderFeedback reopen a rescued text before it could
+  // be replaced.
+  assert.ok(link.indexOf('isCollapsed(taskId)') < link.indexOf('openFeedbackComposer('));
+});
+
+test('attachment chips draw a remove button only with a handler; a groomed card\'s area has none (t-24da)', () => {
+  const chip = extractFunction('attachmentChip');
+  assert.match(chip, /typeof onRemove === 'function' \? h\('button', \{/);
+  const area = extractFunction('renderAttachmentsArea');
+  assert.match(area, /attachmentChip\(it, t\.isDraft \? \(\) => detachAttachment\(t\.id, it\.path\) : null\)/);
+  // Feedback-row chips keep their ×.
+  assert.match(row, /attachmentChip\(a, \(\) => detachAttachment\(t\.id, a\.path\)\)/);
+});
+
 test('stripAttachmentLinks is path-keyed and label-agnostic (vm)', () => {
   const strip = vm.runInNewContext('(' + extractFunction('stripAttachmentLinks') + ')');
   const C = '.loopboard/cache/t-1a2b/';

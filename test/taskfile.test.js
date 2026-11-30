@@ -165,8 +165,8 @@ test('[H8] legacy ## Feedback section is preserved verbatim as unknown content, 
   assert.ok(out.includes('⚠️ No emoji here.'));
 });
 
-// ---- t-c4d1: `##` hardening (item 5). Inside Problem, Description and Goals only one of the six
-// known headings ends the section; any other `## ` line is story text. Meta, Worklog, Delivered and
+// ---- t-c4d1: `##` hardening (item 5). Inside Problem, Description, Goals and Approach (t-24da)
+// only one of the seven known headings ends the section; any other `## ` line is story text. Meta, Worklog, Delivered and
 // unknown sections still end at every `## `. Not fence-aware, by decision.
 function firstWrite(src) {
   const out = serializeTaskFile(parseTaskFile(src), 'X', 't-1');
@@ -174,7 +174,7 @@ function firstWrite(src) {
   return parseTaskFile(out);
 }
 
-for (const [id, heading, field] of [['H1', 'Problem', 'problem'], ['H2', 'Description', 'description'], ['H3', 'Goals', 'goals']]) {
+for (const [id, heading, field] of [['H1', 'Problem', 'problem'], ['H2', 'Description', 'description'], ['H3', 'Goals', 'goals'], ['H3a', 'Approach', 'approach']]) {
   test(`[${id}] a \`## Foo\` line inside ${heading} stays in ${heading}`, () => {
     const src = `# X (t-1)\n\n## ${heading}\n\nintro\n\n## Foo\n\nmore\n\n## Worklog\n- 2026-09-01 groomed\n`;
     const d = parseTaskFile(src);
@@ -219,7 +219,7 @@ test('[H9] a known heading inside Description still starts that section (residua
 });
 
 test('[H10] a `### Sub` heading inside a section stays in it', () => {
-  for (const field of ['problem', 'description', 'goals']) {
+  for (const field of ['problem', 'description', 'goals', 'approach']) {
     const name = field[0].toUpperCase() + field.slice(1);
     const src = `# X (t-1)\n\n## ${name}\n\na\n\n### Sub\n\nb\n`;
     assert.equal(firstWrite(src)[field], 'a\n\n### Sub\n\nb', field);
@@ -237,6 +237,56 @@ test('[H11] a relocated-damage file (cut fence, stray blocks after Delivered) ro
   assert.equal(d.delivered, 'Shipped on the branch.');
   for (const h of ['## Part A: the parser', '## Acceptance criteria', '## Why']) assert.ok(d.unknownLines.includes(h), h);
   assert.deepEqual(d.unknownLines.filter((l) => l.trim()).slice(-2), ['fence body line', '```']);
+});
+
+// ---- Approach (t-24da): the fourth groomer-owned story section, between Goals and Worklog ----
+
+test('Approach parses as free markdown and is emitted between Goals and Worklog whatever the input order', () => {
+  const src = [
+    '# X (t-1)', '',
+    '## Worklog', '- 2026-09-01 groomed', '',
+    '## Approach', '', 'Copy the goals pattern.', '',
+    '## Delivered', '', 'Shipped.', '',
+    '## Goals', '', '- g', '',
+    '## Problem', '', 'p', '',
+  ].join('\n');
+  const d = parseTaskFile(src);
+  assert.equal(d.approach, 'Copy the goals pattern.');
+  assert.equal(d.goals, '- g');
+  assert.deepEqual(d.unknownLines, []);
+  const out = serializeTaskFile(d, 'X', 't-1');
+  const headings = out.split('\n').filter((l) => l.startsWith('## '));
+  assert.deepEqual(headings, ['## Problem', '## Goals', '## Approach', '## Worklog', '## Delivered']);
+  assert.equal(firstWrite(src).approach, 'Copy the goals pattern.');
+});
+
+test('Approach heading is matched case-insensitively and with a trailing space', () => {
+  for (const h of ['## approach', '## Approach ', '##  APPROACH']) {
+    const d = parseTaskFile(`# X (t-1)\n\n## Goals\n\n- g\n\n${h}\n\nHow.\n`);
+    assert.equal(d.approach, 'How.', JSON.stringify(h));
+    assert.equal(d.goals, '- g', JSON.stringify(h));
+    assert.deepEqual(d.unknownLines, [], JSON.stringify(h));
+  }
+});
+
+test('Goals no longer swallows a following Approach; an empty Approach is dropped on write', () => {
+  const d = parseTaskFile('# X (t-1)\n\n## Goals\n\n- g\n\n## Approach\n\n\n## Worklog\n- 2026-09-01 groomed\n');
+  assert.equal(d.goals, '- g');
+  assert.equal(d.approach, undefined);
+  assert.deepEqual(d.unknownLines, []);
+  assert.ok(!serializeTaskFile(d, 'X', 't-1').includes('## Approach'));
+});
+
+test('Approach fixture round-trips byte-for-byte and is a parse-write-parse fixpoint', () => {
+  const src = readFix('taskfile-approach.md');
+  const d = parseTaskFile(src);
+  assert.ok(d.approach.startsWith('**Touch points**'));
+  assert.ok(d.approach.includes('### Watch out'), 'a ### part stays inside the Approach');
+  assert.ok(d.approach.endsWith('```'));
+  assert.deepEqual(d.unknownLines, []);
+  const once = serializeTaskFile(d, 'Add retry logic to the webhook dispatcher', 't-cc02');
+  assert.equal(once, src);
+  assert.equal(serializeTaskFile(parseTaskFile(once), 'Add retry logic to the webhook dispatcher', 't-cc02'), once);
 });
 
 // ---- tags (t-0b10) ----

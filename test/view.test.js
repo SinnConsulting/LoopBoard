@@ -228,8 +228,7 @@ test('WebTask carries problem/goals for an active task, defaulting to empty stri
   const [withSections, without] = web.phases.backlog;
   assert.equal(withSections.problem, 'It is broken.');
   assert.equal(withSections.goals, '- Fix it.');
-  // A task file with neither section yields '' — the board renders its "add one" affordance
-  // without a null check.
+  // A task file with neither section yields '': the board skips an empty fold without a null check.
   assert.equal(without.problem, '');
   assert.equal(without.goals, '');
 });
@@ -244,6 +243,21 @@ test('DONE entries carry problem/goals through as well, so the Done card can sho
   const web = toWebviewBoard(board, 'ws', D, []);
   assert.equal(web.phases.done[0].problem, 'It was broken.');
   assert.equal(web.phases.done[0].goals, '- Fixed.');
+});
+
+test('WebTask carries approach for active tasks and Done entries, empty string when absent (t-24da)', () => {
+  const [entry] = parseDone('## Tasks\n\n- [x] Shipped\n  - id: t-9\n  - completed: 2026-07-01');
+  const board = {
+    preamble: '',
+    done: [{ ...entry, goals: '- Fixed.', approach: 'Copy the goals path.' }, { ...entry, id: 't-8' }],
+    tasks: [task({ id: 't-1', goals: '- g', approach: 'Touch points: taskfile.ts.' }), task({ id: 't-2' })],
+  };
+  const web = toWebviewBoard(board, 'ws', D, []);
+  const [withApproach, without] = web.phases.backlog;
+  assert.equal(withApproach.approach, 'Touch points: taskfile.ts.');
+  assert.equal(without.approach, '');
+  assert.equal(web.phases.done[0].approach, 'Copy the goals path.');
+  assert.equal(web.phases.done[1].approach, '');
 });
 
 // t-39e2: the Promote button's spinner reads the host's arm set, never a webview guess — so the

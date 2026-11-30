@@ -104,6 +104,28 @@ test('attach drop handlers ignore a drag carrying the reorder type', () => {
   assert.deepEqual(staged, [FILE]);
 });
 
+// t-24da: a groomed card passes its own file handler (attachToFeedback), which gets the same
+// reorder guard as the draft path; a plain file reaches the handler, never attachFile.
+test('a groomed card\'s drop handler ignores a reorder drag and hands a plain file to its own handler', () => {
+  const attached = [];
+  const taken = [];
+  const ctx = context({ attachFile: (id, f) => attached.push([id, f]) }, ['isReorderDrag', 'wireAttachDropAndPaste']);
+  const card = fakeEl();
+  ctx.wireAttachDropAndPaste(card, 't-1', (f) => taken.push(f));
+  const over = card.fire('dragover', dragEvent([REORDER_TYPE]));
+  assert.equal(over.prevented, false);
+  const drop = card.fire('drop', dragEvent([REORDER_TYPE, 'Files'], [FILE]));
+  assert.equal(drop.prevented, false, 'a reorder drag is not taken');
+  assert.deepEqual(taken, [], 'a card dragged over a groomed card opens no composer');
+  const plain = card.fire('drop', dragEvent(['Files'], [FILE]));
+  assert.equal(plain.prevented, true);
+  assert.deepEqual(taken, [FILE], 'a plain file goes to the card\'s own handler');
+  const paste = { clipboardData: { items: [{ kind: 'file', getAsFile: () => FILE }] }, prevented: false, preventDefault() { this.prevented = true; } };
+  card.fire('paste', paste);
+  assert.deepEqual(taken, [FILE, FILE], 'a pasted file too');
+  assert.deepEqual(attached, [], 'attachFile is never reached from a groomed card');
+});
+
 function reorderList() {
   const cards = ['a', 'b', 'c'].map((id, i) => fakeEl({
     dataset: { task: id },

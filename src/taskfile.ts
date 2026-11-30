@@ -2,14 +2,15 @@
 // under `node --test`.
 //
 // Pure content, no frontmatter: the index owns title/phase/model/groomer/questions/feedback.
-// Fixed headings (Meta, Problem, Description, Goals, Worklog, Delivered), all optional; the writer
-// emits canonical order, omits empty sections, and rewrites the H1 from the index title. Problem
-// and Goals (t-2191) are groomer-owned free markdown — the parser validates NEITHER their length
-// nor their bullet shape, so a Goals section written as prose still round-trips; "short and
-// factual" / "a bullet list" is LOOP.md rule text, not a grammar. Unknown headings/keys
-// (including a legacy `## Feedback` section — feedback now lives in the index, not migrated) are
-// preserved verbatim and flagged. Inside Problem, Description and Goals an unknown `## ` line is
-// story text and stays in place; only a known heading ends those three (t-c4d1, not fence-aware).
+// Fixed headings (Meta, Problem, Description, Goals, Approach, Worklog, Delivered), all optional;
+// the writer emits canonical order, omits empty sections, and rewrites the H1 from the index
+// title. Problem, Goals (t-2191) and Approach (t-24da) are groomer-owned free markdown, read-only
+// on the board: the parser validates NEITHER their length nor their shape, so a Goals section
+// written as prose still round-trips; "short and factual" / "a bullet list" / the Approach parts
+// are LOOP.md rule text, not a grammar. Unknown headings/keys (including a legacy `## Feedback`
+// section, feedback now lives in the index, not migrated) are preserved verbatim and flagged.
+// Inside the four story sections an unknown `## ` line is story text and stays in place; only a
+// known heading ends them (t-c4d1, not fence-aware).
 // Fixpoint: serializeTaskFile(parseTaskFile(x)) is idempotent.
 
 import { TaskDetail, normalizeTags } from './model';
@@ -46,9 +47,9 @@ function trimBlankEdges(lines: string[]): string[] {
   return out;
 }
 
-// The six headings the writer emits, and the three free-markdown story sections among them.
-const KNOWN_SECTIONS = ['meta', 'problem', 'description', 'goals', 'worklog', 'delivered'];
-const STORY_SECTIONS = ['problem', 'description', 'goals'];
+// The seven headings the writer emits, and the four free-markdown story sections among them.
+const KNOWN_SECTIONS = ['meta', 'problem', 'description', 'goals', 'approach', 'worklog', 'delivered'];
+const STORY_SECTIONS = ['problem', 'description', 'goals', 'approach'];
 
 // `## Goals `, `##  goals` → `goals`: case-insensitive, surrounding spaces ignored.
 function headingName(line: string): string {
@@ -84,8 +85,8 @@ export function parseTaskFile(text: string): TaskDetail {
     const heading = lines[i];
     const name = headingName(heading);
     const body: string[] = [];
-    // The three story sections are free markdown (t-c4d1): a `## ` line inside them is story text,
-    // and only one of the six known headings ends them. Every other section ends at any `## `.
+    // The four story sections are free markdown (t-c4d1): a `## ` line inside them is story text,
+    // and only one of the seven known headings ends them. Every other section ends at any `## `.
     const story = STORY_SECTIONS.includes(name);
     i++;
     while (i < lines.length && !(/^##\s+/.test(lines[i]) && (!story || KNOWN_SECTIONS.includes(headingName(lines[i]))))) {
@@ -134,6 +135,11 @@ export function parseTaskFile(text: string): TaskDetail {
       case 'goals': {
         const b = trimBlankEdges(body);
         if (b.length) detail.goals = b.join('\n');
+        break;
+      }
+      case 'approach': {
+        const b = trimBlankEdges(body);
+        if (b.length) detail.approach = b.join('\n');
         break;
       }
       case 'worklog': {
@@ -185,10 +191,12 @@ export function serializeTaskFile(detail: TaskDetail, title: string, id: string)
   if (detail.worker) meta.push(`- worker: ${detail.worker}`);
   if (meta.length) blocks.push(['## Meta', ...meta].join('\n'));
 
-  // Canonical order (t-2191): Problem frames the story, Description tells it, Goals close it.
+  // Canonical order (t-2191, t-24da): Problem frames the story, Description tells it, Goals close
+  // it, Approach guides the implementer.
   if (detail.problem) blocks.push(`## Problem\n\n${detail.problem}`);
   if (detail.description) blocks.push(`## Description\n\n${detail.description}`);
   if (detail.goals) blocks.push(`## Goals\n\n${detail.goals}`);
+  if (detail.approach) blocks.push(`## Approach\n\n${detail.approach}`);
   if (detail.worklog.length) {
     const worklogLines = detail.worklog.flatMap((d) => {
       const [first, ...rest] = d.split('\n');

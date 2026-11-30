@@ -1154,24 +1154,23 @@ export class Controller {
       }
       case 'attach': {
         // t-att1 (any file type since t-058e), drag-drop/paste only (no file-picker button). A
-        // whole-card drop (no `field`) appends straight to the task's Description, same as
-        // before. A drop/paste scoped to an already-open Description, answer, or feedback
-        // field (`field` set, keyed by `reqId`) only stages the bytes here — the webview folds
-        // the returned link into that field's own draft value and saves it through the normal
-        // field-patch path, so it lands in the right place instead of always the Description.
+        // drop/paste scoped to an open draft text, answer or feedback composer (`field` set,
+        // keyed by `reqId`) only stages the bytes: the webview folds the returned link into that
+        // field's draft and saves it through the normal patch path. A drop on a groomed card is
+        // sent as `feedback` too (t-24da). A fieldless drop appends to a DRAFT's text; for a
+        // groomed task the store refuses it (only a stale webview still sends one).
         const taskId = String(msg.taskId ?? '');
         const filename = String(msg.filename ?? '');
         if (!taskId || !filename || typeof msg.dataBase64 !== 'string') return;
-        const field = msg.field === 'description' || msg.field === 'answer' || msg.field === 'title' || msg.field === 'feedback' ? msg.field : undefined;
+        const field = msg.field === 'answer' || msg.field === 'title' || msg.field === 'feedback' ? msg.field : undefined;
         const result = await this.store.stageAttachment(
           taskId, filename, base64ToBytes(msg.dataBase64), this.config().maxAttachmentSizeMB * 1024 * 1024, !field
         );
         if (msg.reqId) {
           // Field-scoped: the webview folds the link into the field's draft value, no refresh
-          // here. Whole-card: the webview mirrors the append locally for an immediate repaint
-          // (`description` carries the store's authoritative post-append text), but still
-          // refresh so deferred board state reconciles with disk.
-          BoardPanel.current?.post({ type: 'attachStaged', reqId: msg.reqId, status: result.status, path: result.path, filename, message: result.message, description: result.description, title: result.title });
+          // here. A draft drop: the webview mirrors the appended draft text (`title`, the store's
+          // authoritative text) for an immediate repaint, and the refresh reconciles with disk.
+          BoardPanel.current?.post({ type: 'attachStaged', reqId: msg.reqId, status: result.status, path: result.path, filename, message: result.message, title: result.title });
           if (field) return;
           return this.refresh();
         }
@@ -1180,9 +1179,9 @@ export class Controller {
         return this.refresh();
       }
       case 'detach': {
-        // t-att1 rework: the attachments area's × — delete the staged file and strip its markdown
-        // link from the story's Description in one store-owned step, then mirror the result back
-        // (same reply pattern as attachStaged) so the card repaints while a field is focused.
+        // A draft chip's or a feedback chip's × (t-att1, t-ae10, t-24da): the store deletes or keeps
+        // the staged file and strips the link in one step, then the result is mirrored back (same
+        // reply pattern as attachStaged) so the card repaints while a field is focused.
         const taskId = String(msg.taskId ?? '');
         const relPath = String(msg.path ?? '');
         if (!taskId || !relPath) return;
