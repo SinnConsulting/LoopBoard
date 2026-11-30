@@ -70,30 +70,29 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   comments must not parse as entries).
 - Emoji canonicalization: index parser strips leading ❓ from question text; task-file parser strips
   ⚠️ from `## Feedback`; writers re-add them.
-- Task-file heading order: `## Meta` → `## Problem` → `## Description` → `## Goals` → `## Worklog`
-  → `## Delivered` (t-2191). Problem/Goals are groomer-owned free markdown (no length/shape
-  validation) and the yardstick review judges `## Delivered` against; all three story sections share
-  ONE board renderer (`renderDetailSection`/`DETAIL_SECTIONS`), attachments stay Description-only.
+- Task-file heading order: `## Meta` → `## Problem` → `## Description` → `## Goals` → `## Approach`
+  → `## Worklog` → `## Delivered` (t-2191, t-24da). Problem/Goals/Approach: groomer-owned free markdown
+  (no shape validation); Goals bind (review judges `## Delivered` against them), Approach advises. Board
+  shows the four as read-only folds (`renderReadOnlySection`); a groomed-card drop opens feedback.
 - Task file `tasks/<id>.md` is eager-scaffolded on draft create (t-6ab4: `store.createDraft` writes
   a skeleton — `added: <today>`, everything else empty and so omitted by `serializeTaskFile`, same
   shape the writer already canonicalizes an empty detail to). Missing file (only possible for
   pre-t-6ab4 entries or one deleted out-of-band) still parses as empty detail and card still shows
   the "no detail file yet" hint — no longer fires for ordinary new drafts. Writer rewrites H1 from
   index title on every task-file save (index title wins on divergence).
-- Webview vs concurrent loop writes: board defers incoming refresh while a field is focused
-  (`pendingBoard`, flushed on focusout). Model select normalizes `default (opus)` → `''` before
-  patching so an unchanged default never trips a false same-field conflict.
+- Webview vs concurrent loop writes: board defers incoming refresh while a field is focused or board
+  text is selected (`holdsRefresh` → `pendingBoard`, flushed on focusout/selectionchange; t-24da). Model
+  select normalizes `default (opus)` → `''` before patching so an unchanged default never trips a false same-field conflict.
 - Index `## Tasks` heading + HTML-comment extras round-trip verbatim via `getTasksHeading` /
   `getTasksExtras`.
 - Terminals: plain VSCode terminals (`createTerminal`/`sendText`/`dispose`), one per loop id (only
   `orchestrator` ships), named `Claude Orchestrator`; output can never be read. Loop launches as ONE
-  line: `claude --permission-mode <mode> --model <model> '/loop ...'` — the ~200-char bootstrap
-  prompt (from `buildLoopCommand(store.loopText, …)`, points at `.loopboard/LOOP.md`'s
-  `## Automation`; slices that section out first since LOOP.md has several earlier fences) rides as
-  single-quoted argv. CLI seeds it into REPL input but does NOT auto-submit → lone Enter after
-  `BOOT_DELAY_MS` (post-TUI-boot, past bracketed-paste detection). Pasting into a running REPL (e.g.
-  `/clear`): paste + Enter after `SUBMIT_DELAY_MS`. Short line is apostrophe-free (still
-  `'\''`-escaped).
+  line: `claude --permission-mode <mode> --model <model> '/loop ...'`; ~200-char bootstrap prompt
+  (from `buildLoopCommand(store.loopText, …)`, points at `.loopboard/LOOP.md`'s `## Automation`;
+  slices that section out first since LOOP.md has several earlier fences) rides as single-quoted
+  argv. CLI seeds it into REPL input but does NOT auto-submit → lone Enter after `BOOT_DELAY_MS`
+  (post-TUI-boot, past bracketed-paste detection). Pasting into running REPL (e.g. `/clear`):
+  paste + Enter after `SUBMIT_DELAY_MS`. Short line is apostrophe-free (still `'\''`-escaped).
 - Scheduled loop actions (t-77d1): all three sidebar row buttons keep their immediate left-click
   meaning (▶ `spawnLoop`, ♻ `recycleLoop`, ■ `stopLoop`); RIGHT-click (`contextmenu`, host menu
   suppressed) opens a popover scheduling that same action (preset minutes + `Custom…`, always
@@ -119,7 +118,8 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   controller map; `Model` (`opus|sonnet|fable|haiku`) is only the task value. It never edits code:
   every groom/implementation/review is a subagent on the task's routing keys, else the five defaults
   (bootstrap prompt, plus narrowed per-model effort ranges). NO `auto`: nothing picks a model or
-  effort; complexity is a Meta record. Id override = `ANTHROPIC_DEFAULT_<MODEL>_MODEL` env; old keys read-both.
+  effort (a groomer may ASK the human for a higher `groomer-effort:`, t-24da); complexity is a Meta
+  record. Id override = `ANTHROPIC_DEFAULT_<MODEL>_MODEL` env; old keys read-both.
 - Workspace custom rules (t-4a04): a hand-owned `<!-- loopboard:custom:begin/end -->` free-text
   section in `.loopboard/LOOP.md` — NO setting, NO reconciler, NO config listener (the earlier
   `loopBoard.customRules` + per-line-marker machinery was removed after human rejection; do not

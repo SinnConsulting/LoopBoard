@@ -174,3 +174,56 @@ test('template: Rule 14 and the Automation fence route grooming writes through t
   assert.match(fence, /board-blind: you write its returned report to the board yourself, and first apply any recovered groom\.md, Rule 16/);
   assert.match(fence, /review the PR against the ## Goals you put in its brief/);
 });
+
+// ---- t-24da: the groomer-owned ## Approach and the groomer effort request ----
+
+function rule14() {
+  const tpl = read('media/template-loop.md');
+  return flat(tpl.slice(tpl.indexOf('\n14. '), tpl.indexOf('\n15. ')));
+}
+
+test('template: the task-file format and Rule 4 place the Approach after Goals, groomer-owned, never edited by a worker (t-24da)', () => {
+  const tpl = read('media/template-loop.md');
+  const block = tpl.slice(tpl.indexOf('loopboard:sync:task-file-format:begin'), tpl.indexOf('loopboard:sync:task-file-format:end'));
+  assert.ok(block.indexOf('## Goals') < block.indexOf('## Approach') && block.indexOf('## Approach') < block.indexOf('## Worklog'), 'Goals, Approach, Worklog');
+  assert.match(block, /## Approach\n<optional, groomer-owned, a worker NEVER edits it; how to build it: Goals bind, Approach advises>\n/);
+  assert.match(tpl, /tasks\/<id>\.md {2}# per-task detail: meta, problem, description, goals, approach, worklog, delivered/);
+  const rule4 = flat(tpl.slice(tpl.indexOf('\n4. '), tpl.indexOf('\n5. ')));
+  assert.match(rule4, /\(\+ `## Description`\/`## Approach` for step-7 path fixes, the only exception\), NEVER `## Problem`\/`## Goals`\/`## Approach`; no implementer subagent ever edits the Approach\./);
+});
+
+test('template Rule 14: the GROOM report carries an Approach with five parts, path and symbol, no full diff, or none (t-24da)', () => {
+  const r = rule14();
+  assert.match(r, /It also drafts `## Approach`, the implementer's guide: Touch points \(files, functions, data by path and symbol, in the Approach NEVER line numbers\), Pattern to copy, Steps \(only when order matters\), Rejected \(alternatives and why\), Watch out \(traps: persisted formats, project rules and decisions, tests, tool quirks\)/);
+  assert.match(r, /snippets allowed, NEVER a full ready-made diff; `none` when no guide is needed \(the loop then writes no section\)/);
+  assert.match(r, /Goals bind, Approach advises: the implementer follows it by default, deviates only where the code disagrees and reports each deviation with its reason; review judges pass or fail by Goals only\./);
+  assert.match(r, /re-groom may revise all four groomer-owned sections, the Approach included/);
+  assert.match(r, /grounds claims in latest `main` with file:line/, 'the pinned file:line clause stays beside it');
+});
+
+test('template Rule 16: the GROOM report and the GROOM/WORK/REVIEW briefs carry the Approach (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /The report also carries `## Approach`, or `none` when no guide is needed\./);
+  assert.match(r, /A GROOM brief also carries the Approach rules \(Rule 14\) and the effort request \(Subagents\); a WORK brief the Approach; a REVIEW brief the Goals, the Approach and the deviations the implementer reported\./);
+  assert.ok(r.indexOf('in its brief. A GROOM brief also') > 0, 'right after the pinned brief sentence');
+  assert.ok(r.indexOf('reason for the recommendation. The report also carries') > 0, 'right after the pinned report sentence');
+});
+
+test('template: the groomer may ask for a higher groomer effort; the human answers, the loop writes it (t-24da)', () => {
+  const r = subagentsRule();
+  const start = r.indexOf('- Effort request');
+  assert.ok(start > r.indexOf('Complexity is a RECORD, never routing'), 'a bullet after the Complexity bullet');
+  const b = r.slice(start, r.indexOf('- Haiku helper'));
+  assert.match(b, /^- Effort request \(New\/DRAFT grooming only, never the GROOM step of Automation \(4\)\/\(5\)\)/);
+  assert.match(b, /a GROOM subagent that finds the effort named in its brief too low for the story still returns the full story plus ONE extra human decision naming the effort it ran at, the higher level it asks for \(at most `xhigh`\) and the concrete thing it could not establish at this effort/);
+  assert.match(b, /You write it as a single-line `question:` with two `suggestion:` lines: re-groom at the asked level \(its reason, cost one more groomer run\) first, keep the story as groomed second/);
+  assert.match(b, /Write NO question when the asked level is not above the effort the groomer ran at or is above the groomer model's `<max>`; name the dropped request in your pass report/);
+  assert.match(b, /An answer accepting a level: set `groomer-effort:` to it on the index entry \(the human's level, not yours\), re-groom with a FRESH GROOM subagent at it \(never a SendMessage resume\) and delete the pair/);
+  assert.match(b, /A declining answer: delete the pair, no groomer run unless another answered question on the task needs folding/);
+  assert.match(b, /Nothing raises, lowers or questions a task's `effort:` or `reviewer-effort:`, and no WORK or REVIEW brief carries the request/);
+  // The pinned sentences around it stay word for word.
+  assert.match(r, /EVERY Agent-tool spawn MUST pass `model` and `effort`, NEVER picked or estimated by you/);
+  assert.match(r, /A model it lists as `<model> <min>-<max>` clamps that effort into the range/);
+  assert.match(r, /Complexity is a RECORD, never routing/);
+  assert.match(r, /a resume \(SendMessage\) keeps its spawn effort/);
+});

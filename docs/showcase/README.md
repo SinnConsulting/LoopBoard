@@ -116,10 +116,12 @@ Click **New Story**, write it like you'd brief a colleague, and pick who **groom
 - **Problem** - why the task exists.
 - **Description** - the groomed story.
 - **Goals** - verifiable outcomes; review judges the delivery against them.
+- **Approach** - how to build it, for the implementer (optional).
 - **Questions** - decisions that are yours, often with one-click suggested answers.
 
-Paste, drop or **＋ Attach** screenshots; they're saved under `.loopboard/cache/` and linked from
-the story.
+The groomed story is read-only on the board: change it with feedback or in the file. Paste, drop
+or **＋ Attach** screenshots; they're saved under `.loopboard/cache/`. A file dropped on a groomed
+story becomes feedback: it opens the card's feedback composer with the link, saved on **Save**.
 
 </details>
 
@@ -321,8 +323,9 @@ all state lives in `.loopboard/`.
 - **Field-level, atomic saves.** Every save re-reads the file, patches one field and writes the
   whole file back (temp file + rename). On approval the index entry moves to `DONE.md`; the task
   file stays in `tasks/`.
-- **Images.** Drop, paste or **＋ Attach** them on a card, an answer or the New Story composer.
-  They're stored under `.loopboard/cache/<id>/`, linked from the task, and deleted on approval.
+- **Images.** Drop, paste or **＋ Attach** them on a draft, an answer, a feedback item or the New
+  Story composer; one dropped on a groomed story becomes feedback. They're stored under
+  `.loopboard/cache/<id>/`, linked from the task, and deleted on approval.
 - **Gitignore it (recommended).** LoopBoard never edits your `.gitignore`, so add `.loopboard/`
   yourself: `debug.log` records values verbatim and attached images land in `cache/`.
 

@@ -111,7 +111,7 @@ class Host {
     const done = parseDone(this.read('DONE.md') || '').map((entry) => {
       const text = this.read(`tasks/${entry.id}.md`);
       const detail = text === undefined ? emptyDetail() : parseTaskFile(text);
-      return { ...entry, problem: detail.problem, description: detail.description, goals: detail.goals, delivered: detail.delivered, tags: detail.tags };
+      return { ...entry, problem: detail.problem, description: detail.description, goals: detail.goals, approach: detail.approach, delivered: detail.delivered, tags: detail.tags };
     });
     const tagRegistry = registryEntries(parseRegistry(this.read('tags.md') || ''));
     return { preamble: doc.preamble, tasks, done, tagRegistry };
