@@ -384,9 +384,10 @@ New v2 checklist (from REFACTORING.md Phase 8):
     lines, edit any one task's title → the save rewrites the whole index and EVERY entry's `rev:`
     line is gone, with no "unparsed line" warning chip on any card and no other content changed.
     Then, on a **Backlog** task with nothing In Progress and `loopBoard.debug: verbose`, edit its
-    **description** (a `tasks/<id>.md` write) → `.loopboard/TODO.md` is byte-for-byte UNCHANGED on
-    disk (one file per save is back), and that task's loop is still nudged, the line naming
-    `description edited` — the detail-side change signal that replaced `rev:`. Append a
+    `## Description` by hand in `tasks/<id>.md` (t-24da: the Description is read-only on the
+    board) → `.loopboard/TODO.md` is byte-for-byte UNCHANGED on disk (one file per save is back),
+    and that task's loop is still nudged, the line naming `description edited`, the detail-side
+    change signal that replaced `rev:`. Append a
     `## Worklog` line to the same `tasks/<id>.md` by hand → one more nudge, naming
     `worklog appended`.
 11. **Delivered/Feedback render as markdown (t-7a94):** a Review card whose Delivered note
@@ -597,7 +598,8 @@ New v2 checklist (from REFACTORING.md Phase 8):
     the `＋ Note to worker` button. Click the note's **delete** → the note disappears at once.
     Repeat each by pressing Save, then clicking into another card field before the confirming
     refresh lands (a click outside no longer saves anything — t-4877): the saved text still
-    stands, and does not revert to the old value while that field stays focused. Same for a description edit and, on a
+    stands, and does not revert to the old value while that field stays focused. Same (t-24da: no
+    description edit any more, item 73) on a
     Review card, a feedback save (the amber "Your pending feedback" block appears immediately) and
     an answer save. Conflict path unchanged: edit the same field on disk between opening the editor
     and saving → the "changed on disk" toast still wins and the card shows the disk value.
