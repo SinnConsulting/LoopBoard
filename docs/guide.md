@@ -319,6 +319,7 @@ all state lives in `.loopboard/`.
   LOOP.md          workflow rules + the loop instructions, re-read every pass
   tasks/<id>.md    per task: meta, problem, description, goals, worklog, delivered
   cache/<id>/      attached images (created on the first attach)
+  backup/          copies of TODO.md, kept by LoopBoard (created on the first copy)
   debug.log        trace, only while loopBoard.debug is on (capped at 10 MB)
 ```
 
@@ -328,6 +329,10 @@ all state lives in `.loopboard/`.
 - **Images.** Drop, paste or **＋ Attach** them on a draft, an answer, a feedback item or the New
   Story composer; one dropped on a groomed story becomes feedback. They're stored under
   `.loopboard/cache/<id>/`, linked from the task, and deleted on approval.
+- **Copies of the index.** LoopBoard keeps the 20 newest versions of `TODO.md` in
+  `.loopboard/backup/` (plus up to 5 from before entries went missing), refuses a board write that
+  would lose entries, and warns when entries vanish or lines look cut. The directory ignores itself
+  for git (its own `.gitignore`), and restoring a copy is up to you.
 - **Gitignore it (recommended).** LoopBoard never edits your `.gitignore`, so add `.loopboard/`
   yourself: `debug.log` records values verbatim and attached images land in `cache/`.
 

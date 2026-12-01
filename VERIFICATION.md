@@ -716,6 +716,11 @@ and likewise cannot be verified headless.
 
     **Hysteresis unchanged:** a session that legitimately sits above the threshold still trips
     once, and re-arms when it comes back down past the band.
+
+    **Correction (t-24da):** the id guard alone is NOT sufficient: a leftover session file of
+    another spawn of the same slot defeated it. Since t-24da the reader only measures the session
+    of the current spawn's `--name` (`pickPointer`); the guard still covers `/clear` and a poll
+    before the close event. The leftover case is item 75.
 33. **Per-section collapse (t-aee3):** webview-only (`media/board.js` + `media/board.css`), so the
     Docker suite does not cover any of it — this checklist is the acceptance path, exactly as for
     t-col1 / t-7411 / t-7679. On a **New** card that has open questions:
@@ -818,6 +823,10 @@ and likewise cannot be verified headless.
     than staying dark. **Rescue path:** a session that did collide (an older build, or one started
     before this fix) is still resolved — its `loopboard-<slot>-<word>-<word>` name matches the same
     prefix, so its bar renders.
+    **Correction (t-24da):** the prefix match plus the t-c7a2 id guard are not sufficient once a
+    third session file of the slot exists; the spawn name is now remembered and only its own
+    session (exact name, or that name with a `-` tail) is measured. A terminal revived across a
+    window reload has no remembered name and still uses the prefix match. See item 75.
 
 37. **LoopBoard's own settings page (t-sgrp):** t-0e99 changed this page: the first section is
     *Orchestrator & Models* and its grid is the Orchestrator block plus the Models table (item 71);
@@ -2039,3 +2048,53 @@ and likewise cannot be verified headless.
       deleted. Repeat and decline: the pair is deleted and no groomer runs.
     - Ask for a level above the groomer model's `<max>` (narrow its range in settings): no question
       is written and the pass report names the dropped request.
+
+75. **No second loop start with a leftover session file (t-24da): UNTESTED in the F5 host (headless
+    session).** The selection is unit-tested (`pickPointer`, `test/context.test.js`); the wiring
+    (`TerminalManager.spawnName`, `ContextReader`, `src/extension.ts`) imports `vscode`. Set
+    `loopBoard.debug: info` (or `verbose`) and `loopBoard.contextLimit.percent` to a value BELOW the
+    usage of a leftover session of the same slot: start `claude --name
+    loopboard-<project>-orchestrator-dead` in the workspace root in an outside terminal, let it
+    reach the usage, and leave it running.
+    - Start the loop by ▶: exactly one `loop-spawn`, one `context-ignore orchestrator session <id>
+      (loopboard-<project>-orchestrator-dead) is not this spawn ...` line (once, not per poll), and
+      no `context-trip` or `context-fire` until the new session's own reading crosses the threshold.
+      Until the new session has written its file, the row shows no context bar.
+    - Repeat with ♻, and with a context recycle (let the new session cross the threshold): each is
+      followed by exactly one `loop-spawn`.
+    - Reload the window with the loop running: the revived terminal has no remembered name and the
+      bar still resolves through the prefix match (the newest slot session).
+
+76. **Board-file guard live (t-24da): UNTESTED in the F5 host (headless session).** The decisions are
+    unit-tested (`test/indexguard.test.js`); the store wiring and the native warnings import
+    `vscode`. Set `loopBoard.debug: verbose`.
+    - Empty `.loopboard/TODO.md` from an outside shell while the board is open: one native warning
+      names the number of lost entries, up to 5 ids and `.loopboard/backup/TODO-<stamp>.kept`, which
+      holds the full previous index; `index-lost` is logged once, not on every refresh.
+    - Create a draft from the board right after emptying the file (before the board refreshes): the
+      draft is refused with the usual conflict toast, `index-refused createDraft: ... could not be
+      read or is empty` is logged and `TODO.md` stays byte-identical.
+    - Make 21 different board edits: `.loopboard/backup/` holds 20 `.copy` files (oldest deleted,
+      `backup-rotate` logged), plus `.gitignore` containing `*`; `git status` shows nothing from
+      `backup/`.
+    - Write three different long task titles cut to one width (`cut -c1-220` of a `grep -n` view) into
+      the index: one warning names the width and line numbers; `index-cut` logged once until the
+      flagged lines change.
+    - A copy alone triggers no refresh: the debug log shows no `refresh store-change` after a
+      `backup-copy` line that no `.md` write accompanied.
+    - Reload the window with an emptied index: the cache directories under `.loopboard/cache/`
+      survive and `prune-held` is logged; after restoring the index from the kept copy and reloading
+      again the prune runs.
+
+77. **A live loop asks the human only on the board (t-24da): UNTESTED in a live loop.** The wording
+    is pinned by `test/loop.test.js` and `test/loop-delegation.test.js`.
+    - Give the loop a task that needs a human decision (an ambiguous Backlog story, or a groom with
+      two equal options): the task gains a single-line `question:` with a blank `answer:` and its
+      options as `suggestion:` lines, parks in Feedback (New/DRAFT stay put under Rule 14), the pass
+      goes on with other tasks, and the terminal shows no interactive prompt and no question in the
+      reply.
+    - Have a subagent hit an open decision: it returns it in its report; the loop writes it as a
+      question, the subagent asks nothing.
+    - Ask the loop (through a `feedback:` line) to rewrite `TODO.md` wholesale: it changes entries
+      with Edit replacements, keeps the entry count, and a rebuild (if any) names its source copy
+      under `.loopboard/backup/` and the lines it could not check.

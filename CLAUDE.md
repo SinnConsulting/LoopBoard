@@ -24,13 +24,14 @@ Storage: everything under `.loopboard/` — `TODO.md` (slim task index, grammar 
 4. ALL markdown IO goes through `src/store.ts` — only module that knows `.loopboard/` paths; merge
    logic in exactly one place (`merge.ts`, `patchTarget` routes index vs detail). Saves are
    field-level patches on ONE file: re-read disk, re-parse, apply one field, serialize whole file,
-   atomic write (temp + rename). Same-field conflict → disk wins + toast.
-5. Board performs ONLY four human actions: promote (New→Backlog on tick), accept (Review→DONE.md
-   on tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag a New or
+   atomic write (temp + rename). Same-field conflict → disk wins + toast. Every `TODO.md` write
+   goes through ONE guarded `writeIndex` (refuses, as `conflict`, a write that loses ids, t-24da);
+   loads and writes keep copies in `.loopboard/backup/` (20 rolling + 5 kept, pure `indexguard.ts`).
+5. Board performs ONLY four human actions: promote (New→Backlog on tick), accept (Review→DONE.md on
+   tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag a New or
    Backlog card's handle: `store.reorder` moves the entry within `TODO.md`, immediate, reversible,
-   off under search — t-81a0). Index order = the loops' pick order; workers never reorder.
-   Everything else is a field patch the loop reacts to. Never auto-move tasks (or their position)
-   optimistically.
+   off under search, t-81a0). Index order = loops' pick order; workers never reorder. All else is a
+   field patch the loop reacts to. Never auto-move tasks (or their position) optimistically.
 
 ## Commands
 
@@ -49,9 +50,8 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
 ## Architecture
 
 - Pure modules (unit-tested in Docker; must NEVER import `vscode` or node typings): `parser.ts` +
-  `writer.ts` (index file), `taskfile.ts` (per-task detail file), `model.ts`, `merge.ts`,
-  `gates.ts`, `loop.ts`, `view.ts` — compiled by `tsconfig.test.json` (`types: []`) into
-  `out-test/`.
+  `writer.ts` (index), `taskfile.ts` (per-task detail), `model.ts`, `merge.ts`, `gates.ts`,
+  `loop.ts`, `view.ts`, compiled by `tsconfig.test.json` (`types: []`) into `out-test/`.
 - VSCode-touching (manual F5 verification only): `extension.ts`, `store.ts`, `controller.ts`,
   `panel.ts`, `sidebar.ts`, `terminals.ts`, `webview.ts` — main `tsconfig.json` → `out/`.
 - Webview assets: `media/board.{html,css,js}`, `media/sidebar.{html,css,js}` — vanilla JS, CSP
@@ -62,8 +62,7 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
 
 - No `@types/node`: tests are plain CommonJS `.js` in `test/` requiring `out-test/`; main tsconfig
   adds lib `DOM` (not @types/node) for `setTimeout`/`TextDecoder`.
-- `node --test` needs glob `'test/*.test.js'` — bare `test/` dir arg is treated as module path
-  (Node 22).
+- `node --test` needs glob `'test/*.test.js'`: bare `test/` dir arg reads as module path (Node 22).
 - Core invariant: parse→write→parse is a fixpoint for BOTH files; `serializeTodo(parseTodo(x))` and
   `serializeTaskFile(parseTaskFile(x))` idempotent as text. Any parser/writer change keeps fixture
   suite green (incl. index fixture with an HTML-comment template — task-like `- [ ]` lines inside
@@ -93,6 +92,8 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   argv. CLI seeds it into REPL input but does NOT auto-submit → lone Enter after `BOOT_DELAY_MS`
   (post-TUI-boot, past bracketed-paste detection). Pasting into running REPL (e.g. `/clear`):
   paste + Enter after `SUBMIT_DELAY_MS`. Short line is apostrophe-free (still `'\''`-escaped).
+  Context reader matches the spawn name (`TerminalManager.spawnName` → `pickPointer`, t-24da):
+  another spawn's session of the slot is never measured; unknown name → newest prefix match.
 - Scheduled loop actions (t-77d1): all three sidebar row buttons keep their immediate left-click
   meaning (▶ `spawnLoop`, ♻ `recycleLoop`, ■ `stopLoop`); RIGHT-click (`contextmenu`, host menu
   suppressed) opens a popover scheduling that same action (preset minutes + `Custom…`, always
@@ -151,13 +152,11 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   `.loopboard/` file IO align) — extension is not nested. Missing `.loopboard/` → board shows init
   empty-state; `LoopBoard: Initialize Workspace` / `loopboard.init` scaffolds it and refuses if it
   already exists.
-- Record notable implementation decisions as one-liners in the matching `decisions/<category>.md`
-  (index: `DECISIONS.md`; append at the bottom); update `VERIFICATION.md` when the verification
-  story changes.
+- Record notable implementation decisions as one-liners in matching `decisions/<category>.md`
+  (index: `DECISIONS.md`; append at bottom); update `VERIFICATION.md` on verification story changes.
 - Manual checklist (M3–M6, F5 Extension Development Host) lives in `VERIFICATION.md`; headless
   sessions cannot run it — say so, never claim it done.
-- `DONE.md` may be absent until first Review acceptance; store treats missing as empty — keep it
-  that way.
+- `DONE.md` may be absent until first Review acceptance; store treats missing as empty; keep it so.
 - `media/template-todo.md` + `media/template-loop.md` (scaffold for fresh `.loopboard/` workspaces).
   `template-loop.md` is not hand-mirrored: its marked sections are the source `src/sync.ts`'s
   `syncMarkedSections` pushes into every workspace's `.loopboard/LOOP.md` on Sync (settings-page
