@@ -126,6 +126,8 @@ export class Controller {
   // it is the old file's echo and is dropped whole (`isStaleSession`), before the threshold is even
   // looked at. Released only by a reading with a DIFFERENT id, never by ■ or ▶: a ▶ after ■ starts
   // a new process with a new id, so the guard is inert there and still covers the same race.
+  // Since t-24da the reader resolves only the current spawn's own session, which keeps another
+  // spawn's leftover out; this guard remains for `/clear` and the poll before the close event.
   private contextEnded = new Map<LoopId, string>();
   // Live subagents per slot (t-sbag), filled by the same poll as `contextUsage`. `agentBusy` is the
   // SECOND busy signal next to the tracker's In-Progress task: a loop whose session still has an
@@ -335,6 +337,11 @@ export class Controller {
   async refresh(trigger = 'message'): Promise<void> {
     this.store.debugLog('verbose', 'refresh', trigger);
     const board = await this.store.load();
+    // Native, not a board toast: the loop runs with the board tab closed (t-24da).
+    for (const message of this.store.takeIndexWarnings()) {
+      this.store.debugLog('info', 'popup', `warning - ${message}`);
+      void vscode.window.showWarningMessage(message);
+    }
     this.maybeNudge(this.lastBoard, board);
     this.lastBoard = board;
     // A deferred restart fires on the idle signal: the freshly loaded board is the only place "is
@@ -451,9 +458,10 @@ export class Controller {
         // case that genuinely has nothing to show.
         continue;
       }
-      // The ended session's echo (t-c7a2): the new `claude` has not written its session file yet,
-      // so the reader still resolves the id we just killed and its transcript still reads at the
-      // pre-restart number. Drop the reading WHOLE — it is not stored (so the row shows no bar,
+      // The ended session's echo (t-c7a2): after a `/clear`, or on a poll between `dispose()` and
+      // the close event, the reader can still resolve the id we just ended and its transcript
+      // still reads at the pre-restart number (a respawn's new name never matches the old file,
+      // t-24da). Drop the reading WHOLE — it is not stored (so the row shows no bar,
       // today's "no measurement" rendering, rather than a stale one), not compared against the
       // threshold and cannot trip. The hysteresis below keeps its meaning for the NEW session; this
       // guard sits in front of it rather than replacing it.

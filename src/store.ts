@@ -5,6 +5,7 @@
 //   <workspace>/.loopboard/LOOP.md          rules + loop worker instructions
 //   <workspace>/.loopboard/tags.md          tag colors (lazy, t-0b10; a missing file reads as empty)
 //   <workspace>/.loopboard/tasks/<id>.md    per-task detail
+//   <workspace>/.loopboard/backup/          copies of TODO.md (t-24da; never `*.md`, own .gitignore)
 import * as vscode from 'vscode';
 import { Board, DoneEntry, IndexEntry, Task, TaskDetail } from './model';
 import { parseTodo, parseDone, EDITABLE_PHASES } from './parser';
@@ -16,6 +17,10 @@ import { isEmptyOrMissing, planSync, SyncPlan } from './sync';
 import { Mutex } from './serialize';
 import { attachRoute, stripAttachmentLink, unreferencedAttachments } from './attachments';
 import { parseRegistry, serializeRegistry, registryEntries, registryUnparsedCount, applyTagColor } from './tags';
+import {
+  checkIndexWrite, copyName, cutKey, describeCut, describeLoss, findCutLines, indexIds, lostIds,
+  newestCopy, planRotation, pruneHold,
+} from './indexguard';
 
 export type SaveOutcome = { status: 'applied' | 'conflict' | 'notfound' | 'error' | 'unsupported'; message?: string };
 export type AttachOutcome = SaveOutcome & { path?: string; description?: string; title?: string; feedback?: string[] };
@@ -79,6 +84,7 @@ export class Store {
   private tagsUri: vscode.Uri;
   private tasksDir: vscode.Uri;
   private cacheDir: vscode.Uri;
+  private backupDir: vscode.Uri;
   private debugLogUri: vscode.Uri;
   private watchers: vscode.FileSystemWatcher[] = [];
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -98,6 +104,20 @@ export class Store {
   // never target the same temp path.
   private tmpSeq = 0;
   todoMissing = false;
+  // Index guard (t-24da). `observedIds`: the ids of the last TODO.md version this session saw, set
+  // by every load AND every own index write (else a board delete followed by another board write
+  // inside the watcher debounce would read as a loss). `indexGen` counts own writes, so a load
+  // that read before one of them does not move the baseline back. `guardLock` serializes the
+  // baseline, the copies and the guarded write; load() takes it without `writeLock`.
+  private observedIds: string[] | undefined;
+  private indexGen = 0;
+  private guardLock = new Mutex();
+  private lastCopy: { text: string; name: string } | undefined;
+  private copyBaselineRead = false;
+  private lastCopyMs = 0;
+  private lastCutKey = '';
+  private pruneHeldLogged = false;
+  private indexWarnings: string[] = [];
 
   // `getDebugLevel` reads loopBoard.debug on demand — injected so the store stays config-agnostic
   // (no getConfiguration call here) and testable. Defaults to `off` (no logging) when unset.
@@ -109,6 +129,7 @@ export class Store {
     this.tagsUri = vscode.Uri.joinPath(this.loopboardUri, 'tags.md');
     this.tasksDir = vscode.Uri.joinPath(this.loopboardUri, 'tasks');
     this.cacheDir = vscode.Uri.joinPath(this.loopboardUri, 'cache');
+    this.backupDir = vscode.Uri.joinPath(this.loopboardUri, 'backup');
     this.debugLogUri = vscode.Uri.joinPath(this.loopboardUri, 'debug.log');
   }
 
@@ -234,6 +255,7 @@ export class Store {
   }
 
   async load(): Promise<Board> {
+    const gen = this.indexGen;
     const todoText = await this.readFile(this.todoUri);
     this.todoMissing = todoText === undefined;
     const doneText = (await this.readFile(this.doneUri)) ?? '';
@@ -264,11 +286,17 @@ export class Store {
     const registry = parseRegistry((await this.readFile(this.tagsUri)) ?? '');
     const tagRegistry = registryEntries(registry);
     this.debugLog('verbose', 'tags-read', `${tagRegistry.length} tag(s), ${registryUnparsedCount(registry)} unparsed line(s)`);
+    const lost = await this.observeIndex(todoText, doneEntries.map((e) => e.id), gen);
     // Once per session: prune cache dirs whose task exists in neither index nor DONE (a task
-    // removed outside the board strands its attachments — cleanup otherwise only fires on
-    // acceptance or board-side delete). Skipped when TODO.md is missing: an empty index then
-    // means "unreadable", not "no tasks", and pruning would wipe every live cache dir.
-    if (!this.prunedOrphans && !this.todoMissing) {
+    // removed outside the board strands its attachments; cleanup otherwise only fires on
+    // acceptance or board-side delete). Held while the index is missing, empty or lossy: such an
+    // index means "unreadable or damaged", not "no tasks", and pruning would wipe live cache dirs.
+    const hold = this.prunedOrphans ? undefined : pruneHold(this.todoMissing, doc.entries.length, lost);
+    if (hold && !this.pruneHeldLogged) {
+      this.pruneHeldLogged = true;
+      this.debugLog('info', 'prune-held', `cache prune held (${hold}); retried on a later load`);
+    }
+    if (!this.prunedOrphans && !hold) {
       this.prunedOrphans = true;
       const liveIds = new Set<string>([...doc.entries.map((e) => e.id), ...doneEntries.map((e) => e.id)]);
       void this.pruneOrphanedCacheDirs(liveIds);
@@ -277,6 +305,154 @@ export class Store {
   }
 
   private prunedOrphans = false;
+
+  // The native warnings the last loads found (lost entries, cut lines), each handed out once.
+  takeIndexWarnings(): string[] {
+    const out = this.indexWarnings;
+    this.indexWarnings = [];
+    return out;
+  }
+
+  // Load-time half of the index guard: compare the loaded index with the previous observed
+  // version (first load of a session: the newest copy on disk), keep the copy from before a loss
+  // outside the rotation, check for cut lines, copy the loaded text, move the baseline. Returns
+  // the number of lost ids (0 when skipped).
+  private async observeIndex(todoText: string | undefined, doneIds: string[], gen: number): Promise<number> {
+    return this.guardLock.run(async () => {
+      if (gen !== this.indexGen) {
+        this.debugLog('verbose', 'index-observe', 'skipped: an own index write landed during this load');
+        return 0;
+      }
+      const loaded = indexIds(todoText ?? '');
+      let previous = this.observedIds;
+      if (!previous) {
+        await this.ensureCopyBaseline();
+        previous = this.lastCopy ? indexIds(this.lastCopy.text) : undefined;
+      }
+      const lost = previous ? lostIds(previous, loaded, doneIds) : [];
+      if (lost.length) {
+        const kept = await this.keepCopy();
+        const what = todoText === undefined ? 'TODO.md could not be read' : !todoText.trim() ? 'TODO.md is empty' : `${loaded.length} entries left`;
+        this.debugLog('info', 'index-lost', `${lost.length} id(s) gone and not in DONE.md (${what}): ${lost.join(', ')}; kept copy ${kept ?? 'none'}`);
+        this.indexWarnings.push(describeLoss(lost, kept));
+      }
+      const cut = findCutLines(todoText ?? '');
+      const key = cutKey(cut);
+      if (cut && key !== this.lastCutKey) {
+        this.debugLog('info', 'index-cut', `${cut.lines.length} different lines end at ${cut.width} ${cut.unit}: line ${cut.lines.join(', ')}`);
+        this.indexWarnings.push(describeCut(cut));
+      }
+      this.lastCutKey = key;
+      await this.copyIndex(todoText);
+      this.observedIds = loaded;
+      return lost.length;
+    });
+  }
+
+  // The only `TODO.md` write (t-24da). `read` is the text the caller just read and built `text`
+  // from; `removes` the ids the operation removes (accept and delete: their own). Refuses, leaving
+  // the file untouched, on ids lost against the observed baseline (not in DONE.md) or ids the
+  // write would drop; a refusal is the existing `conflict` outcome at every caller.
+  private async writeIndex(op: string, read: string | undefined, text: string, removes: string[] = []): Promise<boolean> {
+    return this.guardLock.run(async () => {
+      const readIds = indexIds(read ?? '');
+      const writeIds = indexIds(text);
+      let verdict = checkIndexWrite(this.observedIds, readIds, writeIds, [], removes);
+      // DONE.md is read only when an id is missing, not on every write.
+      if (!verdict.ok && verdict.stage === 'read') {
+        verdict = checkIndexWrite(this.observedIds, readIds, writeIds, parseDone((await this.readFile(this.doneUri)) ?? '').map((e) => e.id), removes);
+      }
+      if (!verdict.ok) {
+        const why = verdict.stage === 'write'
+          ? 'the write would drop'
+          : read === undefined || !read.trim() ? 'TODO.md could not be read or is empty, last observed version held' : 'TODO.md lost since last observed';
+        this.debugLog('info', 'index-refused', `${op}: ${why} ${verdict.missing.join(', ')}; TODO.md left untouched`);
+        return false;
+      }
+      await this.copyIndex(read);
+      await this.atomicWrite(this.todoUri, text);
+      this.indexGen++;
+      this.observedIds = writeIds;
+      // The written version is copied too, so a window closed before the watcher's load does not
+      // leave the pre-write copy as the next session's baseline (a board delete would read as lost).
+      await this.copyIndex(text);
+      return true;
+    });
+  }
+
+  // Under guardLock. A complete copy of a non-blank index text, unless it equals the last copy.
+  // A failed copy is logged and does not block the write it precedes.
+  private async copyIndex(text: string | undefined): Promise<string | undefined> {
+    if (text === undefined || !text.trim()) return undefined;
+    await this.ensureCopyBaseline();
+    if (this.lastCopy?.text === text) return this.lastCopy.name;
+    try {
+      await vscode.workspace.fs.createDirectory(this.backupDir);
+      const ignore = vscode.Uri.joinPath(this.backupDir, '.gitignore');
+      if (!(await this.fileExists(ignore))) await this.atomicWrite(ignore, '*\n');
+      const now = Math.max(Date.now(), this.lastCopyMs + 1);
+      this.lastCopyMs = now;
+      const name = copyName(now);
+      await this.atomicWrite(vscode.Uri.joinPath(this.backupDir, name), text);
+      this.lastCopy = { text, name };
+      this.debugLog('verbose', 'backup-copy', `${name} (${indexIds(text).length} entries)`);
+      await this.rotateCopies('copy');
+      return name;
+    } catch (err) {
+      this.debugLog('info', 'backup-copy', `failed, no copy of this version: ${err instanceof Error ? err.message : String(err)}`);
+      return undefined;
+    }
+  }
+
+  // Under guardLock: the last copy (the version before a loss) duplicated as a `.kept` copy,
+  // which the rolling rotation never deletes. Returns its workspace-relative path.
+  private async keepCopy(): Promise<string | undefined> {
+    if (!this.lastCopy) return undefined;
+    const name = this.lastCopy.name.replace(/\.copy$/, '.kept');
+    try {
+      await this.atomicWrite(vscode.Uri.joinPath(this.backupDir, name), this.lastCopy.text);
+      this.debugLog('verbose', 'backup-copy', `${name} kept outside the rotation`);
+      await this.rotateCopies('kept');
+      return `.loopboard/backup/${name}`;
+    } catch (err) {
+      this.debugLog('info', 'backup-copy', `failed to keep ${name}: ${err instanceof Error ? err.message : String(err)}`);
+      return undefined;
+    }
+  }
+
+  private async rotateCopies(kind: 'copy' | 'kept'): Promise<void> {
+    let entries: [string, vscode.FileType][];
+    try {
+      entries = await vscode.workspace.fs.readDirectory(this.backupDir);
+    } catch {
+      return;
+    }
+    for (const name of planRotation(entries.map(([n]) => n), kind)) {
+      try {
+        await vscode.workspace.fs.delete(vscode.Uri.joinPath(this.backupDir, name));
+        this.debugLog('verbose', 'backup-rotate', `${name} deleted`);
+      } catch {
+        // already gone
+      }
+    }
+  }
+
+  // Once per session, the newest copy on disk becomes the last copy: the first load's loss
+  // baseline, and what an unchanged text is compared with.
+  private async ensureCopyBaseline(): Promise<void> {
+    if (this.copyBaselineRead) return;
+    this.copyBaselineRead = true;
+    let entries: [string, vscode.FileType][];
+    try {
+      entries = await vscode.workspace.fs.readDirectory(this.backupDir);
+    } catch {
+      return;
+    }
+    const name = newestCopy(entries.map(([n]) => n));
+    if (!name) return;
+    const text = await this.readFile(vscode.Uri.joinPath(this.backupDir, name));
+    if (text !== undefined && !this.lastCopy) this.lastCopy = { text, name };
+  }
   private async pruneOrphanedCacheDirs(liveIds: Set<string>): Promise<void> {
     let entries: [string, vscode.FileType][];
     try {
@@ -319,7 +495,8 @@ export class Store {
     if (bytes.byteLength > maxBytes) {
       return { status: 'error', message: `Attachment is too large (max ${Math.round(maxBytes / (1024 * 1024))}MB).` };
     }
-    const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+    const indexText = await this.readFile(this.todoUri);
+    const doc = parseTodo(indexText ?? '');
     const entry = doc.entries.find((e) => e.id === taskId);
     if (!entry) return { status: 'notfound' };
     const route = attachRoute(entry.isDraft, !appendToDraft);
@@ -341,7 +518,7 @@ export class Store {
     // and can be lost when grooming rewrites ## Description. Append to the index title instead,
     // as `[name](path)` (image name, then the path in brackets).
     entry.title = `${entry.title} [${safeName}](${relPath})`;
-    await this.atomicWrite(this.todoUri, serializeTodo(doc));
+    if (!(await this.writeIndex('attach', indexText, serializeTodo(doc)))) return { status: 'conflict' };
     return { status: 'applied', path: relPath, title: entry.title };
   }
 
@@ -355,7 +532,8 @@ export class Store {
   async resolvePendingLinks(taskId: string, files: { token: string; name: string; path: string }[], removedTokens: string[] = []): Promise<void> {
     if (!files.length && !removedTokens.length) return;
     await this.writeLock.run(async () => {
-      const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+      const indexText = await this.readFile(this.todoUri);
+      const doc = parseTodo(indexText ?? '');
       const entry = doc.entries.find((e) => e.id === taskId);
       if (!entry) return;
       let title = entry.title;
@@ -374,7 +552,7 @@ export class Store {
       }
       if (title !== entry.title) {
         entry.title = title;
-        await this.atomicWrite(this.todoUri, serializeTodo(doc));
+        if (!(await this.writeIndex('resolvePendingLinks', indexText, serializeTodo(doc)))) return;
         this.debugLog('verbose', 'resolvePendingLinks', `${taskId} -> ${files.length} link(s), ${removedTokens.length} removed`);
       }
     });
@@ -417,14 +595,15 @@ export class Store {
       return { status: 'error', message: 'Not a staged attachment of this task.' };
     }
     return this.writeLock.run(async () => {
-      const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+      const indexText = await this.readFile(this.todoUri);
+      const doc = parseTodo(indexText ?? '');
       const entry = doc.entries.find((e) => e.id === taskId);
       if (!entry) return { status: 'notfound' as const };
       if (!entry.isDraft) {
         const removed = entry.feedback.filter((f) => stripAttachmentLink(f, relPath) !== f).join('\n');
         if (removed) {
           entry.feedback = entry.feedback.map((f) => stripAttachmentLink(f, relPath)).filter((f) => f.length > 0);
-          await this.atomicWrite(this.todoUri, serializeTodo(doc));
+          if (!(await this.writeIndex('detach', indexText, serializeTodo(doc)))) return { status: 'conflict' as const };
           this.debugLog('verbose', 'detach-feedback', `${taskId} -> stripped ${relPath} from feedback`);
           await this.deleteUnreferencedAttachments(entry, removed);
         }
@@ -467,7 +646,7 @@ export class Store {
       // Only the INDEX halves (title on a draft, feedback text) need the index rewritten; a description
       // strip is a task-file write on its own since the `rev:` bump it used to persist is gone.
       if (titleChanged || feedbackChanged) {
-        await this.atomicWrite(this.todoUri, serializeTodo(doc));
+        if (!(await this.writeIndex('detach', indexText, serializeTodo(doc)))) return { status: 'conflict' as const };
       }
       this.debugLog('verbose', 'detach', `${taskId} -> ${relPath}`);
       return { status: 'applied' as const, description: detail.description, title: entry.title, feedback: entry.feedback };
@@ -507,7 +686,8 @@ export class Store {
   async applyFieldPatch(patch: FieldPatch): Promise<SaveOutcome> {
     return this.writeLock.run(async () => {
       if (patchTarget(patch.field) === 'index') {
-        const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+        const indexText = await this.readFile(this.todoUri);
+        const doc = parseTodo(indexText ?? '');
         const result = applyPatch(doc, patch);
         const fb = patch.field === 'feedbackAdd' ? 'feedback-add'
           : patch.field === 'feedbackItem' ? (patch.value.trim() ? 'feedback-edit' : 'feedback-delete')
@@ -524,7 +704,7 @@ export class Store {
           if (result.status === 'unsupported') this.debugLog('info', 'unsupported', `${patch.taskId} ${patch.field} -> ${patch.value}`);
           return { status: result.status };
         }
-        await this.atomicWrite(this.todoUri, serializeTodo(doc));
+        if (!(await this.writeIndex(fb ?? patch.field, indexText, serializeTodo(doc)))) return { status: 'conflict' };
         this.debugLog('verbose', fb ?? 'patch', `${patch.taskId} ${fb ? `#${patch.itemIndex ?? 'end'}` : patch.field} -> applied = ${patch.value}`);
         // The single-line rule (t-c4d1) changed the value on its way to disk: say what came in and
         // what was stored (JSON-quoted, so the folded line breaks stay visible on one log line).
@@ -539,7 +719,8 @@ export class Store {
         return { status: 'applied' };
       }
       // Detail patch: need the index entry for its id + title (writer rewrites the H1).
-      const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+      const indexText = await this.readFile(this.todoUri);
+      const doc = parseTodo(indexText ?? '');
       const entry = doc.entries.find((e) => e.id === patch.taskId);
       if (!entry) return { status: 'notfound' };
       const detailText = await this.readFile(this.taskUri(entry.id));
@@ -583,7 +764,8 @@ export class Store {
   // the ready predicate, else nothing is written and the outcome is `conflict`.
   async promote(taskId: string, today: string, onlyIfReady = false): Promise<SaveOutcome> {
     return this.writeLock.run(async () => {
-      const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+      const indexText = await this.readFile(this.todoUri);
+      const doc = parseTodo(indexText ?? '');
       const entry = doc.entries.find((e) => e.id === taskId);
       if (!entry) return { status: 'notfound' };
       if (onlyIfReady) {
@@ -598,7 +780,7 @@ export class Store {
       const detailText = await this.readFile(this.taskUri(entry.id));
       const detail = detailText === undefined ? emptyDetail() : parseTaskFile(detailText);
       promoteDetail(detail, today);
-      await this.atomicWrite(this.todoUri, serializeTodo(doc));
+      if (!(await this.writeIndex('promote', indexText, serializeTodo(doc)))) return { status: 'conflict' };
 
       await this.ensureTasksDir();
       await this.atomicWrite(this.taskUri(entry.id), serializeTaskFile(detail, entry.title, entry.id));
@@ -612,7 +794,8 @@ export class Store {
   // (status: 'conflict') if it's no longer Backlog, so a race never yanks work out from under
   // a worker (Disk wins, same conflict model as field patches).
   async demote(taskId: string, today: string): Promise<SaveOutcome> {
-    const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+    const indexText = await this.readFile(this.todoUri);
+    const doc = parseTodo(indexText ?? '');
     const entry = doc.entries.find((e) => e.id === taskId);
     if (!entry) return { status: 'notfound' };
     if (entry.phase !== 'backlog') {
@@ -624,7 +807,7 @@ export class Store {
     const detail = detailText === undefined ? emptyDetail() : parseTaskFile(detailText);
     demoteIndex(entry);
     demoteDetail(detail, today);
-    await this.atomicWrite(this.todoUri, serializeTodo(doc));
+    if (!(await this.writeIndex('demote', indexText, serializeTodo(doc)))) return { status: 'conflict' };
 
     await this.ensureTasksDir();
     await this.atomicWrite(this.taskUri(entry.id), serializeTaskFile(detail, entry.title, entry.id));
@@ -636,9 +819,10 @@ export class Store {
   // takes the write lock; it writes TODO.md only (no task file, no worklog line).
   async reorder(taskId: string, phase: string, beforeId: string | null): Promise<ReorderOutcome> {
     return this.writeLock.run(async () => {
-      const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
-      const status = moveEntry(doc, taskId, phase, beforeId);
-      if (status === 'applied') await this.atomicWrite(this.todoUri, serializeTodo(doc));
+      const indexText = await this.readFile(this.todoUri);
+      const doc = parseTodo(indexText ?? '');
+      let status = moveEntry(doc, taskId, phase, beforeId);
+      if (status === 'applied' && !(await this.writeIndex('reorder', indexText, serializeTodo(doc)))) status = 'conflict';
       let detail: string = status;
       if (status === 'conflict') {
         const onDisk = (id: string) => doc.entries.find((e) => e.id === id)?.phase ?? 'missing';
@@ -654,7 +838,8 @@ export class Store {
   // rather than a lost task. The task file stays in place.
   async acceptToDone(taskId: string, today: string): Promise<SaveOutcome> {
     return this.writeLock.run(async () => {
-      const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+      const indexText = await this.readFile(this.todoUri);
+      const doc = parseTodo(indexText ?? '');
       const idx = doc.entries.findIndex((e) => e.id === taskId);
       if (idx < 0) return { status: 'notfound' };
       const entry = doc.entries[idx];
@@ -671,7 +856,7 @@ export class Store {
       await this.clearAttachments(entry.id);
 
       doc.entries.splice(idx, 1);
-      await this.atomicWrite(this.todoUri, serializeTodo(doc));
+      if (!(await this.writeIndex('accept', indexText, serializeTodo(doc), [entry.id]))) return { status: 'conflict' };
       this.debugLog('info', 'accept', `${entry.id} -> DONE.md`);
       return { status: 'applied' };
     });
@@ -679,7 +864,8 @@ export class Store {
 
   async createDraft(text: string, today: string, routing?: DraftRouting): Promise<DraftOutcome> {
     return this.writeLock.run(async () => {
-      const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+      const indexText = await this.readFile(this.todoUri);
+      const doc = parseTodo(indexText ?? '');
       const draft: IndexEntry = {
         id: '',
         title: 'DRAFT: ' + text.trim().replace(/\s+/g, ' '),
@@ -701,7 +887,7 @@ export class Store {
       // serializeTodo assigns missing ids in place, so `draft.id` is populated by the time it
       // returns — the id a caller needs to immediately act on this draft (e.g. stage an attachment)
       // without a second read/parse round trip.
-      await this.atomicWrite(this.todoUri, serializeTodo(doc));
+      if (!(await this.writeIndex('createDraft', indexText, serializeTodo(doc)))) return { status: 'conflict' };
       // Eager scaffold (t-6ab4): every draft now gets a real tasks/<id>.md from the start
       // (added = today, everything else empty and so omitted by serializeTaskFile — this is
       // exactly what the writer would already canonicalize an empty detail to, so parse->write
@@ -735,7 +921,7 @@ export class Store {
       }
       try {
         await vscode.workspace.fs.createDirectory(this.loopboardUri);
-        await this.atomicWrite(this.todoUri, todoText);
+        if (!(await this.writeIndex('scaffold', undefined, todoText))) return { created: false, error: 'TODO.md write refused' };
         await this.atomicWrite(this.loopUri, loopText);
         await vscode.workspace.fs.createDirectory(this.tasksDir);
         this.debugLog('info', 'scaffold', 'created .loopboard/ (TODO.md, LOOP.md, tasks/)');
@@ -767,8 +953,11 @@ export class Store {
   async syncTemplates(todoTemplate: string, loopTemplate: string): Promise<SaveOutcome & { plan?: SyncPlan }> {
     return this.writeLock.run(async () => {
       try {
-        const plan = planSync(await this.readFile(this.todoUri), await this.readFile(this.loopUri), todoTemplate, loopTemplate);
-        if (plan.writes.todo !== undefined) await this.atomicWrite(this.todoUri, plan.writes.todo);
+        const indexText = await this.readFile(this.todoUri);
+        const plan = planSync(indexText, await this.readFile(this.loopUri), todoTemplate, loopTemplate);
+        if (plan.writes.todo !== undefined && !(await this.writeIndex('syncTemplates', indexText, plan.writes.todo))) {
+          return { status: 'conflict', message: 'TODO.md write refused' };
+        }
         if (plan.writes.loopBackup !== undefined) {
           await this.atomicWrite(this.loopUri.with({ path: this.loopUri.path + '.bkp' }), plan.writes.loopBackup);
         }
@@ -793,8 +982,8 @@ export class Store {
       } catch {
         return; // no .loopboard/ yet — nothing to heal
       }
-      if (isEmptyOrMissing(await this.readFile(this.todoUri))) {
-        await this.atomicWrite(this.todoUri, todoTemplate);
+      const indexText = await this.readFile(this.todoUri);
+      if (isEmptyOrMissing(indexText) && (await this.writeIndex('autoHeal', indexText, todoTemplate))) {
         this.debugLog('info', 'autoHeal', 'recreated TODO.md');
       }
       if (isEmptyOrMissing(await this.readFile(this.loopUri))) {
@@ -807,11 +996,12 @@ export class Store {
   // Delete an unaccepted task: remove the index entry AND its task file.
   async deleteTask(taskId: string): Promise<SaveOutcome> {
     return this.writeLock.run(async () => {
-      const doc = parseTodo((await this.readFile(this.todoUri)) ?? '');
+      const indexText = await this.readFile(this.todoUri);
+      const doc = parseTodo(indexText ?? '');
       const idx = doc.entries.findIndex((e) => e.id === taskId);
       if (idx < 0) return { status: 'notfound' };
       doc.entries.splice(idx, 1);
-      await this.atomicWrite(this.todoUri, serializeTodo(doc));
+      if (!(await this.writeIndex('deleteTask', indexText, serializeTodo(doc), [taskId]))) return { status: 'conflict' };
       try {
         await vscode.workspace.fs.delete(this.taskUri(taskId));
       } catch {
