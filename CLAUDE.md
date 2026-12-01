@@ -26,7 +26,8 @@ Storage: everything under `.loopboard/` — `TODO.md` (slim task index, grammar 
    field-level patches on ONE file: re-read disk, re-parse, apply one field, serialize whole file,
    atomic write (temp + rename). Same-field conflict → disk wins + toast. Every `TODO.md` write
    goes through ONE guarded `writeIndex` (refuses, as `conflict`, a write that loses ids, t-24da);
-   loads and writes keep copies in `.loopboard/backup/` (20 rolling + 5 kept, pure `indexguard.ts`).
+   loads and writes keep copies in `.loopboard/backup/` (`loopBoard.backup.days`, default 7, never
+   fewer than the 20 newest; 5 kept; pure `indexguard.ts`).
 5. Board performs ONLY four human actions: promote (New→Backlog on tick), accept (Review→DONE.md on
    tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag a New or
    Backlog card's handle: `store.reorder` moves the entry within `TODO.md`, immediate, reversible,

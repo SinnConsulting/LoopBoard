@@ -2079,9 +2079,10 @@ and likewise cannot be verified headless.
     - Close the window, empty `TODO.md` from a shell (as a stray background session would), open the
       window: activation heals the file, and the warning, the `.kept` copy and `index-lost` still
       appear once; board edits stay refused for that session; after the next reload they work.
-    - Make 21 different board edits: `.loopboard/backup/` holds 20 `.copy` files (board writes as
-      `-board.copy`, oldest deleted, `backup-rotate` logged), plus `.gitignore` containing `*`;
-      `git status` shows nothing from `backup/`.
+    - Starting from an empty `.loopboard/backup/`, make board edits until 21 versions are written
+      (board writes as `-board.copy`), all inside the `loopBoard.backup.days` window: `backup/` holds
+      21 `.copy` files, none deleted and no `backup-rotate` logged, plus `.gitignore` containing
+      `*`; `git status` shows nothing from `backup/`.
     - Write three different long task titles cut to one width (`cut -c1-220` of a `grep -n` view) into
       the index: one warning names the width and line numbers; `index-cut` logged once until the
       flagged lines change.
@@ -2106,3 +2107,21 @@ and likewise cannot be verified headless.
     - Ask the loop (through a `feedback:` line) to rewrite `TODO.md` wholesale: it changes entries
       with Edit replacements, keeps the entry count, and a rebuild (if any) names its source copy
       under `.loopboard/backup/` and the lines it could not check.
+
+78. **Copies kept by days, `loopBoard.backup.days` (t-24da part 7): UNTESTED in the F5 host
+    (headless session).** The plan and the value check are unit-tested (`test/indexguard.test.js`,
+    `test/manifest-settings.test.js`); the rotation in `src/store.ts` imports `vscode`. Set
+    `loopBoard.debug: verbose`.
+    - The LoopBoard settings page shows the `loopBoard.backup.days` field (label "Backup", "days")
+      under Board & Workspace, last, with the default 7; entering 0 or 366 is refused there.
+    - With more than 20 copies in `backup/`, rename one of the oldest to a stamp older than the
+      window (e.g. `TODO-20200101-000000-000.copy`) and make one board edit: that copy is deleted
+      with the next copy and `backup-rotate` names the count, the reason `older than 7 days` and
+      the name.
+    - With 20 or fewer copies in `backup/`, the same old-stamped copy stays after the next edit.
+    - Set `loopBoard.backup.days` to 1 with copies older than a day present (and more than 20 in
+      all): the next copy deletes them, without a window reload.
+    - Put `"loopBoard.backup.days": 0` (and then `"7"`, `2.5`) into the user `settings.json`: the
+      next copy logs `backup-days` at `info` with the raw value and `7 used`, once per value, and the
+      rotation behaves as at 7 days.
+    - A `.kept` copy whose stamp is older than the window stays after the next copy.
