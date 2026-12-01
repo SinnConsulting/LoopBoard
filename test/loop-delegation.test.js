@@ -227,3 +227,40 @@ test('template: the groomer may ask for a higher groomer effort; the human answe
   assert.match(r, /Complexity is a RECORD, never routing/);
   assert.match(r, /a resume \(SendMessage\) keeps its spawn effort/);
 });
+
+// t-24da feedback 2: TODO.md was emptied by a write that truncated it before reading it, then
+// rebuilt from a cut transcript view. The loop is told how to write and rebuild a board file.
+test('template: the Storage block lists backup/ as read-only copies for the loop (t-24da)', () => {
+  const tpl = read('media/template-loop.md');
+  const storage = tpl.slice(tpl.indexOf('## Storage'), tpl.indexOf('## Workflow'));
+  assert.match(storage, /\n {2}backup\/ +# the extension's copies of TODO\.md; the loop reads them, never writes or deletes\n/);
+});
+
+test('template Rule 16: board files are changed by exact Edit replacements, never truncated before read (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /The loop changes a board file with the Edit tool, one exact replacement per change, NEVER by a command that opens the file for writing in the expression that reads it and NEVER by a shell redirect onto the file/);
+  assert.match(r, /an unavoidable whole-file write reads the full text into a variable, writes a temp file beside the original, checks it and only then renames it over the original/);
+});
+
+test('template Rule 16: a board-file write keeps the entry count or is not kept (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /After a board-file write the number of entries equals the number before plus or minus exactly what the step adds or removes; otherwise the write is not kept \(no rename, or the file put back from the newest copy\) and the report names it/);
+});
+
+test('template Rule 16: rebuild only from a full copy, never from a transcript (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /NEVER rebuild a board file from a transcript, tool output or an earlier read \(it may be filtered or cut\); rebuild only from a full copy: the newest copy under `\.loopboard\/backup\/` that holds every entry, else git/);
+});
+
+test('template Rule 16: after a rebuild every line is checked against the copy, cut widths flagged (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /After any rebuild compare every line with the full copy, flag every line that ends at a typical cut width \(200, 220, 250 characters\) or shares one long length with other lines, and name in the report every line that could not be checked/);
+});
+
+// t-24da feedback 3: a loop runs unattended; it asks the human only through index questions.
+test('template Rule 6: NEVER ask the human through the session; a subagent reports an open decision (t-24da)', () => {
+  const tpl = read('media/template-loop.md');
+  const rule6 = flat(tpl.slice(tpl.indexOf('\n6. '), tpl.indexOf('\n7. ')));
+  assert.match(rule6, /NEVER ask the human through your session \(no AskUserQuestion or other interactive prompt, no question in a reply\)/);
+  assert.match(rule6, /a subagent returns an open decision in its report instead of asking/);
+});

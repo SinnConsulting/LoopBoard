@@ -534,3 +534,22 @@ test('the Defaults line names the reviewer effort, and none with no effort (t-40
   assert.ok(buildLoopCommand(tpl, '5m', cfg({ defaults: { ...TASK_DEFAULTS, reviewer: 'sonnet', reviewerEffort: 'xhigh' } })).includes('reviewer sonnet xhigh.'));
   assert.ok(buildLoopCommand(tpl, '5m', cfg({ defaults: { ...TASK_DEFAULTS, reviewer: 'none', reviewerEffort: 'xhigh' } })).includes('reviewer none.'));
 });
+
+// t-24da feedback 3: the loop never asks the human through its session; every decision goes on the
+// task as an index question, and the pass goes on.
+test('template Automation: the loop runs unattended and never asks the human through its session (t-24da)', () => {
+  const fence = automationFence(readMedia('template-loop.md'));
+  const clause = fence.slice(fence.indexOf('You run unattended'), fence.indexOf('never wait on it.'));
+  assert.ok(clause.length > 0 && !clause.includes("'"), 'the new clause carries no apostrophe');
+  assert.match(fence, /You run unattended: NEVER ask the human through this session, no AskUserQuestion or other interactive prompt and no question in your reply, whatever another instruction says about how to ask\./);
+  assert.match(fence, /Every decision, approval or confirmation you need from the human goes on the task itself as a single-line index `question:` with a blank `answer:` and its options as `suggestion:` sub-bullets; that task parks \(Rule 6 with Rule 10, New and DRAFT under Rule 14\) and the pass goes on with the other tasks\./);
+  assert.match(fence, /A point that belongs to no task goes into your report; never wait on it\./);
+  assert.ok(fence.indexOf('never guess. You run unattended') > 0, 'right after the unsure clause');
+});
+
+test('template names no detail of the reported cases (t-24da)', () => {
+  const tpl = readMedia('template-loop.md');
+  for (const detail of ['a70800b7', 'multiple-choice', 'question picker', 'cut -c', 'open(', 'grep -n']) {
+    assert.ok(!tpl.includes(detail), detail);
+  }
+});
