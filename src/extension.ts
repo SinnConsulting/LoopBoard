@@ -50,6 +50,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const contextReader = new ContextReader(
     () => folder.uri.fsPath,
     () => folder.name,
+    (loop) => terminals.spawnName(loop),
     (level, event, detail) => store.debugLog(level, event, detail)
   );
   controller = new Controller(context.extensionUri, store, terminals, sidebar, context.globalState, contextReader);

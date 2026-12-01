@@ -273,3 +273,36 @@ test('sanitizeProject yields a non-empty shell-safe [a-z0-9-] segment', () => {
   assert.ok(sanitizeProject('x'.repeat(100)).length <= 24);
   assert.match(sanitizeProject('Wei$rd `name` "q"'), /^[a-z0-9-]+$/);
 });
+
+// t-24da: a leftover session of another spawn of the same slot (same prefix, other suffix) read at
+// 31% and tripped a second restart about 1 s after every start.
+test('pickPointer selects only the pointer of the current spawn name', () => {
+  const { pickPointer } = require('../out-test/context.js');
+  const own = { sessionId: 'own', cwd: CWD, name: 'loopboard-p-orchestrator-ab12', updatedAt: 1000 };
+  const foreign = { sessionId: 'a70800b7', cwd: CWD, name: 'loopboard-p-orchestrator-5174', updatedAt: 9000 };
+  assert.ok(matchesSlot(foreign, CWD, 'orchestrator', 'p'), 'the leftover is a slot match');
+
+  const onlyForeign = pickPointer([foreign], 'loopboard-p-orchestrator-ab12');
+  assert.equal(onlyForeign.pointer, undefined, 'no own file yet: nothing is measured');
+  assert.deepEqual(onlyForeign.foreign, [foreign]);
+  assert.equal(shouldTrip(31, 25, foreign.sessionId, undefined), true, 'the foreign reading would have tripped');
+
+  const both = pickPointer([foreign, own], 'loopboard-p-orchestrator-ab12');
+  assert.equal(both.pointer, own, 'own wins although the foreign one is newer');
+  assert.deepEqual(both.foreign, [foreign]);
+
+  const renamed = { ...own, sessionId: 'renamed', name: 'loopboard-p-orchestrator-ab12-quiet-otter' };
+  assert.equal(pickPointer([foreign, renamed], 'loopboard-p-orchestrator-ab12').pointer, renamed, 'collision tail');
+
+  const glued = { ...own, sessionId: 'glued', name: 'loopboard-p-orchestrator-ab123' };
+  const r = pickPointer([glued], 'loopboard-p-orchestrator-ab12');
+  assert.equal(r.pointer, undefined, 'a name that only begins with the spawn name is not own');
+  assert.deepEqual(r.foreign, [glued]);
+
+  for (const name of [undefined, '']) {
+    const legacy = pickPointer([own, foreign], name);
+    assert.equal(legacy.pointer, newestPointer([own, foreign]), 'unknown spawn name keeps newestPointer');
+    assert.deepEqual(legacy.foreign, []);
+  }
+  assert.equal(pickPointer([], 'loopboard-p-orchestrator-ab12').pointer, undefined);
+});

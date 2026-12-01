@@ -7,7 +7,7 @@
 import * as vscode from 'vscode';
 import { LoopId } from './model';
 import {
-  ContextUsage, matchesSlot, newestPointer, parseSessionPointer, parseTranscriptUsage,
+  ContextUsage, matchesSlot, pickPointer, parseSessionPointer, parseTranscriptUsage,
   contextPercent, windowSizeFor, SessionPointer,
 } from './context';
 import {
@@ -58,10 +58,14 @@ export class ContextReader {
   // is longer than AGENT_HEAD_BYTES would otherwise re-read its whole growing transcript every
   // poll, for a duration string.
   private agentStarts = new Map<string, number | undefined>();
+  // `<spawn name> <session id>` pairs already logged as ignored, so a leftover session is named
+  // once per spawn instead of on every poll.
+  private ignoredLogged = new Set<string>();
 
   constructor(
     private getCwd: () => string,
     private getProject: () => string,
+    private getSpawnName: (loop: LoopId) => string | undefined,
     private log: (level: 'info' | 'verbose', event: string, detail?: string) => void = () => {}
   ) {}
 
@@ -86,7 +90,7 @@ export class ContextReader {
       return undefined;
     }
     // Collect every match rather than taking the first: a stale file from a killed process sorts
-    // just as well as the live one. newestPointer picks by `updatedAt`.
+    // just as well as the live one. pickPointer keeps this spawn's and picks by `updatedAt`.
     const matches: SessionPointer[] = [];
     for (const [name, type] of entries) {
       if (type !== vscode.FileType.File || !name.endsWith('.json')) continue;
@@ -99,10 +103,18 @@ export class ContextReader {
       const pointer = parseSessionPointer(text);
       if (pointer && matchesSlot(pointer, this.getCwd(), loop, this.getProject())) matches.push(pointer);
     }
-    if (matches.length > 1) {
-      this.log('verbose', 'context-read', `${loop} -> ${matches.length} session files match; using the newest`);
+    const spawnName = this.getSpawnName(loop);
+    const { pointer, foreign } = pickPointer(matches, spawnName);
+    for (const p of foreign) {
+      const key = `${spawnName} ${p.sessionId}`;
+      if (this.ignoredLogged.has(key)) continue;
+      this.ignoredLogged.add(key);
+      this.log('info', 'context-ignore', `${loop} session ${p.sessionId} (${p.name}) is not this spawn (${spawnName}), not measured`);
     }
-    return newestPointer(matches)?.sessionId;
+    if (matches.length - foreign.length > 1) {
+      this.log('verbose', 'context-read', `${loop} -> ${matches.length - foreign.length} session files match; using the newest`);
+    }
+    return pointer?.sessionId;
   }
 
   // Where Claude Code put this session's transcript. Found by SEARCHING `projects/*` for
