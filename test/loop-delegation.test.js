@@ -83,7 +83,7 @@ test('template: complexity is a record (four signals, levels, the report line an
 test('template: the Haiku helper test — kind, determined, checkable, worth it; doubt keeps the task model', () => {
   const r = subagentsRule();
   assert.match(r, /`model: haiku`, `effort: low`/);
-  assert.match(r, /ONLY if ALL hold — kind: search or inventory across many files/);
+  assert.match(r, /ONLY if ALL hold: kind: search or inventory across many files/);
   assert.match(r, /determined: the brief fixes the result/);
   assert.match(r, /checkable: the caller verifies the output before use/);
   assert.match(r, /worth it: more than one or two of the caller's own tool calls/);

@@ -247,7 +247,7 @@ before the title): `<groom|work|review> <model>-<effort>-<task id>: <task title>
   unless another answered question on the task needs folding. Nothing raises, lowers or questions a
   task's `effort:` or `reviewer-effort:`, and no WORK or REVIEW brief carries the request.
 - Haiku helper: you, a groomer or worker may hand a sub-step to `model: haiku`, `effort: low` (`Explore`
-  if read-only, else `general-purpose`; title `<mode> haiku-low-<id>: <headline>`) ONLY if ALL hold —
+  if read-only, else `general-purpose`; title `<mode> haiku-low-<id>: <headline>`) ONLY if ALL hold:
   kind: search or inventory across many files, mechanical edit (move/rename + fix paths, decided
   deletion, format conversion), boilerplate, syntax or API lookup, bulk repetition; determined: the
   brief fixes the result (no design, no `## Goals`, nothing left open); checkable: the caller verifies
