@@ -461,7 +461,7 @@ export class Controller {
       // The ended session's echo (t-c7a2): after a `/clear`, or on a poll between `dispose()` and
       // the close event, the reader can still resolve the id we just ended and its transcript
       // still reads at the pre-restart number (a respawn's new name never matches the old file,
-      // t-24da). Drop the reading WHOLE — it is not stored (so the row shows no bar,
+      // t-24da). Drop the reading WHOLE: it is not stored (so the row shows no bar,
       // today's "no measurement" rendering, rather than a stale one), not compared against the
       // threshold and cannot trip. The hysteresis below keeps its meaning for the NEW session; this
       // guard sits in front of it rather than replacing it.

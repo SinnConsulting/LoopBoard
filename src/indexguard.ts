@@ -23,6 +23,46 @@ export function lostIds(before: readonly string[], after: readonly string[], don
   return before.filter((id) => !kept.has(id));
 }
 
+// `baseline`: the ids of the last version without an unexplained loss (undefined until the first
+// observation of a session); `outstanding`: the ids reported lost and not back yet. The baseline
+// never moves onto a damaged version, so a refresh of it neither reports the loss as gone nor
+// lets a board write (a draft on an emptied index) through; it moves again once the lost ids are
+// back. Ids the damaged version added are kept in the baseline, so a later restore that drops
+// them is a loss too.
+export interface GuardState {
+  baseline: string[] | undefined;
+  outstanding: string[];
+}
+
+export interface Observation {
+  state: GuardState;
+  lost: string[];
+  fresh: string[]; // lost ids not reported before: warn about these only
+}
+
+export function observeVersion(state: GuardState, loaded: readonly string[], done: readonly string[]): Observation {
+  if (!state.baseline) return { state: { baseline: [...loaded], outstanding: [] }, lost: [], fresh: [] };
+  const lost = lostIds(state.baseline, loaded, done);
+  if (!lost.length) return { state: { baseline: [...loaded], outstanding: [] }, lost, fresh: [] };
+  const fresh = lost.filter((id) => !state.outstanding.includes(id));
+  const baseline = [...state.baseline, ...loaded.filter((id) => !state.baseline!.includes(id))];
+  return { state: { baseline, outstanding: lost }, lost, fresh };
+}
+
+// An own write normally becomes the baseline. While a loss is outstanding only template writes
+// (heal, sync) get through, and they must not absorb the loss.
+export function afterOwnWrite(state: GuardState, written: readonly string[]): GuardState {
+  if (!state.outstanding.length) return { baseline: [...written], outstanding: [] };
+  const base = state.baseline ?? [];
+  return { baseline: [...base, ...written.filter((id) => !base.includes(id))], outstanding: state.outstanding };
+}
+
+// A load overlapping another load or an own write must not observe: it read an older file than
+// the version already observed. `seq` and `gen` are taken before the load reads TODO.md.
+export function staleLoad(seq: number, observedSeq: number, gen: number, currentGen: number): boolean {
+  return gen !== currentGen || seq < observedSeq;
+}
+
 export type WriteVerdict =
   | { ok: true }
   | { ok: false; stage: 'read' | 'write'; missing: string[] };
@@ -94,19 +134,30 @@ const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 
 // `TODO-20261201-183501-123.copy` (UTC): names sort by time, and no copy ends in `.md`, so the
 // store watcher (`.loopboard/**/*.md`) never fires on one. The caller keeps `now` strictly
-// increasing, so two copies never share a name.
-export function copyName(now: number, kind: 'copy' | 'kept' = 'copy'): string {
+// increasing, so two copies never share a name. `board` marks the text a LoopBoard instance has
+// just written itself: another window on the same folder recognises its board removal by it.
+export function copyName(now: number, kind: 'copy' | 'kept' = 'copy', board = false): string {
   const d = new Date(now);
   const stamp = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-` +
     `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}-${pad(d.getUTCMilliseconds(), 3)}`;
-  return `TODO-${stamp}.${kind}`;
+  return `TODO-${stamp}${board ? '-board' : ''}.${kind}`;
 }
 
-const COPY_RE = /^TODO-\d{8}-\d{6}-\d{3}\.(copy|kept)$/;
+const COPY_RE = /^TODO-\d{8}-\d{6}-\d{3}(-board)?\.(copy|kept)$/;
 
 export function isCopyName(name: string, kind: 'copy' | 'kept' = 'copy'): boolean {
   const m = COPY_RE.exec(name);
-  return !!m && m[1] === kind;
+  return !!m && m[2] === kind;
+}
+
+export function isBoardCopyName(name: string): boolean {
+  const m = COPY_RE.exec(name);
+  return !!m && m[1] === '-board' && m[2] === 'copy';
+}
+
+// A temp file of a copy whose rename never happened (a crash between write and rename).
+export function isCopyTempName(name: string): boolean {
+  return /^TODO-\d{8}-\d{6}-\d{3}(-board)?\.(copy|kept)\.tmp-/.test(name);
 }
 
 // The copies of `kind` to delete so the newest `keep` remain; names of any other shape are never
@@ -136,7 +187,8 @@ export function describeLoss(ids: readonly string[], copyPath: string | undefine
   const copy = copyPath
     ? `A full copy from before is kept at ${copyPath}; restore it by hand if the loss was not intended.`
     : 'No copy of the earlier version exists.';
-  return `LoopBoard: ${n} ${n === 1 ? 'entry' : 'entries'} vanished from .loopboard/TODO.md without reaching DONE.md (${listIds(ids)}). ${copy}`;
+  return `LoopBoard: ${n} ${n === 1 ? 'entry' : 'entries'} vanished from .loopboard/TODO.md without reaching DONE.md (${listIds(ids)}). ${copy} ` +
+    'Board edits stay refused until TODO.md holds these entries again or the window is reloaded.';
 }
 
 export function describeCut(f: CutFinding): string {

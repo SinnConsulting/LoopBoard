@@ -18,8 +18,8 @@ import { Mutex } from './serialize';
 import { attachRoute, stripAttachmentLink, unreferencedAttachments } from './attachments';
 import { parseRegistry, serializeRegistry, registryEntries, registryUnparsedCount, applyTagColor } from './tags';
 import {
-  checkIndexWrite, copyName, cutKey, describeCut, describeLoss, findCutLines, indexIds, lostIds,
-  newestCopy, planRotation, pruneHold,
+  GuardState, afterOwnWrite, checkIndexWrite, copyName, cutKey, describeCut, describeLoss, findCutLines,
+  indexIds, isBoardCopyName, isCopyTempName, lostIds, newestCopy, observeVersion, planRotation, pruneHold, staleLoad,
 } from './indexguard';
 
 export type SaveOutcome = { status: 'applied' | 'conflict' | 'notfound' | 'error' | 'unsupported'; message?: string };
@@ -64,6 +64,8 @@ function trimDebugTail(bytes: Uint8Array): Uint8Array {
 // doesn't pass one.
 const DEFAULT_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
+const ORPHAN_TEMP_MS = 60 * 1000;
+
 // Keep only the basename, drop anything not alphanumeric/dot/dash/underscore (blocks path
 // traversal and shell-hostile characters), and fall back to a safe default if that empties it.
 function sanitizeAttachmentFilename(name: string): string {
@@ -104,18 +106,25 @@ export class Store {
   // never target the same temp path.
   private tmpSeq = 0;
   todoMissing = false;
-  // Index guard (t-24da). `observedIds`: the ids of the last TODO.md version this session saw, set
-  // by every load AND every own index write (else a board delete followed by another board write
-  // inside the watcher debounce would read as a loss). `indexGen` counts own writes, so a load
-  // that read before one of them does not move the baseline back. `guardLock` serializes the
-  // baseline, the copies and the guarded write; load() takes it without `writeLock`.
-  private observedIds: string[] | undefined;
+  // Index guard (t-24da), see `GuardState`. The baseline moves on every clean load AND every own
+  // index write (else a board delete followed by another board write inside the watcher debounce
+  // would read as a loss). The first guard step of a session, a load or an activation write
+  // (heal, sync), starts from the newest copy on disk, read before anything is copied.
+  // `indexGen` counts own writes and `loadSeq` loads, so a load that read before a later load or
+  // an own write does not observe. `guardLock` serializes the state, the copies and the guarded
+  // write; load() takes it without `writeLock`. `prevText`: the last observed or written text, the
+  // version kept when the next observation finds a loss.
+  private guard: GuardState = { baseline: undefined, outstanding: [] };
+  private guardStarted = false;
+  private prevText: string | undefined;
   private indexGen = 0;
+  private loadSeq = 0;
+  private observedSeq = 0;
   private guardLock = new Mutex();
   private lastCopy: { text: string; name: string } | undefined;
-  private copyBaselineRead = false;
   private lastCopyMs = 0;
   private lastCutKey = '';
+  private lossReported = false;
   private pruneHeldLogged = false;
   private indexWarnings: string[] = [];
 
@@ -256,6 +265,7 @@ export class Store {
 
   async load(): Promise<Board> {
     const gen = this.indexGen;
+    const seq = ++this.loadSeq;
     const todoText = await this.readFile(this.todoUri);
     this.todoMissing = todoText === undefined;
     const doneText = (await this.readFile(this.doneUri)) ?? '';
@@ -286,17 +296,19 @@ export class Store {
     const registry = parseRegistry((await this.readFile(this.tagsUri)) ?? '');
     const tagRegistry = registryEntries(registry);
     this.debugLog('verbose', 'tags-read', `${tagRegistry.length} tag(s), ${registryUnparsedCount(registry)} unparsed line(s)`);
-    const lost = await this.observeIndex(todoText, doneEntries.map((e) => e.id), gen);
+    const observed = await this.observeLoad(todoText, doneEntries.map((e) => e.id), seq, gen);
     // Once per session: prune cache dirs whose task exists in neither index nor DONE (a task
     // removed outside the board strands its attachments; cleanup otherwise only fires on
-    // acceptance or board-side delete). Held while the index is missing, empty or lossy: such an
-    // index means "unreadable or damaged", not "no tasks", and pruning would wipe live cache dirs.
-    const hold = this.prunedOrphans ? undefined : pruneHold(this.todoMissing, doc.entries.length, lost);
+    // acceptance or board-side delete). Held while the index is missing or empty, and for the rest
+    // of the session once a loss was reported: such an index means "unreadable or damaged", not
+    // "no tasks", and pruning would wipe live cache dirs. Only a load that observed decides.
+    const hold = this.prunedOrphans || !observed ? undefined
+      : this.lossReported ? 'entries were lost this session' : pruneHold(this.todoMissing, doc.entries.length, 0);
     if (hold && !this.pruneHeldLogged) {
       this.pruneHeldLogged = true;
       this.debugLog('info', 'prune-held', `cache prune held (${hold}); retried on a later load`);
     }
-    if (!this.prunedOrphans && !hold) {
+    if (!this.prunedOrphans && observed && !hold) {
       this.prunedOrphans = true;
       const liveIds = new Set<string>([...doc.entries.map((e) => e.id), ...doneEntries.map((e) => e.id)]);
       void this.pruneOrphanedCacheDirs(liveIds);
@@ -313,29 +325,17 @@ export class Store {
     return out;
   }
 
-  // Load-time half of the index guard: compare the loaded index with the previous observed
-  // version (first load of a session: the newest copy on disk), keep the copy from before a loss
-  // outside the rotation, check for cut lines, copy the loaded text, move the baseline. Returns
-  // the number of lost ids (0 when skipped).
-  private async observeIndex(todoText: string | undefined, doneIds: string[], gen: number): Promise<number> {
+  // Load-time half of the index guard: observe the loaded version (loss and cut checks), copy it.
+  // Returns false when the load is stale and did not observe.
+  private async observeLoad(todoText: string | undefined, doneIds: string[], seq: number, gen: number): Promise<boolean> {
     return this.guardLock.run(async () => {
-      if (gen !== this.indexGen) {
-        this.debugLog('verbose', 'index-observe', 'skipped: an own index write landed during this load');
-        return 0;
+      if (staleLoad(seq, this.observedSeq, gen, this.indexGen)) {
+        this.debugLog('verbose', 'index-observe', 'skipped: a later load or an own index write already observed a newer file');
+        return false;
       }
-      const loaded = indexIds(todoText ?? '');
-      let previous = this.observedIds;
-      if (!previous) {
-        await this.ensureCopyBaseline();
-        previous = this.lastCopy ? indexIds(this.lastCopy.text) : undefined;
-      }
-      const lost = previous ? lostIds(previous, loaded, doneIds) : [];
-      if (lost.length) {
-        const kept = await this.keepCopy();
-        const what = todoText === undefined ? 'TODO.md could not be read' : !todoText.trim() ? 'TODO.md is empty' : `${loaded.length} entries left`;
-        this.debugLog('info', 'index-lost', `${lost.length} id(s) gone and not in DONE.md (${what}): ${lost.join(', ')}; kept copy ${kept ?? 'none'}`);
-        this.indexWarnings.push(describeLoss(lost, kept));
-      }
+      this.observedSeq = seq;
+      await this.startGuard();
+      await this.observe(todoText, async () => doneIds);
       const cut = findCutLines(todoText ?? '');
       const key = cutKey(cut);
       if (cut && key !== this.lastCutKey) {
@@ -344,24 +344,89 @@ export class Store {
       }
       this.lastCutKey = key;
       await this.copyIndex(todoText);
-      this.observedIds = loaded;
-      return lost.length;
+      return true;
     });
+  }
+
+  // Under guardLock. Compare a version with the baseline; a newly lost id keeps the previous
+  // version as a `.kept` copy and queues one warning, unless the version is exactly the text
+  // another LoopBoard window on this folder has just written (its board removal, not a loss).
+  private async observe(text: string | undefined, getDone: () => Promise<string[]>): Promise<void> {
+    const loaded = indexIds(text ?? '');
+    const done = this.guard.baseline && lostIds(this.guard.baseline, loaded, []).length ? await getDone() : [];
+    const o = observeVersion(this.guard, loaded, done);
+    if (o.fresh.length && text !== undefined && (await this.writtenByAnotherWindow(text))) {
+      this.debugLog('info', 'index-removed-elsewhere', `${o.fresh.join(', ')} removed by another LoopBoard window on this folder, not a loss`);
+      this.guard = { baseline: loaded, outstanding: [] };
+      this.prevText = text;
+      return;
+    }
+    if (this.guard.outstanding.length && !o.state.outstanding.length) {
+      this.debugLog('info', 'index-restored', `${this.guard.outstanding.join(', ')} back in TODO.md, board edits accepted again`);
+    }
+    this.guard = o.state;
+    if (o.fresh.length) {
+      this.lossReported = true;
+      const kept = await this.keepCopy(this.prevText);
+      const what = text === undefined ? 'TODO.md could not be read' : !text.trim() ? 'TODO.md is empty' : `${loaded.length} entries left`;
+      this.debugLog('info', 'index-lost', `${o.fresh.length} id(s) gone and not in DONE.md (${what}): ${o.fresh.join(', ')}; kept copy ${kept ?? 'none'}`);
+      this.indexWarnings.push(describeLoss(o.fresh, kept));
+    }
+    this.prevText = text;
+  }
+
+  // Under guardLock, once per session before anything is copied: the newest copy on disk becomes
+  // the baseline, the previous text and the last copy.
+  private async startGuard(): Promise<void> {
+    if (this.guardStarted) return;
+    this.guardStarted = true;
+    const names = await this.backupNames();
+    const name = newestCopy(names);
+    const text = name === undefined ? undefined : await this.readFile(vscode.Uri.joinPath(this.backupDir, name));
+    if (name === undefined || text === undefined) return;
+    this.lastCopy = { text, name };
+    this.prevText = text;
+    this.guard = { baseline: indexIds(text), outstanding: [] };
+  }
+
+  private async backupNames(): Promise<string[]> {
+    try {
+      return (await vscode.workspace.fs.readDirectory(this.backupDir)).map(([n]) => n);
+    } catch {
+      return [];
+    }
+  }
+
+  // Only on a loss: is `text` exactly one of the newest board copies (written by an instance's own
+  // write)? Ours never match here, since an own write moves the baseline.
+  private async writtenByAnotherWindow(text: string): Promise<boolean> {
+    const boards = (await this.backupNames()).filter(isBoardCopyName).sort().slice(-5);
+    for (const name of boards) {
+      if ((await this.readFile(vscode.Uri.joinPath(this.backupDir, name))) === text) return true;
+    }
+    return false;
   }
 
   // The only `TODO.md` write (t-24da). `read` is the text the caller just read and built `text`
   // from; `removes` the ids the operation removes (accept and delete: their own). Refuses, leaving
-  // the file untouched, on ids lost against the observed baseline (not in DONE.md) or ids the
-  // write would drop; a refusal is the existing `conflict` outcome at every caller.
-  private async writeIndex(op: string, read: string | undefined, text: string, removes: string[] = []): Promise<boolean> {
+  // the file untouched, on ids lost against the baseline (not in DONE.md) or ids the write would
+  // drop; a refusal is the existing `conflict` outcome at every caller. `template` writes (heal,
+  // sync, scaffold) skip the baseline check so an emptied index can still be healed, but the
+  // first guard step of a session observes their read, so a loss while no window was open is
+  // still reported.
+  private async writeIndex(op: string, read: string | undefined, text: string, removes: string[] = [], template = false): Promise<boolean> {
     return this.guardLock.run(async () => {
+      const readDone = async () => parseDone((await this.readFile(this.doneUri)) ?? '').map((e) => e.id);
+      if (!this.guardStarted) {
+        await this.startGuard();
+        await this.observe(read, readDone);
+      }
       const readIds = indexIds(read ?? '');
       const writeIds = indexIds(text);
-      let verdict = checkIndexWrite(this.observedIds, readIds, writeIds, [], removes);
+      const baseline = template ? undefined : this.guard.baseline;
+      let verdict = checkIndexWrite(baseline, readIds, writeIds, [], removes);
       // DONE.md is read only when an id is missing, not on every write.
-      if (!verdict.ok && verdict.stage === 'read') {
-        verdict = checkIndexWrite(this.observedIds, readIds, writeIds, parseDone((await this.readFile(this.doneUri)) ?? '').map((e) => e.id), removes);
-      }
+      if (!verdict.ok && verdict.stage === 'read') verdict = checkIndexWrite(baseline, readIds, writeIds, await readDone(), removes);
       if (!verdict.ok) {
         const why = verdict.stage === 'write'
           ? 'the write would drop'
@@ -372,27 +437,26 @@ export class Store {
       await this.copyIndex(read);
       await this.atomicWrite(this.todoUri, text);
       this.indexGen++;
-      this.observedIds = writeIds;
-      // The written version is copied too, so a window closed before the watcher's load does not
-      // leave the pre-write copy as the next session's baseline (a board delete would read as lost).
-      await this.copyIndex(text);
+      this.guard = afterOwnWrite(this.guard, writeIds);
+      this.prevText = text;
+      // The written version is copied too, marked as a board write: a window closed before the
+      // watcher's load then does not leave the pre-write copy as the next session's baseline,
+      // and another window on this folder recognises the removal.
+      await this.copyIndex(text, true);
       return true;
     });
   }
 
   // Under guardLock. A complete copy of a non-blank index text, unless it equals the last copy.
   // A failed copy is logged and does not block the write it precedes.
-  private async copyIndex(text: string | undefined): Promise<string | undefined> {
+  private async copyIndex(text: string | undefined, board = false): Promise<string | undefined> {
     if (text === undefined || !text.trim()) return undefined;
-    await this.ensureCopyBaseline();
     if (this.lastCopy?.text === text) return this.lastCopy.name;
     try {
       await vscode.workspace.fs.createDirectory(this.backupDir);
       const ignore = vscode.Uri.joinPath(this.backupDir, '.gitignore');
       if (!(await this.fileExists(ignore))) await this.atomicWrite(ignore, '*\n');
-      const now = Math.max(Date.now(), this.lastCopyMs + 1);
-      this.lastCopyMs = now;
-      const name = copyName(now);
+      const name = copyName(this.nextCopyMs(), 'copy', board);
       await this.atomicWrite(vscode.Uri.joinPath(this.backupDir, name), text);
       this.lastCopy = { text, name };
       this.debugLog('verbose', 'backup-copy', `${name} (${indexIds(text).length} entries)`);
@@ -404,13 +468,19 @@ export class Store {
     }
   }
 
-  // Under guardLock: the last copy (the version before a loss) duplicated as a `.kept` copy,
-  // which the rolling rotation never deletes. Returns its workspace-relative path.
-  private async keepCopy(): Promise<string | undefined> {
-    if (!this.lastCopy) return undefined;
-    const name = this.lastCopy.name.replace(/\.copy$/, '.kept');
+  private nextCopyMs(): number {
+    this.lastCopyMs = Math.max(Date.now(), this.lastCopyMs + 1);
+    return this.lastCopyMs;
+  }
+
+  // Under guardLock: the version before a loss as a `.kept` copy, which the rolling rotation never
+  // deletes. Returns its workspace-relative path.
+  private async keepCopy(text: string | undefined): Promise<string | undefined> {
+    if (text === undefined || !text.trim()) return undefined;
+    const name = copyName(this.nextCopyMs(), 'kept');
     try {
-      await this.atomicWrite(vscode.Uri.joinPath(this.backupDir, name), this.lastCopy.text);
+      await vscode.workspace.fs.createDirectory(this.backupDir);
+      await this.atomicWrite(vscode.Uri.joinPath(this.backupDir, name), text);
       this.debugLog('verbose', 'backup-copy', `${name} kept outside the rotation`);
       await this.rotateCopies('kept');
       return `.loopboard/backup/${name}`;
@@ -421,13 +491,8 @@ export class Store {
   }
 
   private async rotateCopies(kind: 'copy' | 'kept'): Promise<void> {
-    let entries: [string, vscode.FileType][];
-    try {
-      entries = await vscode.workspace.fs.readDirectory(this.backupDir);
-    } catch {
-      return;
-    }
-    for (const name of planRotation(entries.map(([n]) => n), kind)) {
+    const names = await this.backupNames();
+    for (const name of planRotation(names, kind)) {
       try {
         await vscode.workspace.fs.delete(vscode.Uri.joinPath(this.backupDir, name));
         this.debugLog('verbose', 'backup-rotate', `${name} deleted`);
@@ -435,24 +500,20 @@ export class Store {
         // already gone
       }
     }
+    // A temp file older than a minute lost its rename (a crash mid-copy); a younger one may be
+    // another window's copy in flight.
+    for (const name of names.filter(isCopyTempName)) {
+      const uri = vscode.Uri.joinPath(this.backupDir, name);
+      try {
+        if (Date.now() - (await vscode.workspace.fs.stat(uri)).mtime < ORPHAN_TEMP_MS) continue;
+        await vscode.workspace.fs.delete(uri);
+        this.debugLog('verbose', 'backup-rotate', `${name} deleted (orphaned temp file)`);
+      } catch {
+        // already gone
+      }
+    }
   }
 
-  // Once per session, the newest copy on disk becomes the last copy: the first load's loss
-  // baseline, and what an unchanged text is compared with.
-  private async ensureCopyBaseline(): Promise<void> {
-    if (this.copyBaselineRead) return;
-    this.copyBaselineRead = true;
-    let entries: [string, vscode.FileType][];
-    try {
-      entries = await vscode.workspace.fs.readDirectory(this.backupDir);
-    } catch {
-      return;
-    }
-    const name = newestCopy(entries.map(([n]) => n));
-    if (!name) return;
-    const text = await this.readFile(vscode.Uri.joinPath(this.backupDir, name));
-    if (text !== undefined && !this.lastCopy) this.lastCopy = { text, name };
-  }
   private async pruneOrphanedCacheDirs(liveIds: Set<string>): Promise<void> {
     let entries: [string, vscode.FileType][];
     try {
@@ -921,7 +982,7 @@ export class Store {
       }
       try {
         await vscode.workspace.fs.createDirectory(this.loopboardUri);
-        if (!(await this.writeIndex('scaffold', undefined, todoText))) return { created: false, error: 'TODO.md write refused' };
+        if (!(await this.writeIndex('scaffold', undefined, todoText, [], true))) return { created: false, error: 'TODO.md write refused' };
         await this.atomicWrite(this.loopUri, loopText);
         await vscode.workspace.fs.createDirectory(this.tasksDir);
         this.debugLog('info', 'scaffold', 'created .loopboard/ (TODO.md, LOOP.md, tasks/)');
@@ -955,7 +1016,7 @@ export class Store {
       try {
         const indexText = await this.readFile(this.todoUri);
         const plan = planSync(indexText, await this.readFile(this.loopUri), todoTemplate, loopTemplate);
-        if (plan.writes.todo !== undefined && !(await this.writeIndex('syncTemplates', indexText, plan.writes.todo))) {
+        if (plan.writes.todo !== undefined && !(await this.writeIndex('syncTemplates', indexText, plan.writes.todo, [], true))) {
           return { status: 'conflict', message: 'TODO.md write refused' };
         }
         if (plan.writes.loopBackup !== undefined) {
@@ -983,7 +1044,7 @@ export class Store {
         return; // no .loopboard/ yet — nothing to heal
       }
       const indexText = await this.readFile(this.todoUri);
-      if (isEmptyOrMissing(indexText) && (await this.writeIndex('autoHeal', indexText, todoTemplate))) {
+      if (isEmptyOrMissing(indexText) && (await this.writeIndex('autoHeal', indexText, todoTemplate, [], true))) {
         this.debugLog('info', 'autoHeal', 'recreated TODO.md');
       }
       if (isEmptyOrMissing(await this.readFile(this.loopUri))) {

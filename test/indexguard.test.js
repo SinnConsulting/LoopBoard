@@ -10,6 +10,7 @@ const path = require('node:path');
 const {
   indexIds, lostIds, checkIndexWrite, findCutLines, copyName, isCopyName, planRotation, newestCopy,
   pruneHold, describeLoss, describeCut, cutKey, ROLLING_COPIES, KEPT_COPIES,
+  observeVersion, afterOwnWrite, staleLoad, isBoardCopyName, isCopyTempName,
 } = require('../out-test/indexguard.js');
 
 const store = fs.readFileSync(path.join(__dirname, '..', 'src', 'store.ts'), 'utf8');
@@ -157,6 +158,7 @@ test('the loss warning names the count, up to 5 ids and the kept copy', () => {
   assert.ok(!m.includes('t-0006'));
   assert.match(m, /kept at \.loopboard\/backup\/TODO-20261201-090507-003\.kept/);
   assert.match(describeLoss(['t-0001'], undefined), /1 entry vanished.*No copy/);
+  assert.match(m, /Board edits stay refused until TODO\.md holds these entries again or the window is reloaded\.$/);
 });
 
 test('store.ts writes TODO.md at exactly one site, the guarded writer', () => {
@@ -183,10 +185,94 @@ test('store.ts: accept and delete name their own id, a refusal is a conflict, co
   assert.match(store, /this\.debugLog\('info', 'prune-held'/);
   assert.match(store, /this\.debugLog\('info', 'index-lost'/);
   assert.match(store, /this\.debugLog\('info', 'index-cut'/);
-  assert.match(store, /this\.observedIds = writeIds;/, 'the baseline moves on an own write');
+  assert.match(store, /this\.guard = afterOwnWrite\(this\.guard, writeIds\);/, 'the baseline moves on an own write');
 });
 
 test('the watcher pattern only matches *.md, so a copy never refreshes the board', () => {
   assert.match(store, /new vscode\.RelativePattern\(this\.folder, '\.loopboard\/\*\*\/\*\.md'\)/);
   assert.ok(!copyName(Date.now()).endsWith('.md'));
+});
+
+// Review fix (t-24da): the baseline never moves onto a damaged version.
+test('observeVersion: the first observation sets the baseline; a loss is reported once and held', () => {
+  const start = observeVersion({ baseline: undefined, outstanding: [] }, ['t-aaaa', 't-bbbb'], []);
+  assert.deepEqual(start, { state: { baseline: ['t-aaaa', 't-bbbb'], outstanding: [] }, lost: [], fresh: [] });
+
+  const damaged = observeVersion(start.state, ['t-dddd'], []);
+  assert.deepEqual(damaged.fresh, ['t-aaaa', 't-bbbb'], 'the reported case: all ids replaced by one draft');
+  assert.deepEqual(damaged.state.baseline, ['t-aaaa', 't-bbbb', 't-dddd'], 'baseline keeps the lost ids and adds the new one');
+
+  const refresh = observeVersion(damaged.state, ['t-dddd'], []);
+  assert.deepEqual(refresh.fresh, [], 'a refresh of the damaged index reports nothing new');
+  assert.deepEqual(refresh.lost, ['t-aaaa', 't-bbbb'], 'but the loss is still outstanding');
+  assert.equal(pruneHold(false, 1, refresh.lost.length) !== undefined, true, 'so the cache prune stays held');
+
+  const emptied = observeVersion(damaged.state, [], []);
+  assert.equal(checkIndexWrite(emptied.state.baseline, [], ['t-eeee'], []).ok, false,
+    'a draft on the emptied index is refused after the refresh too, not only inside the debounce');
+
+  const restored = observeVersion(refresh.state, ['t-aaaa', 't-bbbb', 't-dddd'], []);
+  assert.deepEqual(restored.state, { baseline: ['t-aaaa', 't-bbbb', 't-dddd'], outstanding: [] }, 'restore releases the hold');
+  const restoredWithoutDraft = observeVersion(refresh.state, ['t-aaaa', 't-bbbb'], []);
+  assert.deepEqual(restoredWithoutDraft.fresh, ['t-dddd'], 'a restore that drops an id the damaged version added is a loss too');
+});
+
+test('observeVersion: an id that reached DONE.md is not lost; a new loss on top is fresh', () => {
+  const o = observeVersion({ baseline: ['t-aaaa', 't-bbbb', 't-cccc'], outstanding: ['t-cccc'] }, ['t-aaaa'], ['t-bbbb']);
+  assert.deepEqual(o.lost, ['t-cccc']);
+  assert.deepEqual(o.fresh, []);
+  const more = observeVersion({ baseline: ['t-aaaa', 't-cccc'], outstanding: ['t-cccc'] }, [], []);
+  assert.deepEqual(more.fresh, ['t-aaaa']);
+});
+
+// The review's failed scenario: TODO.md emptied while no window was open. Activation heals it
+// (a template write) BEFORE the first load; the session must still report the loss once.
+test('a loss before activation is reported once although heal writes before the first load', () => {
+  const fromCopy = { baseline: ['t-aaaa', 't-bbbb'], outstanding: [] }; // newest copy at session start
+  const heal = observeVersion(fromCopy, indexIds(''), []); // writeIndex observes its read first
+  assert.deepEqual(heal.fresh, ['t-aaaa', 't-bbbb']);
+  assert.deepEqual(checkIndexWrite(undefined, [], indexIds('# TODO\n'), []), { ok: true }, 'the template write itself passes');
+  const afterHeal = afterOwnWrite(heal.state, indexIds('# TODO\n'));
+  assert.deepEqual(afterHeal, { baseline: ['t-aaaa', 't-bbbb'], outstanding: ['t-aaaa', 't-bbbb'] }, 'heal does not absorb the loss');
+  const firstLoad = observeVersion(afterHeal, [], []);
+  assert.deepEqual(firstLoad.fresh, [], 'not reported a second time');
+  assert.equal(checkIndexWrite(firstLoad.state.baseline, [], ['t-eeee'], []).ok, false, 'a board draft stays refused');
+});
+
+test('afterOwnWrite: a clean write becomes the baseline', () => {
+  assert.deepEqual(afterOwnWrite({ baseline: ['t-aaaa', 't-bbbb'], outstanding: [] }, ['t-aaaa']), { baseline: ['t-aaaa'], outstanding: [] });
+});
+
+test('staleLoad: a load that read before a later load or an own write does not observe', () => {
+  // load A (seq 1) reads V1, entry X is added (V2), load B (seq 2) observes V2, then A arrives.
+  assert.equal(staleLoad(1, 2, 0, 0), true, 'A would report X lost and move the baseline back');
+  assert.equal(staleLoad(2, 1, 0, 0), false);
+  assert.equal(staleLoad(3, 3, 0, 0), false);
+  assert.equal(staleLoad(4, 3, 0, 1), true, 'an own write landed while the load read');
+});
+
+test('board copies and orphaned temp files are recognised; rotation counts board copies as rolling', () => {
+  const board = copyName(Date.UTC(2026, 11, 1, 9, 0, 0, 1), 'copy', true);
+  assert.equal(board, 'TODO-20261201-090000-001-board.copy');
+  assert.ok(isBoardCopyName(board));
+  assert.ok(isCopyName(board));
+  assert.ok(!isBoardCopyName(copyName(0)));
+  assert.ok(isCopyTempName(board + '.tmp-1-2-abc'));
+  assert.ok(isCopyTempName(copyName(0, 'kept') + '.tmp-1'));
+  assert.ok(!isCopyTempName('.gitignore.tmp-1'));
+  assert.ok(!isCopyTempName(board));
+  const names = [];
+  for (let i = 0; i < 21; i++) names.push(copyName(Date.UTC(2026, 11, 1, 10, 0, i), 'copy', i % 2 === 0));
+  assert.deepEqual(planRotation(names), [names[0]]);
+  assert.equal(newestCopy(names), names[20]);
+});
+
+test('store.ts: the first guard step observes the activation read; template writes skip the baseline; prune waits', () => {
+  assert.match(store, /if \(!this\.guardStarted\) \{\n\s*await this\.startGuard\(\);\n\s*await this\.observe\(read, readDone\);/);
+  for (const op of ['scaffold', 'syncTemplates', 'autoHeal']) {
+    assert.match(store, new RegExp(`this\\.writeIndex\\('${op}', [^;]*, \\[\\], true\\)`), op);
+  }
+  assert.match(store, /if \(staleLoad\(seq, this\.observedSeq, gen, this\.indexGen\)\)/);
+  assert.match(store, /this\.lossReported \? 'entries were lost this session'/, 'prune held for the rest of the session');
+  assert.match(store, /if \(!this\.prunedOrphans && observed && !hold\)/, 'a skipped load never prunes');
 });

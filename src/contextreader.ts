@@ -58,9 +58,9 @@ export class ContextReader {
   // is longer than AGENT_HEAD_BYTES would otherwise re-read its whole growing transcript every
   // poll, for a duration string.
   private agentStarts = new Map<string, number | undefined>();
-  // `<spawn name> <session id>` pairs already logged as ignored, so a leftover session is named
-  // once per spawn instead of on every poll.
-  private ignoredLogged = new Set<string>();
+  // Per loop: the spawn name and the foreign session ids already logged as ignored under it, so a
+  // leftover session is named once per spawn instead of on every poll. A new spawn starts over.
+  private ignoredLogged = new Map<LoopId, { spawnName: string | undefined; ids: Set<string> }>();
 
   constructor(
     private getCwd: () => string,
@@ -105,10 +105,14 @@ export class ContextReader {
     }
     const spawnName = this.getSpawnName(loop);
     const { pointer, foreign } = pickPointer(matches, spawnName);
+    let logged = this.ignoredLogged.get(loop);
+    if (!logged || logged.spawnName !== spawnName) {
+      logged = { spawnName, ids: new Set<string>() };
+      this.ignoredLogged.set(loop, logged);
+    }
     for (const p of foreign) {
-      const key = `${spawnName} ${p.sessionId}`;
-      if (this.ignoredLogged.has(key)) continue;
-      this.ignoredLogged.add(key);
+      if (logged.ids.has(p.sessionId)) continue;
+      logged.ids.add(p.sessionId);
       this.log('info', 'context-ignore', `${loop} session ${p.sessionId} (${p.name}) is not this spawn (${spawnName}), not measured`);
     }
     if (matches.length - foreign.length > 1) {
