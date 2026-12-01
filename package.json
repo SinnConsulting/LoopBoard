@@ -548,6 +548,16 @@
             "default": true,
             "loopBoardApplies": "live",
             "markdownDescription": "Migrate renamed and deprecated `loopBoard.*` keys in your user settings automatically, once when the window loads or the extension updates. It applies exactly what **Apply** in **Migrate Config** would: each old value moves to its new key and the old key is removed. A conflict (old and new key both set by you) and a blind removal of a key VSCode cannot read are never touched; they stay in **Migrate Config** for you to decide. A pass that changes something shows a popup with the count. Off: nothing migrates by itself; **Migrate Config** at the top of the LoopBoard settings page still shows and applies the plan."
+          },
+          "loopBoard.backup.days": {
+            "type": "integer",
+            "scope": "application",
+            "order": 80,
+            "default": 7,
+            "minimum": 1,
+            "maximum": 365,
+            "loopBoardApplies": "live",
+            "markdownDescription": "How many days the copies of `.loopboard/TODO.md` under `.loopboard/backup/` are kept; `7` (default). LoopBoard writes a copy of every version of the index it loads or writes, and deletes copies older than this with the next copy, never when idle. The 20 newest copies always stay, whatever their age. Within the window at most 2000 copies are kept: beyond that the oldest go first, but the last copy of each day stays. Copies kept from before entries went missing (up to 5) are never deleted for their age. An invalid value counts as 7."
           }
         }
       }

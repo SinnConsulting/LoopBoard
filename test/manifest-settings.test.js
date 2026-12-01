@@ -451,7 +451,7 @@ test('every key the code reads is still declared in the manifest', () => {
     'loopBoard.maxAttachmentSizeMB', 'loopBoard.autoSyncTemplates', 'loopBoard.sidebarMarquee',
     'loopBoard.cardsStartCollapsed', 'loopBoard.nudgeLoops', 'loopBoard.showWhatsNew', 'loopBoard.autoMigrateSettings',
     'loopBoard.contextLimit.percent', 'loopBoard.contextLimit.action', 'loopBoard.debug',
-    'loopBoard.idleStop.enabled', 'loopBoard.idleStop.minutes',
+    'loopBoard.idleStop.enabled', 'loopBoard.idleStop.minutes', 'loopBoard.backup.days',
     ...['opus', 'sonnet', 'fable', 'haiku'].flatMap((m) => ['enabled', 'modelId', 'minEffort', 'maxEffort'].map((f) => `loopBoard.models.${m}.${f}`)),
   ]) {
     assert.ok(declared.has(key), `${key} is read by src/ but no longer declared`);
@@ -506,6 +506,32 @@ test('settings auto-migration is a live boolean in Board & Workspace, on by defa
   assert.equal(prop.loopBoardApplies, 'live');
   assert.match(prop.markdownDescription, /conflict/, 'the description must say conflicts are left for the human');
   assert.match(prop.markdownDescription, /Migrate Config/);
+});
+
+test('the copy retention is a live integer of days in Board & Workspace, 7 by default (t-24da)', () => {
+  const board = sections.find((s) => s.title === 'LoopBoard: Board & Workspace');
+  const prop = board.properties['loopBoard.backup.days'];
+  assert.ok(prop, 'loopBoard.backup.days must be declared in Board & Workspace');
+  assert.equal(prop.type, 'integer');
+  assert.equal(prop.default, 7);
+  assert.equal(prop.minimum, 1);
+  assert.equal(prop.maximum, 365);
+  assert.equal(prop.scope, 'application');
+  assert.equal(prop.loopBoardApplies, 'live');
+  assert.equal(prop.loopBoardDependsOn, undefined);
+  const keys = Object.entries(board.properties).sort((a, b) => a[1].order - b[1].order).map(([k]) => k);
+  assert.equal(keys.indexOf('loopBoard.backup.days'), keys.indexOf('loopBoard.autoMigrateSettings') + 1);
+  assert.match(prop.markdownDescription, /\.loopboard\/backup\//);
+  assert.match(prop.markdownDescription, /`7` \(default\)/);
+  assert.match(prop.markdownDescription, /20 newest copies always stay/);
+  assert.match(prop.markdownDescription, /invalid value counts as 7\.$/);
+  const src = fs.readFileSync(path.join(root, 'src', 'extension.ts'), 'utf8');
+  const hits = [...src.matchAll(/\.get(?:<[^>]+>)?\('backup\.days',\s*([^)]+)\)/g)];
+  assert.equal(hits.length, 1, "expected exactly one get('backup.days', …) in src/extension.ts");
+  assert.deepEqual(JSON.parse(hits[0][1].trim()), prop.default, 'the host fallback disagrees with the manifest');
+  const { DEFAULT_BACKUP_DAYS, MAX_BACKUP_DAYS } = require('../out-test/indexguard.js');
+  assert.equal(DEFAULT_BACKUP_DAYS, prop.default);
+  assert.equal(MAX_BACKUP_DAYS, prop.maximum);
 });
 
 test("the What's New tab is a live boolean in Board & Workspace, on by default (t-f070)", () => {

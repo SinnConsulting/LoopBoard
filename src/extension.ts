@@ -19,7 +19,11 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   let controller: Controller;
-  const store = new Store(folder, () => vscode.workspace.getConfiguration('loopBoard').get<DebugLevel>('debug', 'off'));
+  const store = new Store(
+    folder,
+    () => vscode.workspace.getConfiguration('loopBoard').get<DebugLevel>('debug', 'off'),
+    () => vscode.workspace.getConfiguration('loopBoard').get<unknown>('backup.days', 7)
+  );
   activeStore = store;
   const terminals = new TerminalManager(
     () => folder.uri,

@@ -276,3 +276,105 @@ test('store.ts: the first guard step observes the activation read; template writ
   assert.match(store, /this\.lossReported \? 'entries were lost this session'/, 'prune held for the rest of the session');
   assert.match(store, /if \(!this\.prunedOrphans && observed && !hold\)/, 'a skipped load never prunes');
 });
+
+const { copyTime, planRetention, sanitizeBackupDays, DEFAULT_BACKUP_DAYS, MAX_COPIES } = require('../out-test/indexguard.js');
+
+const DAY = 86400000;
+const NOW = Date.UTC(2026, 11, 2, 12, 0, 0, 0);
+// `count` copies, one every `stepMs`, the newest at `newest`, oldest first.
+function copies(count, newest, stepMs, board = false) {
+  const out = [];
+  for (let i = count - 1; i >= 0; i--) out.push(copyName(newest - i * stepMs, 'copy', board));
+  return out;
+}
+
+test('copyTime reads back the time copyName was called with; other names give undefined', () => {
+  const t = Date.UTC(2026, 11, 1, 9, 5, 7, 3);
+  assert.equal(copyTime(copyName(t)), t);
+  assert.equal(copyTime(copyName(t, 'copy', true)), t);
+  assert.equal(copyTime(copyName(t, 'kept')), t);
+  assert.equal(copyTime(copyName(0)), 0);
+  for (const name of ['.gitignore', 'TODO.md', 'notes.copy', 'TODO-20261301-000000-000.copy', copyName(t) + '.tmp-1']) {
+    assert.equal(copyTime(name), undefined, name);
+  }
+});
+
+test('the backup days setting: a whole number from 1 to 365 stays, anything else is 7', () => {
+  assert.equal(DEFAULT_BACKUP_DAYS, 7);
+  for (const v of [1, 7, 30, 365]) assert.equal(sanitizeBackupDays(v), v);
+  for (const v of [0, -1, 1.5, '7', NaN, null, undefined, 366, Infinity]) assert.equal(sanitizeBackupDays(v), 7, String(v));
+});
+
+test('retention: 30 copies of the last 3 days at 7 days plan nothing', () => {
+  const names = copies(30, NOW, 2 * 3600000);
+  assert.deepEqual(planRetention(names, NOW, 7), { expired: [], overflow: [] });
+});
+
+test('retention: of 25 copies exactly the 3 older than 7 days are planned', () => {
+  const recent = copies(22, NOW, 3600000);
+  const old = copies(3, NOW - 8 * DAY, 3600000);
+  const shuffled = [...recent, ...old].reverse();
+  assert.deepEqual(planRetention(shuffled, NOW, 7), { expired: old, overflow: [] });
+});
+
+test('retention: of 21 copies all older than the window only the oldest goes; the 20 newest stay', () => {
+  const names = copies(21, NOW - 30 * DAY, 3600000);
+  assert.deepEqual(planRetention(names, NOW, 7), { expired: [names[0]], overflow: [] });
+  assert.deepEqual(planRetention(names.slice(1), NOW, 7), { expired: [], overflow: [] });
+});
+
+test('retention: a copy at the window edge stays, one 1 ms older is planned', () => {
+  const edge = NOW - 7 * DAY;
+  const atEdge = copyName(edge);
+  const before = copyName(edge - 1);
+  const names = [before, atEdge, ...copies(20, NOW, 1000)];
+  assert.deepEqual(planRetention(names, NOW, 7).expired, [before]);
+});
+
+test('retention: the same names give a larger plan at 1 day than at 30 days; future names are inside', () => {
+  // 40 copies 12 h apart reach back 19.5 days; the name 5 s ahead of the clock is one of the 20 newest.
+  const future = copyName(NOW + 5000);
+  const names = [...copies(40, NOW, 12 * 3600000), future];
+  const short = planRetention(names, NOW, 1).expired;
+  const long = planRetention(names, NOW, 30).expired;
+  assert.deepEqual(short, names.slice(0, 21));
+  assert.deepEqual(long, []);
+  assert.ok(!short.includes(future));
+});
+
+test('retention: over the bound the oldest in the window go, never the newest copy of a day', () => {
+  assert.equal(MAX_COPIES, 2000);
+  // 3 days x 10 copies, bound 12: 18 would have to go, but only day 1 lies outside the 20 newest,
+  // and its last copy is the newest of its day.
+  const day1 = copies(10, NOW - 2 * DAY, 60000);
+  const names = [...day1, ...copies(10, NOW - DAY, 60000), ...copies(10, NOW, 60000)];
+  assert.deepEqual(planRetention(names, NOW, 7, 12), { expired: [], overflow: day1.slice(0, 9) });
+  // 60 hourly copies from 2026-11-30 01:00 to 2026-12-02 12:00 UTC, bound 30: the 30 oldest go,
+  // skipping 2026-11-30 23:00, the last copy of that day.
+  const hourly = copies(60, NOW, 3600000);
+  assert.equal(hourly[22], 'TODO-20261130-230000-000.copy');
+  const plan = planRetention(hourly, NOW, 7, 30);
+  assert.deepEqual(plan.expired, []);
+  assert.deepEqual(plan.overflow, [...hourly.slice(0, 22), ...hourly.slice(23, 31)]);
+});
+
+test('retention: board copies count like plain ones; kept, temp and foreign names are never planned', () => {
+  const mixed = copies(21, NOW - 30 * DAY, 3600000).map((n, i) => (i % 2 ? n.replace('.copy', '-board.copy') : n));
+  assert.deepEqual(planRetention(mixed, NOW, 7), { expired: [mixed[0]], overflow: [] });
+  const foreign = ['.gitignore', 'TODO.md', 'notes.copy', copyName(NOW - 100 * DAY) + '.tmp-1', copyName(NOW - 100 * DAY, 'kept'), copyName(NOW, 'kept')];
+  for (const [days, max] of [[1, MAX_COPIES], [7, 2], [365, 1]]) {
+    const plan = planRetention([...foreign, ...copies(25, NOW - 2 * DAY, 3600000)], NOW, days, max);
+    assert.deepEqual([...plan.expired, ...plan.overflow].filter((n) => foreign.includes(n)), [], `${days} days, bound ${max}`);
+  }
+});
+
+test('store.ts: rolling copies rotate by the retention plan, kept copies by count, the days through a getter', () => {
+  assert.ok(!store.includes('getConfiguration('), 'the store reads no configuration itself');
+  assert.match(store, /private getBackupDays: \(\) => unknown/);
+  assert.match(store, /planRetention\(names, Date\.now\(\), days\)/);
+  assert.match(store, /for \(const name of planRotation\(names, kind\)\)/);
+  assert.match(store, /this\.debugLog\('info', 'backup-days'/);
+  assert.match(store, /this\.debugLog\('info', 'backup-bound'/);
+  assert.equal(store.split('this.rotateCopies(').length - 1, 2, 'only after a new copy or a new kept copy');
+  assert.equal(store.split('planRetention(').length - 1, 1);
+});

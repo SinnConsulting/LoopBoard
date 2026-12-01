@@ -20,6 +20,7 @@ import { parseRegistry, serializeRegistry, registryEntries, registryUnparsedCoun
 import {
   GuardState, afterOwnWrite, checkIndexWrite, copyName, cutKey, describeCut, describeLoss, findCutLines,
   indexIds, isBoardCopyName, isCopyTempName, lostIds, newestCopy, observeVersion, planRotation, pruneHold, staleLoad,
+  planRetention, sanitizeBackupDays, DEFAULT_BACKUP_DAYS, MAX_BACKUP_DAYS, MAX_COPIES,
 } from './indexguard';
 
 export type SaveOutcome = { status: 'applied' | 'conflict' | 'notfound' | 'error' | 'unsupported'; message?: string };
@@ -127,10 +128,17 @@ export class Store {
   private lossReported = false;
   private pruneHeldLogged = false;
   private indexWarnings: string[] = [];
+  private badBackupDays = new Set<string>();
+  private copyBoundLogged = false;
 
   // `getDebugLevel` reads loopBoard.debug on demand — injected so the store stays config-agnostic
   // (no getConfiguration call here) and testable. Defaults to `off` (no logging) when unset.
-  constructor(private folder: vscode.WorkspaceFolder, private getDebugLevel: () => DebugLevel = () => 'off') {
+  // `getBackupDays` likewise returns the raw loopBoard.backup.days, checked at each rotation.
+  constructor(
+    private folder: vscode.WorkspaceFolder,
+    private getDebugLevel: () => DebugLevel = () => 'off',
+    private getBackupDays: () => unknown = () => DEFAULT_BACKUP_DAYS
+  ) {
     this.loopboardUri = vscode.Uri.joinPath(folder.uri, '.loopboard');
     this.todoUri = vscode.Uri.joinPath(this.loopboardUri, 'TODO.md');
     this.doneUri = vscode.Uri.joinPath(this.loopboardUri, 'DONE.md');
@@ -492,12 +500,23 @@ export class Store {
 
   private async rotateCopies(kind: 'copy' | 'kept'): Promise<void> {
     const names = await this.backupNames();
-    for (const name of planRotation(names, kind)) {
-      try {
-        await vscode.workspace.fs.delete(vscode.Uri.joinPath(this.backupDir, name));
-        this.debugLog('verbose', 'backup-rotate', `${name} deleted`);
-      } catch {
-        // already gone
+    if (kind === 'copy') {
+      const days = this.backupDays();
+      const plan = planRetention(names, Date.now(), days);
+      if (plan.overflow.length && !this.copyBoundLogged) {
+        this.copyBoundLogged = true;
+        this.debugLog('info', 'backup-bound', `more than ${MAX_COPIES} copies inside the ${days}-day window: the oldest are deleted, the newest copy of each day stays`);
+      }
+      await this.deleteCopies(plan.expired, `older than ${days} days`);
+      await this.deleteCopies(plan.overflow, `over the bound of ${MAX_COPIES} copies inside ${days} days`);
+    } else {
+      for (const name of planRotation(names, kind)) {
+        try {
+          await vscode.workspace.fs.delete(vscode.Uri.joinPath(this.backupDir, name));
+          this.debugLog('verbose', 'backup-rotate', `${name} deleted`);
+        } catch {
+          // already gone
+        }
       }
     }
     // A temp file older than a minute lost its rename (a crash mid-copy); a younger one may be
@@ -512,6 +531,32 @@ export class Store {
         // already gone
       }
     }
+  }
+
+  private backupDays(): number {
+    const raw = this.getBackupDays();
+    const days = sanitizeBackupDays(raw);
+    const shown = typeof raw === 'string' ? JSON.stringify(raw) : String(raw);
+    if (days !== raw && !this.badBackupDays.has(shown)) {
+      this.badBackupDays.add(shown);
+      this.debugLog('info', 'backup-days', `loopBoard.backup.days ${shown} is not a whole number from 1 to ${MAX_BACKUP_DAYS}, ${DEFAULT_BACKUP_DAYS} used`);
+    }
+    return days;
+  }
+
+  // One line per reason, however many copies a lowered setting deletes at once.
+  private async deleteCopies(names: string[], reason: string): Promise<void> {
+    let deleted = 0;
+    for (const name of names) {
+      try {
+        await vscode.workspace.fs.delete(vscode.Uri.joinPath(this.backupDir, name));
+        deleted++;
+      } catch {
+        // already gone
+      }
+    }
+    if (!names.length) return;
+    this.debugLog('verbose', 'backup-rotate', `${deleted} of ${names.length} deleted, ${reason} (oldest ${names[0]}, newest ${names[names.length - 1]})`);
   }
 
   private async pruneOrphanedCacheDirs(liveIds: Set<string>): Promise<void> {

@@ -329,10 +329,11 @@ all state lives in `.loopboard/`.
 - **Images.** Drop, paste or **＋ Attach** them on a draft, an answer, a feedback item or the New
   Story composer; one dropped on a groomed story becomes feedback. They're stored under
   `.loopboard/cache/<id>/`, linked from the task, and deleted on approval.
-- **Copies of the index.** LoopBoard keeps the 20 newest versions of `TODO.md` in
-  `.loopboard/backup/` (plus up to 5 from before entries went missing), refuses a board write that
-  would lose entries, and warns when entries vanish or lines look cut. The directory ignores itself
-  for git (its own `.gitignore`), and restoring a copy is up to you.
+- **Copies of the index.** LoopBoard keeps the versions of `TODO.md` of the last 7 days in
+  `.loopboard/backup/` (`loopBoard.backup.days`; the 20 newest always stay, plus up to 5 from before
+  entries went missing), refuses a board write that would lose entries, and warns when entries
+  vanish or lines look cut. The directory ignores itself for git (its own `.gitignore`), and
+  restoring a copy is up to you.
 - **Gitignore it (recommended).** LoopBoard never edits your `.gitignore`, so add `.loopboard/`
   yourself: `debug.log` records values verbatim and attached images land in `cache/`.
 
@@ -612,6 +613,7 @@ show them.
 | `loopBoard.debug` | `off` | Opt-in verbose trace. With `info`/`verbose`, LoopBoard appends timestamped lines to `.loopboard/debug.log`. Field **values are logged verbatim** (no eliding), so keep `.loopboard/` in your `.gitignore` (recommended - LoopBoard does not add it) and the log is never committed. The log is tail-capped at 10 MB (oldest lines dropped); there is no separate command to open it. |
 | `loopBoard.showWhatsNew` | `true` | After LoopBoard updates, open a **What's New** tab once, on the first window load with a LoopBoard workspace. It names the version you updated to and links to its release notes on GitHub (the releases list when you skipped versions); LoopBoard fetches nothing. A first install or a downgrade opens nothing. The tab's **Don't show this again** tick turns this setting off. |
 | `loopBoard.autoMigrateSettings` | `true` | Migrate renamed and deprecated `loopBoard.*` keys in your user settings automatically, once when the window loads or the extension updates. It applies exactly what **Apply** in **Migrate Config** would: each old value moves to its new key and the old key is removed. A conflict (old and new key both set by you) and a blind removal of a key VSCode cannot read are never touched; they stay in **Migrate Config** for you to decide. A pass that changes something shows a popup with the count. Off: nothing migrates by itself; **Migrate Config** at the top of the LoopBoard settings page still shows and applies the plan. |
+| `loopBoard.backup.days` | `7` | How many days the copies of `.loopboard/TODO.md` under `.loopboard/backup/` are kept; `7` (default). LoopBoard writes a copy of every version of the index it loads or writes, and deletes copies older than this with the next copy, never when idle. The 20 newest copies always stay, whatever their age. Within the window at most 2000 copies are kept: beyond that the oldest go first, but the last copy of each day stays. Copies kept from before entries went missing (up to 5) are never deleted for their age. An invalid value counts as 7. |
 
 <!-- loopboard:settings:end -->
 

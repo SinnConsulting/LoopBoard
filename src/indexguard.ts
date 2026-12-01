@@ -5,10 +5,21 @@
 // Why: a loop write truncated the index before reading it, and a rebuild from a `grep | cut` view
 // cut every long line. A task id leaves the index only by acceptance (into `DONE.md` first) or a
 // board removal the store makes itself; any other disappearance is a loss.
+//
+// Retention of the rolling copies (feedback 4): every copy younger than `loopBoard.backup.days`
+// stays, and the 20 newest stay whatever their age, so the first copy after a long break never
+// deletes the last good one. Age is read from the name, not the modification time, which a
+// restore, sync or checkout changes. The bound of 2000 deletes the oldest copies inside the window
+// but never the newest of a UTC day, so a burst of writes cannot shorten the reach. `.kept` copies
+// are limited by count only: restoring one is a human decision that may come later.
 import { parseTodo } from './parser';
 
 export const ROLLING_COPIES = 20;
 export const KEPT_COPIES = 5;
+export const DEFAULT_BACKUP_DAYS = 7;
+export const MAX_BACKUP_DAYS = 365;
+export const MAX_COPIES = 2000;
+const DAY_MS = 86400000;
 export const CUT_MIN_LENGTH = 150;
 export const CUT_MIN_LINES = 3;
 
@@ -144,6 +155,47 @@ export function copyName(now: number, kind: 'copy' | 'kept' = 'copy', board = fa
 }
 
 const COPY_RE = /^TODO-\d{8}-\d{6}-\d{3}(-board)?\.(copy|kept)$/;
+
+// The epoch ms `copyName` was called with, or undefined for any other name (an impossible date
+// such as month 13 included).
+export function copyTime(name: string): number | undefined {
+  const m = /^TODO-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(\d{3})(-board)?\.(copy|kept)$/.exec(name);
+  if (!m) return undefined;
+  const [y, mo, d, h, mi, sec, ms] = m.slice(1, 8).map(Number);
+  const t = Date.UTC(y, mo - 1, d, h, mi, sec, ms);
+  return copyName(t, m[9] as 'copy' | 'kept', !!m[8]) === name ? t : undefined;
+}
+
+export function sanitizeBackupDays(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_BACKUP_DAYS) return DEFAULT_BACKUP_DAYS;
+  return value;
+}
+
+// The rolling copies to delete: `expired` are older than `days` x 24 h, `overflow` the oldest of
+// the window beyond `max`. Neither touches the 20 newest; `overflow` spares the newest copy of each
+// UTC day. A name in the future (a burst running ahead of the clock, a clock set back) is inside.
+export function planRetention(names: readonly string[], now: number, days: number, max = MAX_COPIES): { expired: string[]; overflow: string[] } {
+  const own = names.filter((n) => isCopyName(n) && copyTime(n) !== undefined).sort();
+  const candidates = own.slice(0, Math.max(0, own.length - ROLLING_COPIES));
+  const edge = now - days * DAY_MS;
+  const expired = candidates.filter((n) => copyTime(n)! < edge);
+  const inWindow = own.filter((n) => copyTime(n)! >= edge);
+  const overflow: string[] = [];
+  let excess = inWindow.length - max;
+  if (excess > 0) {
+    const dayOf = (n: string) => n.slice(0, 'TODO-yyyymmdd'.length);
+    const lastOfDay = new Map<string, string>();
+    for (const n of inWindow) lastOfDay.set(dayOf(n), n);
+    const spared = new Set(lastOfDay.values());
+    for (const n of candidates) {
+      if (excess <= 0) break;
+      if (copyTime(n)! < edge || spared.has(n)) continue;
+      overflow.push(n);
+      excess--;
+    }
+  }
+  return { expired, overflow };
+}
 
 export function isCopyName(name: string, kind: 'copy' | 'kept' = 'copy'): boolean {
   const m = COPY_RE.exec(name);
