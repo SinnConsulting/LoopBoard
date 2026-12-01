@@ -2070,21 +2070,29 @@ and likewise cannot be verified headless.
     `vscode`. Set `loopBoard.debug: verbose`.
     - Empty `.loopboard/TODO.md` from an outside shell while the board is open: one native warning
       names the number of lost entries, up to 5 ids and `.loopboard/backup/TODO-<stamp>.kept`, which
-      holds the full previous index; `index-lost` is logged once, not on every refresh.
-    - Create a draft from the board right after emptying the file (before the board refreshes): the
-      draft is refused with the usual conflict toast, `index-refused createDraft: ... could not be
-      read or is empty` is logged and `TODO.md` stays byte-identical.
-    - Make 21 different board edits: `.loopboard/backup/` holds 20 `.copy` files (oldest deleted,
-      `backup-rotate` logged), plus `.gitignore` containing `*`; `git status` shows nothing from
-      `backup/`.
+      holds the full previous index, and says board edits stay refused; `index-lost` is logged once,
+      not on every refresh.
+    - After that refresh, create a draft from the board: it is refused with the usual conflict
+      toast, `index-refused createDraft: ... could not be read or is empty` is logged and `TODO.md`
+      stays byte-identical. Every other board edit is refused the same way until the kept copy is
+      restored (`index-restored` logged, edits work again) or the window is reloaded.
+    - Close the window, empty `TODO.md` from a shell (as a stray background session would), open the
+      window: activation heals the file, and the warning, the `.kept` copy and `index-lost` still
+      appear once; board edits stay refused for that session; after the next reload they work.
+    - Make 21 different board edits: `.loopboard/backup/` holds 20 `.copy` files (board writes as
+      `-board.copy`, oldest deleted, `backup-rotate` logged), plus `.gitignore` containing `*`;
+      `git status` shows nothing from `backup/`.
     - Write three different long task titles cut to one width (`cut -c1-220` of a `grep -n` view) into
       the index: one warning names the width and line numbers; `index-cut` logged once until the
       flagged lines change.
     - A copy alone triggers no refresh: the debug log shows no `refresh store-change` after a
       `backup-copy` line that no `.md` write accompanied.
     - Reload the window with an emptied index: the cache directories under `.loopboard/cache/`
-      survive and `prune-held` is logged; after restoring the index from the kept copy and reloading
-      again the prune runs.
+      survive and `prune-held` is logged; the prune stays held for the rest of a session that
+      reported a loss, also after the index is restored.
+    - Two windows on the same folder: delete a task on the board of window A; window B logs
+      `index-removed-elsewhere` and shows no warning (known limit: a loop write between the two
+      loads makes B warn).
 
 77. **A live loop asks the human only on the board (t-24da): UNTESTED in a live loop.** The wording
     is pinned by `test/loop.test.js` and `test/loop-delegation.test.js`.
