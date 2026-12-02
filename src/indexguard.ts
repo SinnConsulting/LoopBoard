@@ -1,10 +1,10 @@
 // Guard for `.loopboard/TODO.md` (t-24da), pure logic only: which index write to refuse, which
-// loaded version lost entries, which lines look cut, and which copies under `.loopboard/backup/`
-// to delete. The store does the IO. NEVER import `vscode` or node typings here (`types: []`).
+// loaded version lost entries, and which copies under `.loopboard/backup/` to delete. The store
+// does the IO. NEVER import `vscode` or node typings here (`types: []`).
 //
-// Why: a loop write truncated the index before reading it, and a rebuild from a `grep | cut` view
-// cut every long line. A task id leaves the index only by acceptance (into `DONE.md` first) or a
-// board removal the store makes itself; any other disappearance is a loss.
+// Why: a loop write truncated the index before reading it. A task id leaves the index only by
+// acceptance (into `DONE.md` first) or a board removal the store makes itself; any other
+// disappearance is a loss.
 //
 // Retention of the rolling copies (feedback 4): every copy younger than `loopBoard.backup.days`
 // stays, and the 20 newest stay whatever their age, so the first copy after a long break never
@@ -20,8 +20,6 @@ export const DEFAULT_BACKUP_DAYS = 7;
 export const MAX_BACKUP_DAYS = 365;
 export const MAX_COPIES = 2000;
 const DAY_MS = 86400000;
-export const CUT_MIN_LENGTH = 150;
-export const CUT_MIN_LINES = 3;
 
 export function indexIds(text: string): string[] {
   return parseTodo(text).entries.map((e) => e.id).filter((id) => id.length > 0);
@@ -97,48 +95,6 @@ export function checkIndexWrite(
   const missing = lostIds(read, toWrite, [], removes);
   if (missing.length) return { ok: false, stage: 'write', missing };
   return { ok: true };
-}
-
-export interface CutFinding {
-  width: number;
-  unit: 'characters' | 'bytes';
-  lines: number[]; // 1-based
-}
-
-function utf8Length(line: string): number {
-  let n = 0;
-  for (const ch of line) {
-    const cp = ch.codePointAt(0) ?? 0;
-    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-  }
-  return n;
-}
-
-// `cut -c` leaves every long line at one exact width (GNU cut counts bytes, so both units are
-// tried). A single line at a typical width is not flagged: ordinary lines reach it by chance.
-// Different line TEXTS are counted, so one question copied onto three tasks is not a finding.
-// Returns the largest group (ties: the wider one).
-export function findCutLines(text: string): CutFinding | undefined {
-  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
-  let best: CutFinding | undefined;
-  for (const unit of ['characters', 'bytes'] as const) {
-    const groups = new Map<number, { texts: Set<string>; lines: number[] }>();
-    lines.forEach((line, i) => {
-      const width = unit === 'characters' ? [...line].length : utf8Length(line);
-      if (width < CUT_MIN_LENGTH) return;
-      const g = groups.get(width) ?? { texts: new Set<string>(), lines: [] };
-      g.texts.add(line);
-      g.lines.push(i + 1);
-      groups.set(width, g);
-    });
-    for (const [width, g] of groups) {
-      if (g.texts.size < CUT_MIN_LINES) continue;
-      if (!best || g.lines.length > best.lines.length || (g.lines.length === best.lines.length && width > best.width)) {
-        best = { width, unit, lines: g.lines };
-      }
-    }
-  }
-  return best;
 }
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -241,14 +197,4 @@ export function describeLoss(ids: readonly string[], copyPath: string | undefine
     : 'No copy of the earlier version exists.';
   return `LoopBoard: ${n} ${n === 1 ? 'entry' : 'entries'} vanished from .loopboard/TODO.md without reaching DONE.md (${listIds(ids)}). ${copy} ` +
     'Board edits stay refused until TODO.md holds these entries again or the window is reloaded.';
-}
-
-export function describeCut(f: CutFinding): string {
-  const lines = f.lines.slice(0, 5).join(', ') + (f.lines.length > 5 ? ', ...' : '');
-  return `LoopBoard: ${f.lines.length} different lines of .loopboard/TODO.md end at exactly ${f.width} ${f.unit} (line ${lines}), ` +
-    'the shape a cut leaves behind. Compare them with a copy under .loopboard/backup/.';
-}
-
-export function cutKey(f: CutFinding | undefined): string {
-  return f ? `${f.unit} ${f.width}: ${f.lines.join(',')}` : '';
 }

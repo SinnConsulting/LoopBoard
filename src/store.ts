@@ -18,7 +18,7 @@ import { Mutex } from './serialize';
 import { attachRoute, stripAttachmentLink, unreferencedAttachments } from './attachments';
 import { parseRegistry, serializeRegistry, registryEntries, registryUnparsedCount, applyTagColor } from './tags';
 import {
-  GuardState, afterOwnWrite, checkIndexWrite, copyName, cutKey, describeCut, describeLoss, findCutLines,
+  GuardState, afterOwnWrite, checkIndexWrite, copyName, describeLoss,
   indexIds, isBoardCopyName, isCopyTempName, lostIds, newestCopy, observeVersion, planRotation, pruneHold, staleLoad,
   planRetention, sanitizeBackupDays, DEFAULT_BACKUP_DAYS, MAX_BACKUP_DAYS, MAX_COPIES,
 } from './indexguard';
@@ -124,7 +124,6 @@ export class Store {
   private guardLock = new Mutex();
   private lastCopy: { text: string; name: string } | undefined;
   private lastCopyMs = 0;
-  private lastCutKey = '';
   private lossReported = false;
   private pruneHeldLogged = false;
   private indexWarnings: string[] = [];
@@ -326,14 +325,14 @@ export class Store {
 
   private prunedOrphans = false;
 
-  // The native warnings the last loads found (lost entries, cut lines), each handed out once.
+  // The native warnings the last loads found (lost entries), each handed out once.
   takeIndexWarnings(): string[] {
     const out = this.indexWarnings;
     this.indexWarnings = [];
     return out;
   }
 
-  // Load-time half of the index guard: observe the loaded version (loss and cut checks), copy it.
+  // Load-time half of the index guard: observe the loaded version (loss check), copy it.
   // Returns false when the load is stale and did not observe.
   private async observeLoad(todoText: string | undefined, doneIds: string[], seq: number, gen: number): Promise<boolean> {
     return this.guardLock.run(async () => {
@@ -344,13 +343,6 @@ export class Store {
       this.observedSeq = seq;
       await this.startGuard();
       await this.observe(todoText, async () => doneIds);
-      const cut = findCutLines(todoText ?? '');
-      const key = cutKey(cut);
-      if (cut && key !== this.lastCutKey) {
-        this.debugLog('info', 'index-cut', `${cut.lines.length} different lines end at ${cut.width} ${cut.unit}: line ${cut.lines.join(', ')}`);
-        this.indexWarnings.push(describeCut(cut));
-      }
-      this.lastCutKey = key;
       await this.copyIndex(todoText);
       return true;
     });

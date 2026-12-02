@@ -252,9 +252,12 @@ test('template Rule 16: rebuild only from a full copy, never from a transcript (
   assert.match(r, /NEVER rebuild a board file from a transcript, tool output or an earlier read \(it may be filtered or cut\); rebuild only from a full copy: the newest copy under `\.loopboard\/backup\/` that holds every entry, else git/);
 });
 
-test('template Rule 16: after a rebuild every line is checked against the copy, cut widths flagged (t-24da)', () => {
+test('template Rule 16: after a rebuild every line is checked against the copy, a cut line is repaired from a copy, no length check (t-24da)', () => {
   const r = rule16();
-  assert.match(r, /After any rebuild compare every line with the full copy, flag every line that ends at a typical cut width \(200, 220, 250 characters\) or shares one long length with other lines, and name in the report every line that could not be checked/);
+  assert.match(r, /After any rebuild compare every line with the full copy and name in the report every line that could not be checked\./);
+  assert.match(r, /A line an earlier rebuild cut is repaired the same way, from a copy or git version from before the cut, NEVER by guess\./);
+  const tpl = read('media/template-loop.md');
+  for (const gone of ['typical cut width', '200, 220, 250', 'shares one long length']) assert.ok(!flat(tpl).includes(gone), gone);
 });
 
 // t-24da feedback 3: a loop runs unattended; it asks the human only through index questions.

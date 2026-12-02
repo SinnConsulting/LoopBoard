@@ -1,5 +1,5 @@
 'use strict';
-// Index guard for .loopboard/TODO.md (t-24da): the refusal, the loss and cut checks, the copy
+// Index guard for .loopboard/TODO.md (t-24da): the refusal, the loss check, the copy
 // rotation and the prune hold are pure (src/indexguard.ts); the single write site in src/store.ts
 // is pinned as source text, since the store cannot run in this suite.
 const { test } = require('node:test');
@@ -8,8 +8,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const {
-  indexIds, lostIds, checkIndexWrite, findCutLines, copyName, isCopyName, planRotation, newestCopy,
-  pruneHold, describeLoss, describeCut, cutKey, ROLLING_COPIES, KEPT_COPIES,
+  indexIds, lostIds, checkIndexWrite, copyName, isCopyName, planRotation, newestCopy,
+  pruneHold, describeLoss, ROLLING_COPIES, KEPT_COPIES,
   observeVersion, afterOwnWrite, staleLoad, isBoardCopyName, isCopyTempName,
 } = require('../out-test/indexguard.js');
 
@@ -74,43 +74,6 @@ test('accept and delete pass with exactly their id missing and are refused when 
 test('with no version observed yet the read stage passes (an emptied index can be healed)', () => {
   assert.deepEqual(checkIndexWrite(undefined, [], indexIds(index('t-aaaa')), []), { ok: true });
   assert.deepEqual(checkIndexWrite(undefined, [], [], []), { ok: true });
-});
-
-// `grep -n ... | cut -c1-220`: the `NN:` prefix is stripped again, so every long line of a
-// two-digit line number ends at 217 characters.
-test('long lines cut by cut -c1-220 behind a grep -n prefix are flagged', () => {
-  const lines = ['# TODO', '', '## Tasks', ''];
-  for (let i = 0; i < 20; i++) lines.push(`  - question: ${'why does this need a long explanation number ' + i + ' '.repeat(1)}`.padEnd(300, 'x'));
-  const cut = lines.map((l, i) => `${i + 1}:${l}`.slice(0, 220).replace(/^\d+:/, '')).join('\n');
-  const f = findCutLines(cut);
-  assert.ok(f, 'flagged');
-  assert.equal(f.width, 217);
-  assert.ok(f.lines.length >= 3);
-  assert.ok(f.lines.every((n) => n >= 10));
-  assert.match(describeCut(f), /end at exactly 217 characters \(line \d+, \d+, \d+, \d+, \d+, \.\.\.\)/);
-});
-
-test('long lines of different lengths are not flagged', () => {
-  const text = [180, 190, 200, 220, 250].map((n, i) => String(i).padEnd(n, 'y')).join('\n');
-  assert.equal(findCutLines(text), undefined, 'single lines at typical widths are not a finding');
-});
-
-test('three identical long lines are not flagged; three different ones of one length are', () => {
-  const same = 'q'.repeat(200);
-  assert.equal(findCutLines([same, same, same].join('\n')), undefined);
-  const diff = ['a', 'b', 'c'].map((c) => c.repeat(200)).join('\n');
-  assert.deepEqual(findCutLines(diff), { width: 200, unit: 'characters', lines: [1, 2, 3] });
-  const short = ['a', 'b', 'c'].map((c) => c.repeat(149)).join('\n');
-  assert.equal(findCutLines(short), undefined, 'below 150');
-});
-
-test('the cut check also counts UTF-8 bytes', () => {
-  // Same byte length (200), different character lengths: only a byte count sees them.
-  const lines = ['ä'.repeat(100), 'a'.repeat(200), 'ä'.repeat(50) + 'b'.repeat(100)];
-  const f = findCutLines(lines.join('\n'));
-  assert.deepEqual(f, { width: 200, unit: 'bytes', lines: [1, 2, 3] });
-  assert.notEqual(cutKey(f), cutKey(undefined));
-  assert.equal(cutKey(undefined), '');
 });
 
 test('copy names sort by time, never end in .md, and are recognised by kind', () => {
@@ -184,8 +147,22 @@ test('store.ts: accept and delete name their own id, a refusal is a conflict, co
   assert.match(store, /this\.debugLog\('verbose', 'backup-rotate'/);
   assert.match(store, /this\.debugLog\('info', 'prune-held'/);
   assert.match(store, /this\.debugLog\('info', 'index-lost'/);
-  assert.match(store, /this\.debugLog\('info', 'index-cut'/);
   assert.match(store, /this\.guard = afterOwnWrite\(this\.guard, writeIds\);/, 'the baseline moves on an own write');
+});
+
+// Part 8 (t-24da): a cut line and a complete one can have the same length, so nothing checks by length.
+test('no cut-line check: indexguard.ts and store.ts name none of its parts, the loss warning is the only one', () => {
+  const guard = fs.readFileSync(path.join(__dirname, '..', 'src', 'indexguard.ts'), 'utf8');
+  for (const name of ['findCutLines', 'CutFinding', 'describeCut', 'cutKey', 'CUT_MIN_LENGTH', 'CUT_MIN_LINES', 'utf8Length']) {
+    assert.ok(!guard.includes(name), `indexguard.ts: ${name}`);
+    assert.ok(!store.includes(name), `store.ts: ${name}`);
+  }
+  assert.ok(!/look cut|lines? cut|cut lines/i.test(guard.split('\nimport ')[0]), 'header comment lists no cut lines');
+  assert.ok(!store.includes('lastCutKey'));
+  assert.ok(!store.includes('index-cut'));
+  const pushes = store.split('\n').filter((l) => l.includes('indexWarnings.push('));
+  assert.equal(pushes.length, 1);
+  assert.match(pushes[0], /indexWarnings\.push\(describeLoss\(/);
 });
 
 test('the watcher pattern only matches *.md, so a copy never refreshes the board', () => {

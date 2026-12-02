@@ -210,9 +210,9 @@ Newest-first `## Tasks` of `- [x] <Title>` entries, sub-bullets only `id:`, `mod
     otherwise the write is not kept (no rename, or the file put back from the newest copy) and the
     report names it. NEVER rebuild a board file from a transcript, tool output or an earlier read (it
     may be filtered or cut); rebuild only from a full copy: the newest copy under `.loopboard/backup/`
-    that holds every entry, else git. After any rebuild compare every line with the full copy, flag
-    every line that ends at a typical cut width (200, 220, 250 characters) or shares one long length
-    with other lines, and name in the report every line that could not be checked.
+    that holds every entry, else git. After any rebuild compare every line with the full copy and
+    name in the report every line that could not be checked. A line an earlier rebuild cut is
+    repaired the same way, from a copy or git version from before the cut, NEVER by guess.
 
 **Subagents** (Rules 14-16; Claude Code 2.1.292+). You never edit code: EVERY groom, implementation
 and review is a `general-purpose` subagent. EVERY Agent-tool spawn MUST pass `model` and `effort`,
