@@ -2083,9 +2083,9 @@ and likewise cannot be verified headless.
       (board writes as `-board.copy`), all inside the `loopBoard.backup.days` window: `backup/` holds
       21 `.copy` files, none deleted and no `backup-rotate` logged, plus `.gitignore` containing
       `*`; `git status` shows nothing from `backup/`.
-    - Write three different long task titles cut to one width (`cut -c1-220` of a `grep -n` view) into
-      the index: one warning names the width and line numbers; `index-cut` logged once until the
-      flagged lines change.
+    - Write three different lines of one length of at least 150 characters into the index (three
+      long task titles of exactly 152 characters): no warning appears and no `index-cut` line, or
+      any other line about them, is logged (part 8 removed the cut check).
     - A copy alone triggers no refresh: the debug log shows no `refresh store-change` after a
       `backup-copy` line that no `.md` write accompanied.
     - Reload the window with an emptied index: the cache directories under `.loopboard/cache/`

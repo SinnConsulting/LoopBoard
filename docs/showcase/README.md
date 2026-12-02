@@ -330,7 +330,7 @@ all state lives in `.loopboard/`.
 - **Copies of the index.** LoopBoard keeps the versions of `TODO.md` of the last 7 days in
   `.loopboard/backup/` (`loopBoard.backup.days`; the 20 newest always stay, plus up to 5 from before
   entries went missing), refuses a board write that would lose entries, and warns when entries
-  vanish or lines look cut. The directory ignores itself for git (its own `.gitignore`), and
+  vanish. The directory ignores itself for git (its own `.gitignore`), and
   restoring a copy is up to you.
 - **Gitignore it (recommended).** LoopBoard never edits your `.gitignore`, so add `.loopboard/`
   yourself: `debug.log` records values verbatim and attached images land in `cache/`.
