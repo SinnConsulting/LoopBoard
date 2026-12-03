@@ -2068,17 +2068,23 @@ and likewise cannot be verified headless.
 76. **Board-file guard live (t-24da): UNTESTED in the F5 host (headless session).** The decisions are
     unit-tested (`test/indexguard.test.js`); the store wiring and the native warnings import
     `vscode`. Set `loopBoard.debug: verbose`.
-    - Empty `.loopboard/TODO.md` from an outside shell while the board is open: one native warning
-      names the number of lost entries, up to 5 ids and `.loopboard/backup/TODO-<stamp>.kept`, which
-      holds the full previous index, and says board edits stay refused; `index-lost` is logged once,
-      not on every refresh.
-    - After that refresh, create a draft from the board: it is refused with the usual conflict
-      toast, `index-refused createDraft: ... could not be read or is empty` is logged and `TODO.md`
-      stays byte-identical. Every other board edit is refused the same way until the kept copy is
-      restored (`index-restored` logged, edits work again) or the window is reloaded.
+    - Delete one entry from `.loopboard/TODO.md` by hand while the board is open (not via the board,
+      not into `DONE.md`): one native warning names the id and
+      `.loopboard/backup/TODO-<stamp>.kept` and says the board carries on with `TODO.md` as it is
+      now; `index-lost` is logged once and names the version as accepted as the baseline. Then
+      save a draft from the composer in the same session: it is in `TODO.md` with its
+      `tasks/<id>.md`, no `index-refused` line is written, and every later board edit works
+      without a window reload (part 9 removed the lock).
+    - Empty `TODO.md` to zero bytes from an outside shell while the board is open: the warning names
+      the lost entries and the `.kept` copy and says board edits stay refused while `TODO.md` is
+      empty or unreadable; `index-lost` names the version as held and is logged once, not on every
+      refresh. A draft saved now is refused with a warning that says why,
+      `index-refused createDraft: ... could not be read or is empty` is logged and `TODO.md` stays
+      byte-identical. Put the kept copy back: `index-restored` is logged ("readable again") and the
+      same draft saves.
     - Close the window, empty `TODO.md` from a shell (as a stray background session would), open the
       window: activation heals the file, and the warning, the `.kept` copy and `index-lost` still
-      appear once; board edits stay refused for that session; after the next reload they work.
+      appear once; board edits work in that same session.
     - Starting from an empty `.loopboard/backup/`, make board edits until 21 versions are written
       (board writes as `-board.copy`), all inside the `loopBoard.backup.days` window: `backup/` holds
       21 `.copy` files, none deleted and no `backup-rotate` logged, plus `.gitignore` containing
@@ -2125,3 +2131,22 @@ and likewise cannot be verified headless.
       next copy logs `backup-days` at `info` with the raw value and `7 used`, once per value, and the
       rotation behaves as at 7 days.
     - A `.kept` copy whose stamp is older than the window stays after the next copy.
+
+79. **The New Story composer keeps the story until the host confirms (t-24da part 9): UNTESTED in
+    the F5 host (headless session).** The warning texts are unit-tested (`actionRefusalToast` in
+    `test/refusal-toast.test.js`); the controller, store and webview wiring is pinned as source text
+    (`test/refusal-toast.test.js`, `test/indexguard.test.js`, `test/board-draft-result.test.js`).
+    Set `loopBoard.debug: verbose`.
+    - A normal Save Draft closes the composer, shows "Draft saved. The loop will groom it into a
+      story." and logs `draft-result <id> -> applied`.
+    - Empty `TODO.md` to zero bytes, then type a story, pick routing values, paste one image and
+      Save Draft: no "Draft saved" appears; one warning toast says the draft was not saved, that
+      `TODO.md` is empty or could not be read and that the text is still in the composer; the
+      composer stays open with the text, the routing picks and the attachment chip, Save Draft is
+      enabled again; `draft-result - -> conflict` is logged.
+    - Restore the file (put the kept copy back) and Save Draft again: the composer closes, and the
+      new draft in `TODO.md` carries the attachment link to `.loopboard/cache/<id>/`.
+    - Press Escape while a save is pending (Save disabled, textarea read-only): the composer closes.
+    - A refused Promote, Accept, Demote, Delete and Reorder cannot be produced by hand at will (each
+      needs a board click inside the watcher gap after an outside write); they are covered by the
+      cases of `actionRefusalToast` and the source-text assertions only.
