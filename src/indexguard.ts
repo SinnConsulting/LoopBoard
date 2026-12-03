@@ -4,7 +4,9 @@
 //
 // Why: a loop write truncated the index before reading it. A task id leaves the index only by
 // acceptance (into `DONE.md` first) or a board removal the store makes itself; any other
-// disappearance is a loss.
+// disappearance is a loss. A loss is warned about once with a kept copy, then the loaded version
+// is accepted (feedback 6, part 9): outside removals are a normal workflow, and the copies are the
+// safety net. Only a blank or unreadable version is never accepted.
 //
 // Retention of the rolling copies (feedback 4): every copy younger than `loopBoard.backup.days`
 // stays, and the 20 newest stay whatever their age, so the first copy after a long break never
@@ -32,12 +34,10 @@ export function lostIds(before: readonly string[], after: readonly string[], don
   return before.filter((id) => !kept.has(id));
 }
 
-// `baseline`: the ids of the last version without an unexplained loss (undefined until the first
-// observation of a session); `outstanding`: the ids reported lost and not back yet. The baseline
-// never moves onto a damaged version, so a refresh of it neither reports the loss as gone nor
-// lets a board write (a draft on an emptied index) through; it moves again once the lost ids are
-// back. Ids the damaged version added are kept in the baseline, so a later restore that drops
-// them is a loss too.
+// `baseline`: the ids of the last observed version (undefined until the first observation of a
+// session); `outstanding`: the ids lost to a blank or unreadable version. Such a version is held,
+// never the baseline, so a board write on it (a draft on an emptied index) is refused until a
+// readable version is observed; that one becomes the baseline whatever it lost.
 export interface GuardState {
   baseline: string[] | undefined;
   outstanding: string[];
@@ -49,11 +49,12 @@ export interface Observation {
   fresh: string[]; // lost ids not reported before: warn about these only
 }
 
-export function observeVersion(state: GuardState, loaded: readonly string[], done: readonly string[]): Observation {
+export function observeVersion(state: GuardState, loaded: readonly string[], done: readonly string[], blank = false): Observation {
   if (!state.baseline) return { state: { baseline: [...loaded], outstanding: [] }, lost: [], fresh: [] };
   const lost = lostIds(state.baseline, loaded, done);
   if (!lost.length) return { state: { baseline: [...loaded], outstanding: [] }, lost, fresh: [] };
   const fresh = lost.filter((id) => !state.outstanding.includes(id));
+  if (!blank) return { state: { baseline: [...loaded], outstanding: [] }, lost, fresh };
   const baseline = [...state.baseline, ...loaded.filter((id) => !state.baseline!.includes(id))];
   return { state: { baseline, outstanding: lost }, lost, fresh };
 }
@@ -190,11 +191,21 @@ export function pruneHold(todoMissing: boolean, entryCount: number, lostCount: n
 
 const listIds = (ids: readonly string[]) => ids.slice(0, 5).join(', ') + (ids.length > 5 ? `, and ${ids.length - 5} more` : '');
 
-export function describeLoss(ids: readonly string[], copyPath: string | undefined): string {
+// `held`: the version is blank or unreadable and did not become the baseline.
+export function describeLoss(ids: readonly string[], copyPath: string | undefined, held = false): string {
   const n = ids.length;
   const copy = copyPath
     ? `A full copy from before is kept at ${copyPath}; restore it by hand if the loss was not intended.`
     : 'No copy of the earlier version exists.';
   return `LoopBoard: ${n} ${n === 1 ? 'entry' : 'entries'} vanished from .loopboard/TODO.md without reaching DONE.md (${listIds(ids)}). ${copy} ` +
-    'Board edits stay refused until TODO.md holds these entries again or the window is reloaded.';
+    (held ? 'Board edits stay refused while TODO.md is empty or unreadable.' : 'The board carries on with TODO.md as it is now.');
+}
+
+// The reason a refused index write gives the human, from the verdict of `checkIndexWrite` and
+// whether the text just read was blank or unreadable.
+export function describeRefusal(verdict: { stage: 'read' | 'write'; missing: readonly string[] }, blank: boolean): string {
+  if (blank) return 'TODO.md is empty or could not be read.';
+  return verdict.stage === 'read'
+    ? `TODO.md lost entries on disk since the board last read it (${listIds(verdict.missing)}).`
+    : `The write would have dropped entries from TODO.md (${listIds(verdict.missing)}).`;
 }

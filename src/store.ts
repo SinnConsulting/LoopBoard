@@ -18,7 +18,7 @@ import { Mutex } from './serialize';
 import { attachRoute, stripAttachmentLink, unreferencedAttachments } from './attachments';
 import { parseRegistry, serializeRegistry, registryEntries, registryUnparsedCount, applyTagColor } from './tags';
 import {
-  GuardState, afterOwnWrite, checkIndexWrite, copyName, describeLoss,
+  GuardState, afterOwnWrite, checkIndexWrite, copyName, describeLoss, describeRefusal,
   indexIds, isBoardCopyName, isCopyTempName, lostIds, newestCopy, observeVersion, planRotation, pruneHold, staleLoad,
   planRetention, sanitizeBackupDays, DEFAULT_BACKUP_DAYS, MAX_BACKUP_DAYS, MAX_COPIES,
 } from './indexguard';
@@ -36,7 +36,7 @@ export interface DraftRouting {
   reviewer?: string;
   reviewerEffort?: string;
 }
-export type ReorderOutcome = { status: MoveOutcome };
+export type ReorderOutcome = { status: MoveOutcome; message?: string };
 
 // Opt-in debug trace level (loopBoard.debug). `off` = the sink is never touched.
 export type DebugLevel = 'off' | 'info' | 'verbose';
@@ -107,14 +107,15 @@ export class Store {
   // never target the same temp path.
   private tmpSeq = 0;
   todoMissing = false;
-  // Index guard (t-24da), see `GuardState`. The baseline moves on every clean load AND every own
+  // Index guard (t-24da), see `GuardState`. The baseline moves on every readable load AND every own
   // index write (else a board delete followed by another board write inside the watcher debounce
   // would read as a loss). The first guard step of a session, a load or an activation write
   // (heal, sync), starts from the newest copy on disk, read before anything is copied.
   // `indexGen` counts own writes and `loadSeq` loads, so a load that read before a later load or
   // an own write does not observe. `guardLock` serializes the state, the copies and the guarded
   // write; load() takes it without `writeLock`. `prevText`: the last observed or written text, the
-  // version kept when the next observation finds a loss.
+  // version kept when the next observation finds a loss. `refusal`: the reason of the latest refused
+  // index write, set in the step that refuses and read by the caller's `conflict` outcome.
   private guard: GuardState = { baseline: undefined, outstanding: [] };
   private guardStarted = false;
   private prevText: string | undefined;
@@ -127,6 +128,7 @@ export class Store {
   private lossReported = false;
   private pruneHeldLogged = false;
   private indexWarnings: string[] = [];
+  private refusal: string | undefined;
   private badBackupDays = new Set<string>();
   private copyBoundLogged = false;
 
@@ -350,11 +352,13 @@ export class Store {
 
   // Under guardLock. Compare a version with the baseline; a newly lost id keeps the previous
   // version as a `.kept` copy and queues one warning, unless the version is exactly the text
-  // another LoopBoard window on this folder has just written (its board removal, not a loss).
+  // another LoopBoard window on this folder has just written (its board removal, not a loss). A
+  // readable version then becomes the baseline; a blank or unreadable one is held.
   private async observe(text: string | undefined, getDone: () => Promise<string[]>): Promise<void> {
     const loaded = indexIds(text ?? '');
+    const blank = text === undefined || !text.trim();
     const done = this.guard.baseline && lostIds(this.guard.baseline, loaded, []).length ? await getDone() : [];
-    const o = observeVersion(this.guard, loaded, done);
+    const o = observeVersion(this.guard, loaded, done, blank);
     if (o.fresh.length && text !== undefined && (await this.writtenByAnotherWindow(text))) {
       this.debugLog('info', 'index-removed-elsewhere', `${o.fresh.join(', ')} removed by another LoopBoard window on this folder, not a loss`);
       this.guard = { baseline: loaded, outstanding: [] };
@@ -362,15 +366,16 @@ export class Store {
       return;
     }
     if (this.guard.outstanding.length && !o.state.outstanding.length) {
-      this.debugLog('info', 'index-restored', `${this.guard.outstanding.join(', ')} back in TODO.md, board edits accepted again`);
+      this.debugLog('info', 'index-restored', `TODO.md is readable again (${loaded.length} entries) and is the baseline now; hold on ${this.guard.outstanding.join(', ')} ended, board edits accepted again`);
     }
     this.guard = o.state;
     if (o.fresh.length) {
       this.lossReported = true;
       const kept = await this.keepCopy(this.prevText);
       const what = text === undefined ? 'TODO.md could not be read' : !text.trim() ? 'TODO.md is empty' : `${loaded.length} entries left`;
-      this.debugLog('info', 'index-lost', `${o.fresh.length} id(s) gone and not in DONE.md (${what}): ${o.fresh.join(', ')}; kept copy ${kept ?? 'none'}`);
-      this.indexWarnings.push(describeLoss(o.fresh, kept));
+      const decision = blank ? 'version held, board edits refused while TODO.md is empty or unreadable' : 'version accepted as the baseline, board edits go on';
+      this.debugLog('info', 'index-lost', `${o.fresh.length} id(s) gone and not in DONE.md (${what}): ${o.fresh.join(', ')}; kept copy ${kept ?? 'none'}; ${decision}`);
+      this.indexWarnings.push(describeLoss(o.fresh, kept, blank));
     }
     this.prevText = text;
   }
@@ -410,10 +415,10 @@ export class Store {
   // The only `TODO.md` write (t-24da). `read` is the text the caller just read and built `text`
   // from; `removes` the ids the operation removes (accept and delete: their own). Refuses, leaving
   // the file untouched, on ids lost against the baseline (not in DONE.md) or ids the write would
-  // drop; a refusal is the existing `conflict` outcome at every caller. `template` writes (heal,
-  // sync, scaffold) skip the baseline check so an emptied index can still be healed, but the
-  // first guard step of a session observes their read, so a loss while no window was open is
-  // still reported.
+  // drop; a refusal is the existing `conflict` outcome at every caller, its reason in `refusal`.
+  // `template` writes (heal, sync, scaffold) skip the baseline check so an emptied index can still
+  // be healed, but the first guard step of a session observes their read, so a loss while no
+  // window was open is still reported.
   private async writeIndex(op: string, read: string | undefined, text: string, removes: string[] = [], template = false): Promise<boolean> {
     return this.guardLock.run(async () => {
       const readDone = async () => parseDone((await this.readFile(this.doneUri)) ?? '').map((e) => e.id);
@@ -432,6 +437,7 @@ export class Store {
           ? 'the write would drop'
           : read === undefined || !read.trim() ? 'TODO.md could not be read or is empty, last observed version held' : 'TODO.md lost since last observed';
         this.debugLog('info', 'index-refused', `${op}: ${why} ${verdict.missing.join(', ')}; TODO.md left untouched`);
+        this.refusal = describeRefusal(verdict, read === undefined || !read.trim());
         return false;
       }
       await this.copyIndex(read);
@@ -616,7 +622,7 @@ export class Store {
     // and can be lost when grooming rewrites ## Description. Append to the index title instead,
     // as `[name](path)` (image name, then the path in brackets).
     entry.title = `${entry.title} [${safeName}](${relPath})`;
-    if (!(await this.writeIndex('attach', indexText, serializeTodo(doc)))) return { status: 'conflict' };
+    if (!(await this.writeIndex('attach', indexText, serializeTodo(doc)))) return { status: 'conflict', message: this.refusal };
     return { status: 'applied', path: relPath, title: entry.title };
   }
 
@@ -627,13 +633,13 @@ export class Store {
   // `removedTokens` (t-5f50): placeholders whose staging failed (e.g. rejected by the size cap)
   // are stripped entirely rather than left as a dangling `[name](loopboard-pending:<n>)` link
   // pointing at a file that was never written.
-  async resolvePendingLinks(taskId: string, files: { token: string; name: string; path: string }[], removedTokens: string[] = []): Promise<void> {
-    if (!files.length && !removedTokens.length) return;
-    await this.writeLock.run(async () => {
+  async resolvePendingLinks(taskId: string, files: { token: string; name: string; path: string }[], removedTokens: string[] = []): Promise<SaveOutcome> {
+    if (!files.length && !removedTokens.length) return { status: 'applied' };
+    return this.writeLock.run(async (): Promise<SaveOutcome> => {
       const indexText = await this.readFile(this.todoUri);
       const doc = parseTodo(indexText ?? '');
       const entry = doc.entries.find((e) => e.id === taskId);
-      if (!entry) return;
+      if (!entry) return { status: 'notfound' };
       let title = entry.title;
       for (const f of files) {
         // Rewrite the whole `[label](token)` link, not just the path: dedupe may have renamed
@@ -650,9 +656,11 @@ export class Store {
       }
       if (title !== entry.title) {
         entry.title = title;
-        if (!(await this.writeIndex('resolvePendingLinks', indexText, serializeTodo(doc)))) return;
+        const written = await this.writeIndex('resolvePendingLinks', indexText, serializeTodo(doc));
+        if (!written) return { status: 'conflict', message: this.refusal };
         this.debugLog('verbose', 'resolvePendingLinks', `${taskId} -> ${files.length} link(s), ${removedTokens.length} removed`);
       }
+      return { status: 'applied' };
     });
   }
 
@@ -701,7 +709,7 @@ export class Store {
         const removed = entry.feedback.filter((f) => stripAttachmentLink(f, relPath) !== f).join('\n');
         if (removed) {
           entry.feedback = entry.feedback.map((f) => stripAttachmentLink(f, relPath)).filter((f) => f.length > 0);
-          if (!(await this.writeIndex('detach', indexText, serializeTodo(doc)))) return { status: 'conflict' as const };
+          if (!(await this.writeIndex('detach', indexText, serializeTodo(doc)))) return { status: 'conflict' as const, message: this.refusal };
           this.debugLog('verbose', 'detach-feedback', `${taskId} -> stripped ${relPath} from feedback`);
           await this.deleteUnreferencedAttachments(entry, removed);
         }
@@ -744,7 +752,7 @@ export class Store {
       // Only the INDEX halves (title on a draft, feedback text) need the index rewritten; a description
       // strip is a task-file write on its own since the `rev:` bump it used to persist is gone.
       if (titleChanged || feedbackChanged) {
-        if (!(await this.writeIndex('detach', indexText, serializeTodo(doc)))) return { status: 'conflict' as const };
+        if (!(await this.writeIndex('detach', indexText, serializeTodo(doc)))) return { status: 'conflict' as const, message: this.refusal };
       }
       this.debugLog('verbose', 'detach', `${taskId} -> ${relPath}`);
       return { status: 'applied' as const, description: detail.description, title: entry.title, feedback: entry.feedback };
@@ -802,7 +810,7 @@ export class Store {
           if (result.status === 'unsupported') this.debugLog('info', 'unsupported', `${patch.taskId} ${patch.field} -> ${patch.value}`);
           return { status: result.status };
         }
-        if (!(await this.writeIndex(fb ?? patch.field, indexText, serializeTodo(doc)))) return { status: 'conflict' };
+        if (!(await this.writeIndex(fb ?? patch.field, indexText, serializeTodo(doc)))) return { status: 'conflict', message: this.refusal };
         this.debugLog('verbose', fb ?? 'patch', `${patch.taskId} ${fb ? `#${patch.itemIndex ?? 'end'}` : patch.field} -> applied = ${patch.value}`);
         // The single-line rule (t-c4d1) changed the value on its way to disk: say what came in and
         // what was stored (JSON-quoted, so the folded line breaks stay visible on one log line).
@@ -878,7 +886,7 @@ export class Store {
       const detailText = await this.readFile(this.taskUri(entry.id));
       const detail = detailText === undefined ? emptyDetail() : parseTaskFile(detailText);
       promoteDetail(detail, today);
-      if (!(await this.writeIndex('promote', indexText, serializeTodo(doc)))) return { status: 'conflict' };
+      if (!(await this.writeIndex('promote', indexText, serializeTodo(doc)))) return { status: 'conflict', message: this.refusal };
 
       await this.ensureTasksDir();
       await this.atomicWrite(this.taskUri(entry.id), serializeTaskFile(detail, entry.title, entry.id));
@@ -905,7 +913,7 @@ export class Store {
     const detail = detailText === undefined ? emptyDetail() : parseTaskFile(detailText);
     demoteIndex(entry);
     demoteDetail(detail, today);
-    if (!(await this.writeIndex('demote', indexText, serializeTodo(doc)))) return { status: 'conflict' };
+    if (!(await this.writeIndex('demote', indexText, serializeTodo(doc)))) return { status: 'conflict', message: this.refusal };
 
     await this.ensureTasksDir();
     await this.atomicWrite(this.taskUri(entry.id), serializeTaskFile(detail, entry.title, entry.id));
@@ -920,14 +928,20 @@ export class Store {
       const indexText = await this.readFile(this.todoUri);
       const doc = parseTodo(indexText ?? '');
       let status = moveEntry(doc, taskId, phase, beforeId);
-      if (status === 'applied' && !(await this.writeIndex('reorder', indexText, serializeTodo(doc)))) status = 'conflict';
+      let message: string | undefined;
+      if (status === 'applied' && !(await this.writeIndex('reorder', indexText, serializeTodo(doc)))) {
+        status = 'conflict';
+        message = this.refusal;
+      }
       let detail: string = status;
-      if (status === 'conflict') {
+      if (message) {
+        detail = `conflict (index write refused: ${message})`;
+      } else if (status === 'conflict') {
         const onDisk = (id: string) => doc.entries.find((e) => e.id === id)?.phase ?? 'missing';
         detail = `conflict (${taskId} is ${onDisk(taskId)}${beforeId === null ? '' : `, ${beforeId} is ${onDisk(beforeId)}`})`;
       }
       this.debugLog('info', 'reorder', `${taskId} before ${beforeId ?? 'end'} in ${phase} -> ${detail}`);
-      return { status };
+      return { status, message };
     });
   }
 
@@ -954,7 +968,7 @@ export class Store {
       await this.clearAttachments(entry.id);
 
       doc.entries.splice(idx, 1);
-      if (!(await this.writeIndex('accept', indexText, serializeTodo(doc), [entry.id]))) return { status: 'conflict' };
+      if (!(await this.writeIndex('accept', indexText, serializeTodo(doc), [entry.id]))) return { status: 'conflict', message: this.refusal };
       this.debugLog('info', 'accept', `${entry.id} -> DONE.md`);
       return { status: 'applied' };
     });
@@ -985,7 +999,7 @@ export class Store {
       // serializeTodo assigns missing ids in place, so `draft.id` is populated by the time it
       // returns — the id a caller needs to immediately act on this draft (e.g. stage an attachment)
       // without a second read/parse round trip.
-      if (!(await this.writeIndex('createDraft', indexText, serializeTodo(doc)))) return { status: 'conflict' };
+      if (!(await this.writeIndex('createDraft', indexText, serializeTodo(doc)))) return { status: 'conflict', message: this.refusal };
       // Eager scaffold (t-6ab4): every draft now gets a real tasks/<id>.md from the start
       // (added = today, everything else empty and so omitted by serializeTaskFile — this is
       // exactly what the writer would already canonicalize an empty detail to, so parse->write
@@ -1099,7 +1113,7 @@ export class Store {
       const idx = doc.entries.findIndex((e) => e.id === taskId);
       if (idx < 0) return { status: 'notfound' };
       doc.entries.splice(idx, 1);
-      if (!(await this.writeIndex('deleteTask', indexText, serializeTodo(doc), [taskId]))) return { status: 'conflict' };
+      if (!(await this.writeIndex('deleteTask', indexText, serializeTodo(doc), [taskId]))) return { status: 'conflict', message: this.refusal };
       try {
         await vscode.workspace.fs.delete(this.taskUri(taskId));
       } catch {

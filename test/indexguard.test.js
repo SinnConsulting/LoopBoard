@@ -121,7 +121,8 @@ test('the loss warning names the count, up to 5 ids and the kept copy', () => {
   assert.ok(!m.includes('t-0006'));
   assert.match(m, /kept at \.loopboard\/backup\/TODO-20261201-090507-003\.kept/);
   assert.match(describeLoss(['t-0001'], undefined), /1 entry vanished.*No copy/);
-  assert.match(m, /Board edits stay refused until TODO\.md holds these entries again or the window is reloaded\.$/);
+  // Part 9 (t-24da): the held baseline was reversed by the human, so the board carries on.
+  assert.match(m, /The board carries on with TODO\.md as it is now\.$/);
 });
 
 test('store.ts writes TODO.md at exactly one site, the guarded writer', () => {
@@ -170,28 +171,69 @@ test('the watcher pattern only matches *.md, so a copy never refreshes the board
   assert.ok(!copyName(Date.now()).endsWith('.md'));
 });
 
-// Review fix (t-24da): the baseline never moves onto a damaged version.
-test('observeVersion: the first observation sets the baseline; a loss is reported once and held', () => {
+// Part 9 (t-24da, feedback 6): the held baseline of the review fix is reversed by the human. A
+// readable version with a loss is reported once and accepted; only a blank one is held.
+test('observeVersion: the first observation sets the baseline; a readable loss is reported once and accepted', () => {
   const start = observeVersion({ baseline: undefined, outstanding: [] }, ['t-aaaa', 't-bbbb'], []);
   assert.deepEqual(start, { state: { baseline: ['t-aaaa', 't-bbbb'], outstanding: [] }, lost: [], fresh: [] });
 
   const damaged = observeVersion(start.state, ['t-dddd'], []);
   assert.deepEqual(damaged.fresh, ['t-aaaa', 't-bbbb'], 'the reported case: all ids replaced by one draft');
-  assert.deepEqual(damaged.state.baseline, ['t-aaaa', 't-bbbb', 't-dddd'], 'baseline keeps the lost ids and adds the new one');
+  assert.deepEqual(damaged.state, { baseline: ['t-dddd'], outstanding: [] }, 'the loaded version is the baseline');
 
   const refresh = observeVersion(damaged.state, ['t-dddd'], []);
-  assert.deepEqual(refresh.fresh, [], 'a refresh of the damaged index reports nothing new');
-  assert.deepEqual(refresh.lost, ['t-aaaa', 't-bbbb'], 'but the loss is still outstanding');
-  assert.equal(pruneHold(false, 1, refresh.lost.length) !== undefined, true, 'so the cache prune stays held');
+  assert.deepEqual(refresh, { state: { baseline: ['t-dddd'], outstanding: [] }, lost: [], fresh: [] }, 'a refresh reports nothing');
 
-  const emptied = observeVersion(damaged.state, [], []);
+  const emptied = observeVersion(start.state, [], [], true);
+  assert.deepEqual(emptied.state, { baseline: ['t-aaaa', 't-bbbb'], outstanding: ['t-aaaa', 't-bbbb'] }, 'a blank version is held');
   assert.equal(checkIndexWrite(emptied.state.baseline, [], ['t-eeee'], []).ok, false,
     'a draft on the emptied index is refused after the refresh too, not only inside the debounce');
+});
 
-  const restored = observeVersion(refresh.state, ['t-aaaa', 't-bbbb', 't-dddd'], []);
-  assert.deepEqual(restored.state, { baseline: ['t-aaaa', 't-bbbb', 't-dddd'], outstanding: [] }, 'restore releases the hold');
-  const restoredWithoutDraft = observeVersion(refresh.state, ['t-aaaa', 't-bbbb'], []);
-  assert.deepEqual(restoredWithoutDraft.fresh, ['t-dddd'], 'a restore that drops an id the damaged version added is a loss too');
+test('the reported case: one entry removed by hand, then a draft in the same session is accepted', () => {
+  const base = observeVersion({ baseline: undefined, outstanding: [] }, ['t-aaaa', 't-bbbb', 't-cccc'], []).state;
+  const removed = observeVersion(base, ['t-aaaa', 't-cccc'], []);
+  assert.deepEqual(removed.fresh, ['t-bbbb']);
+  const again = observeVersion(removed.state, ['t-aaaa', 't-cccc'], []);
+  assert.deepEqual(again.lost, []);
+  assert.deepEqual(again.fresh, []);
+  assert.deepEqual(checkIndexWrite(again.state.baseline, ['t-aaaa', 't-cccc'], ['t-aaaa', 't-cccc', 't-dddd'], []), { ok: true });
+});
+
+test('every id replaced by one new draft outside the board: reported once, then a board draft is accepted', () => {
+  const base = { baseline: ['t-aaaa', 't-bbbb'], outstanding: [] };
+  const replaced = observeVersion(base, ['t-dddd'], []);
+  assert.deepEqual(replaced.fresh, ['t-aaaa', 't-bbbb']);
+  const again = observeVersion(replaced.state, ['t-dddd'], []);
+  assert.deepEqual([again.lost, again.fresh], [[], []]);
+  assert.deepEqual(checkIndexWrite(again.state.baseline, ['t-dddd'], ['t-dddd', 't-eeee'], []), { ok: true });
+});
+
+test('a blank or unreadable version is held: the lost ids stay outstanding and in the baseline', () => {
+  const base = { baseline: ['t-aaaa', 't-bbbb'], outstanding: [] };
+  const blank = observeVersion(base, [], [], true);
+  assert.deepEqual(blank, { state: { baseline: ['t-aaaa', 't-bbbb'], outstanding: ['t-aaaa', 't-bbbb'] }, lost: ['t-aaaa', 't-bbbb'], fresh: ['t-aaaa', 't-bbbb'] });
+  const partly = observeVersion({ baseline: ['t-aaaa', 't-bbbb'], outstanding: ['t-aaaa'] }, [], [], true);
+  assert.deepEqual(partly.fresh, ['t-bbbb'], 'fresh: the lost ids that were not outstanding before');
+});
+
+test('a draft on a held blank version is refused, also after a second blank observation', () => {
+  const first = observeVersion({ baseline: ['t-aaaa', 't-bbbb'], outstanding: [] }, [], [], true);
+  assert.equal(checkIndexWrite(first.state.baseline, [], ['t-eeee'], []).ok, false);
+  const second = observeVersion(first.state, [], [], true);
+  assert.deepEqual(second.fresh, [], 'not reported again');
+  assert.deepEqual(checkIndexWrite(second.state.baseline, [], ['t-eeee'], []), { ok: false, stage: 'read', missing: ['t-aaaa', 't-bbbb'] });
+});
+
+test('the next readable version after a held blank one becomes the baseline; only new losses are fresh', () => {
+  const held = observeVersion({ baseline: ['t-aaaa', 't-bbbb', 't-cccc'], outstanding: [] }, [], [], true).state;
+  const readable = observeVersion(held, ['t-aaaa'], []);
+  assert.deepEqual(readable.state, { baseline: ['t-aaaa'], outstanding: [] });
+  assert.deepEqual(readable.fresh, [], 't-bbbb and t-cccc were reported with the blank version');
+  const heldOne = observeVersion({ baseline: ['t-aaaa', 't-bbbb'], outstanding: [] }, [], [], true).state;
+  const withNew = observeVersion({ baseline: [...heldOne.baseline, 't-cccc'], outstanding: heldOne.outstanding }, ['t-aaaa'], []);
+  assert.deepEqual(withNew.fresh, ['t-cccc'], 'an id that was never outstanding is fresh');
+  assert.deepEqual(withNew.state, { baseline: ['t-aaaa'], outstanding: [] });
 });
 
 test('observeVersion: an id that reached DONE.md is not lost; a new loss on top is fresh', () => {
@@ -203,17 +245,19 @@ test('observeVersion: an id that reached DONE.md is not lost; a new loss on top 
 });
 
 // The review's failed scenario: TODO.md emptied while no window was open. Activation heals it
-// (a template write) BEFORE the first load; the session must still report the loss once.
+// (a template write) BEFORE the first load; the session must still report the loss once. Part 9:
+// the read is passed as blank, and the healed file, a readable version, ends the hold.
 test('a loss before activation is reported once although heal writes before the first load', () => {
   const fromCopy = { baseline: ['t-aaaa', 't-bbbb'], outstanding: [] }; // newest copy at session start
-  const heal = observeVersion(fromCopy, indexIds(''), []); // writeIndex observes its read first
+  const heal = observeVersion(fromCopy, indexIds(''), [], true); // writeIndex observes its read first
   assert.deepEqual(heal.fresh, ['t-aaaa', 't-bbbb']);
   assert.deepEqual(checkIndexWrite(undefined, [], indexIds('# TODO\n'), []), { ok: true }, 'the template write itself passes');
   const afterHeal = afterOwnWrite(heal.state, indexIds('# TODO\n'));
   assert.deepEqual(afterHeal, { baseline: ['t-aaaa', 't-bbbb'], outstanding: ['t-aaaa', 't-bbbb'] }, 'heal does not absorb the loss');
-  const firstLoad = observeVersion(afterHeal, [], []);
+  const firstLoad = observeVersion(afterHeal, indexIds('# TODO\n'), [], false);
   assert.deepEqual(firstLoad.fresh, [], 'not reported a second time');
-  assert.equal(checkIndexWrite(firstLoad.state.baseline, [], ['t-eeee'], []).ok, false, 'a board draft stays refused');
+  assert.deepEqual(firstLoad.state.outstanding, [], 'nothing is outstanding');
+  assert.deepEqual(checkIndexWrite(firstLoad.state.baseline, [], ['t-eeee'], []), { ok: true }, 'a board draft is accepted');
 });
 
 test('afterOwnWrite: a clean write becomes the baseline', () => {
@@ -354,4 +398,56 @@ test('store.ts: rolling copies rotate by the retention plan, kept copies by coun
   assert.match(store, /this\.debugLog\('info', 'backup-bound'/);
   assert.equal(store.split('this.rotateCopies(').length - 1, 2, 'only after a new copy or a new kept copy');
   assert.equal(store.split('planRetention(').length - 1, 1);
+});
+
+// ---- part 9 (t-24da, feedback 6): no lock after an outside removal, a refusal says why ----
+
+const { describeRefusal } = require('../out-test/indexguard.js');
+const DASHES = /[\u2013\u2014]/;
+
+test('the loss warning: an accepted version carries on, a held one says edits stay refused while empty', () => {
+  const accepted = describeLoss(['t-0001'], '.loopboard/backup/TODO-20261201-090507-003.kept');
+  assert.match(accepted, /^LoopBoard: 1 entry vanished .*\(t-0001\)\. A full copy from before is kept at \.loopboard\/backup\/TODO-20261201-090507-003\.kept/);
+  assert.match(accepted, /The board carries on with TODO\.md as it is now\.$/);
+  assert.ok(!accepted.includes('refused'));
+  const held = describeLoss(['t-0001', 't-0002'], undefined, true);
+  assert.match(held, /2 entries vanished.*No copy of the earlier version exists\. Board edits stay refused while TODO\.md is empty or unreadable\.$/);
+  assert.ok(!DASHES.test(accepted + held));
+});
+
+test('describeRefusal: a lossy read names up to 5 ids, a blank read says empty or unreadable, a dropping write names its ids', () => {
+  const ids = ['t-0001', 't-0002', 't-0003', 't-0004', 't-0005', 't-0006'];
+  const read = describeRefusal({ stage: 'read', missing: ids }, false);
+  assert.equal(read, 'TODO.md lost entries on disk since the board last read it (t-0001, t-0002, t-0003, t-0004, t-0005, and 1 more).');
+  assert.equal(describeRefusal({ stage: 'read', missing: ['t-0001'] }, true), 'TODO.md is empty or could not be read.');
+  assert.equal(describeRefusal({ stage: 'write', missing: ['t-0002'] }, false), 'The write would have dropped entries from TODO.md (t-0002).');
+  for (const [v, b] of [[{ stage: 'read', missing: ids }, false], [{ stage: 'read', missing: ids }, true], [{ stage: 'write', missing: ids }, false]]) {
+    assert.ok(!DASHES.test(describeRefusal(v, b)));
+  }
+});
+
+test('store.ts: observe passes blankness to the guard and the warning; index-lost names its decision; index-restored says readable again', () => {
+  assert.match(store, /const blank = text === undefined \|\| !text\.trim\(\);/);
+  assert.match(store, /const o = observeVersion\(this\.guard, loaded, done, blank\);/);
+  assert.match(store, /this\.indexWarnings\.push\(describeLoss\(o\.fresh, kept, blank\)\);/);
+  const lost = store.split('\n').find((l) => l.includes("this.debugLog('info', 'index-lost'"));
+  assert.ok(lost.includes('${decision}'), 'the line says whether the version became the baseline or is held');
+  assert.match(store, /'version held, board edits refused while TODO\.md is empty or unreadable' : 'version accepted as the baseline, board edits go on'/);
+  const restored = store.split('\n').find((l) => l.includes("this.debugLog('info', 'index-restored'"));
+  assert.match(restored, /TODO\.md is readable again/);
+  assert.ok(!/back in TODO\.md/.test(restored), 'no claim that the lost ids are back');
+});
+
+test('store.ts: every refused index write returns its reason as message; other conflicts carry none', () => {
+  const refusals = store.split('\n').filter((l) => l.includes('this.writeIndex(') && l.includes("return { status: 'conflict'"));
+  assert.equal(refusals.length, 9);
+  for (const l of refusals) assert.ok(l.includes('message: this.refusal'), l.trim());
+  assert.match(store, /this\.refusal = describeRefusal\(verdict, read === undefined \|\| !read\.trim\(\)\);\n\s*return false;/);
+  assert.match(store, /if \(!written\) return \{ status: 'conflict', message: this\.refusal \};/, 'resolvePendingLinks');
+  assert.match(store, /async resolvePendingLinks\([^)]*\): Promise<SaveOutcome> \{/);
+  assert.match(store, /status = 'conflict';\n\s*message = this\.refusal;/, 'reorder');
+  assert.match(store, /export type ReorderOutcome = \{ status: MoveOutcome; message\?: string \};/);
+  assert.match(store, /detail = `conflict \(index write refused: \$\{message\}\)`;/, 'the reorder line names the reason');
+  assert.match(store, /this\.debugLog\('info', 'demote', `\$\{taskId\} -> conflict \(not backlog\)`\);\n\s*return \{ status: 'conflict' \};/);
+  assert.match(store, /no longer ready to auto-promote\)`\);\n\s*return \{ status: 'conflict' \};/);
 });
