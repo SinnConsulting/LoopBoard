@@ -24,13 +24,15 @@ Storage: everything under `.loopboard/` — `TODO.md` (slim task index, grammar 
 4. ALL markdown IO goes through `src/store.ts` — only module that knows `.loopboard/` paths; merge
    logic in exactly one place (`merge.ts`, `patchTarget` routes index vs detail). Saves are
    field-level patches on ONE file: re-read disk, re-parse, apply one field, serialize whole file,
-   atomic write (temp + rename). Same-field conflict → disk wins + toast.
-5. Board performs ONLY four human actions: promote (New→Backlog on tick), accept (Review→DONE.md
-   on tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag a New or
+   atomic write (temp + rename). Same-field conflict → disk wins + toast. Every `TODO.md` write
+   goes through ONE guarded `writeIndex` (refuses, as `conflict`, a write that loses ids, t-24da);
+   loads and writes keep copies in `.loopboard/backup/` (`loopBoard.backup.days`, default 7, never
+   fewer than the 20 newest; 5 kept; pure `indexguard.ts`).
+5. Board performs ONLY four human actions: promote (New→Backlog on tick), accept (Review→DONE.md on
+   tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag a New or
    Backlog card's handle: `store.reorder` moves the entry within `TODO.md`, immediate, reversible,
-   off under search — t-81a0). Index order = the loops' pick order; workers never reorder.
-   Everything else is a field patch the loop reacts to. Never auto-move tasks (or their position)
-   optimistically.
+   off under search, t-81a0). Index order = loops' pick order; workers never reorder. All else is a
+   field patch the loop reacts to. Never auto-move tasks (or their position) optimistically.
 
 ## Commands
 
@@ -49,9 +51,8 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
 ## Architecture
 
 - Pure modules (unit-tested in Docker; must NEVER import `vscode` or node typings): `parser.ts` +
-  `writer.ts` (index file), `taskfile.ts` (per-task detail file), `model.ts`, `merge.ts`,
-  `gates.ts`, `loop.ts`, `view.ts` — compiled by `tsconfig.test.json` (`types: []`) into
-  `out-test/`.
+  `writer.ts` (index), `taskfile.ts` (per-task detail), `model.ts`, `merge.ts`, `gates.ts`,
+  `loop.ts`, `view.ts`, compiled by `tsconfig.test.json` (`types: []`) into `out-test/`.
 - VSCode-touching (manual F5 verification only): `extension.ts`, `store.ts`, `controller.ts`,
   `panel.ts`, `sidebar.ts`, `terminals.ts`, `webview.ts` — main `tsconfig.json` → `out/`.
 - Webview assets: `media/board.{html,css,js}`, `media/sidebar.{html,css,js}` — vanilla JS, CSP
@@ -62,38 +63,38 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
 
 - No `@types/node`: tests are plain CommonJS `.js` in `test/` requiring `out-test/`; main tsconfig
   adds lib `DOM` (not @types/node) for `setTimeout`/`TextDecoder`.
-- `node --test` needs glob `'test/*.test.js'` — bare `test/` dir arg is treated as module path
-  (Node 22).
+- `node --test` needs glob `'test/*.test.js'`: bare `test/` dir arg reads as module path (Node 22).
 - Core invariant: parse→write→parse is a fixpoint for BOTH files; `serializeTodo(parseTodo(x))` and
   `serializeTaskFile(parseTaskFile(x))` idempotent as text. Any parser/writer change keeps fixture
   suite green (incl. index fixture with an HTML-comment template — task-like `- [ ]` lines inside
   comments must not parse as entries).
 - Emoji canonicalization: index parser strips leading ❓ from question text; task-file parser strips
   ⚠️ from `## Feedback`; writers re-add them.
-- Task-file heading order: `## Meta` → `## Problem` → `## Description` → `## Goals` → `## Worklog`
-  → `## Delivered` (t-2191). Problem/Goals are groomer-owned free markdown (no length/shape
-  validation) and the yardstick review judges `## Delivered` against; all three story sections share
-  ONE board renderer (`renderDetailSection`/`DETAIL_SECTIONS`), attachments stay Description-only.
+- Task-file heading order: `## Meta` → `## Problem` → `## Description` → `## Goals` → `## Approach`
+  → `## Worklog` → `## Delivered` (t-2191, t-24da). Problem/Goals/Approach: groomer-owned free markdown
+  (no shape validation); Goals bind (review judges `## Delivered` against them), Approach advises. Board
+  shows the four as read-only folds (`renderReadOnlySection`); a groomed-card drop opens feedback.
 - Task file `tasks/<id>.md` is eager-scaffolded on draft create (t-6ab4: `store.createDraft` writes
   a skeleton — `added: <today>`, everything else empty and so omitted by `serializeTaskFile`, same
   shape the writer already canonicalizes an empty detail to). Missing file (only possible for
   pre-t-6ab4 entries or one deleted out-of-band) still parses as empty detail and card still shows
   the "no detail file yet" hint — no longer fires for ordinary new drafts. Writer rewrites H1 from
   index title on every task-file save (index title wins on divergence).
-- Webview vs concurrent loop writes: board defers incoming refresh while a field is focused
-  (`pendingBoard`, flushed on focusout). Model select normalizes `default (opus)` → `''` before
-  patching so an unchanged default never trips a false same-field conflict.
+- Webview vs concurrent loop writes: board defers incoming refresh while a field is focused or board
+  text is selected (`holdsRefresh` → `pendingBoard`, flushed on focusout/selectionchange; t-24da). Model
+  select normalizes `default (opus)` → `''` before patching so an unchanged default never trips a false same-field conflict.
 - Index `## Tasks` heading + HTML-comment extras round-trip verbatim via `getTasksHeading` /
   `getTasksExtras`.
 - Terminals: plain VSCode terminals (`createTerminal`/`sendText`/`dispose`), one per loop id (only
   `orchestrator` ships), named `Claude Orchestrator`; output can never be read. Loop launches as ONE
-  line: `claude --permission-mode <mode> --model <model> '/loop ...'` — the ~200-char bootstrap
-  prompt (from `buildLoopCommand(store.loopText, …)`, points at `.loopboard/LOOP.md`'s
-  `## Automation`; slices that section out first since LOOP.md has several earlier fences) rides as
-  single-quoted argv. CLI seeds it into REPL input but does NOT auto-submit → lone Enter after
-  `BOOT_DELAY_MS` (post-TUI-boot, past bracketed-paste detection). Pasting into a running REPL (e.g.
-  `/clear`): paste + Enter after `SUBMIT_DELAY_MS`. Short line is apostrophe-free (still
-  `'\''`-escaped).
+  line: `claude --permission-mode <mode> --model <model> '/loop ...'`; ~200-char bootstrap prompt
+  (from `buildLoopCommand(store.loopText, …)`, points at `.loopboard/LOOP.md`'s `## Automation`;
+  slices that section out first since LOOP.md has several earlier fences) rides as single-quoted
+  argv. CLI seeds it into REPL input but does NOT auto-submit → lone Enter after `BOOT_DELAY_MS`
+  (post-TUI-boot, past bracketed-paste detection). Pasting into running REPL (e.g. `/clear`):
+  paste + Enter after `SUBMIT_DELAY_MS`. Short line is apostrophe-free (still `'\''`-escaped).
+  Context reader matches the spawn name (`TerminalManager.spawnName` → `pickPointer`, t-24da):
+  another spawn's session of the slot is never measured; unknown name → newest prefix match.
 - Scheduled loop actions (t-77d1): all three sidebar row buttons keep their immediate left-click
   meaning (▶ `spawnLoop`, ♻ `recycleLoop`, ■ `stopLoop`); RIGHT-click (`contextmenu`, host menu
   suppressed) opens a popover scheduling that same action (preset minutes + `Custom…`, always
@@ -119,7 +120,8 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   controller map; `Model` (`opus|sonnet|fable|haiku`) is only the task value. It never edits code:
   every groom/implementation/review is a subagent on the task's routing keys, else the five defaults
   (bootstrap prompt, plus narrowed per-model effort ranges). NO `auto`: nothing picks a model or
-  effort; complexity is a Meta record. Id override = `ANTHROPIC_DEFAULT_<MODEL>_MODEL` env; old keys read-both.
+  effort (a groomer may ASK the human for a higher `groomer-effort:`, t-24da); complexity is a Meta
+  record. Id override = `ANTHROPIC_DEFAULT_<MODEL>_MODEL` env; old keys read-both.
 - Workspace custom rules (t-4a04): a hand-owned `<!-- loopboard:custom:begin/end -->` free-text
   section in `.loopboard/LOOP.md` — NO setting, NO reconciler, NO config listener (the earlier
   `loopBoard.customRules` + per-line-marker machinery was removed after human rejection; do not
@@ -151,13 +153,11 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   `.loopboard/` file IO align) — extension is not nested. Missing `.loopboard/` → board shows init
   empty-state; `LoopBoard: Initialize Workspace` / `loopboard.init` scaffolds it and refuses if it
   already exists.
-- Record notable implementation decisions as one-liners in the matching `decisions/<category>.md`
-  (index: `DECISIONS.md`; append at the bottom); update `VERIFICATION.md` when the verification
-  story changes.
+- Record notable implementation decisions as one-liners in matching `decisions/<category>.md`
+  (index: `DECISIONS.md`; append at bottom); update `VERIFICATION.md` on verification story changes.
 - Manual checklist (M3–M6, F5 Extension Development Host) lives in `VERIFICATION.md`; headless
   sessions cannot run it — say so, never claim it done.
-- `DONE.md` may be absent until first Review acceptance; store treats missing as empty — keep it
-  that way.
+- `DONE.md` may be absent until first Review acceptance; store treats missing as empty; keep it so.
 - `media/template-todo.md` + `media/template-loop.md` (scaffold for fresh `.loopboard/` workspaces).
   `template-loop.md` is not hand-mirrored: its marked sections are the source `src/sync.ts`'s
   `syncMarkedSections` pushes into every workspace's `.loopboard/LOOP.md` on Sync (settings-page

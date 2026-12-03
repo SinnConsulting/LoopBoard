@@ -5,7 +5,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { attachmentPaths, stripAttachmentLink, unreferencedAttachments } = require('../out-test/attachments.js');
+const { attachRoute, attachmentPaths, stripAttachmentLink, unreferencedAttachments } = require('../out-test/attachments.js');
 
 const C = '.loopboard/cache/t-1a2b/';
 
@@ -51,4 +51,22 @@ test('[D6] a feedback item folded from `note\\n[image.png](…)` still yields it
   assert.equal(item, 'note [image.png](.loopboard/cache/t-1/image.png)');
   assert.deepEqual(attachmentPaths(item, 't-1'), ['.loopboard/cache/t-1/image.png']);
   assert.equal(stripAttachmentLink(item, '.loopboard/cache/t-1/image.png'), 'note');
+});
+
+// t-24da: the board never writes into a groomed Description, so an unscoped (whole-card) stage
+// for a non-draft task is refused before any byte is written; field-scoped stages and draft drops
+// keep their routes. The store-side IO is VERIFICATION.md.
+test('attachRoute: field-scoped stages the link for its field, an unscoped DRAFT drop appends to the draft text, an unscoped groomed drop is refused', () => {
+  assert.equal(attachRoute(false, true), 'field');
+  assert.equal(attachRoute(true, true), 'field');
+  assert.equal(attachRoute(true, false), 'draft-title');
+  assert.equal(attachRoute(false, false), 'refuse');
+});
+
+test('feedback chip removal on a groomed task: the cached file is kept while the task file still links it (t-24da)', () => {
+  const path = `${C}shot.png`;
+  const removed = `please fix [shot.png](${path})`;
+  const taskFile = `# X (t-1a2b)\n\n## Description\n\nSee [shot.png](${path}).\n`;
+  assert.deepEqual(unreferencedAttachments(removed, ['title', 'other feedback', taskFile], 't-1a2b'), []);
+  assert.deepEqual(unreferencedAttachments(removed, ['title', 'other feedback', '# X (t-1a2b)\n'], 't-1a2b'), [path]);
 });

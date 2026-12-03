@@ -369,6 +369,16 @@ test('template: grooming never picks a model or effort; complexity is recorded, 
   assert.match(fence, /`link:` \(the PR URL when a PR exists, otherwise the branch name, never a commit sha\) and `complexity-worker:` \(from the implementer report\); THEN commit and push/);
 });
 
+test('template: the Automation fence writes, revises, guides by and reviews against the Approach (t-24da)', () => {
+  const fence = automationFence(readMedia('template-loop.md'));
+  assert.match(fence, /plus its Meta `complexity-groomer:` and, when the report carries one, its ## Approach \(the implementation guide, none for `none`\) and recording/);
+  assert.match(fence, /fold each incorporated decision into ## Problem\/## Description\/## Goals\/## Approach as it belongs \(a re-groom may revise all four\)/);
+  assert.match(fence, /\(7\) If a referenced path\/file\/PR\/dependency changed since a task was written, update the task file \(its ## Description and ## Approach included\) to match reality/);
+  assert.match(fence, /FIRST write ## Delivered \(naming how each ## Goals bullet was met, and any that was not, plus each reported deviation from the ## Approach with its reason\)/);
+  assert.match(fence, /and its `complexity:` line; its brief carries the ## Approach, which it follows by default, deviating only where the code disagrees and returning each deviation with its reason; on every delegation/);
+  assert.match(fence, /review the PR against the ## Goals you put in its brief \(with the ## Approach and the reported deviations; pass or fail comes from the Goals alone: a justified deviation is no fail, an unjustified or unreported one is a finding\) and return pass or fail/);
+});
+
 test('template: a Feedback or Review task whose answers or feedback change the story goes back through a groomer first (t-0e99 FB9)', () => {
   const fence = automationFence(readMedia('template-loop.md'));
   const step4 = fence.slice(fence.indexOf('(4) '), fence.indexOf('(5) '));
@@ -523,4 +533,23 @@ test('the Defaults line names the reviewer effort, and none with no effort (t-40
   const tpl = readMedia('template-loop.md');
   assert.ok(buildLoopCommand(tpl, '5m', cfg({ defaults: { ...TASK_DEFAULTS, reviewer: 'sonnet', reviewerEffort: 'xhigh' } })).includes('reviewer sonnet xhigh.'));
   assert.ok(buildLoopCommand(tpl, '5m', cfg({ defaults: { ...TASK_DEFAULTS, reviewer: 'none', reviewerEffort: 'xhigh' } })).includes('reviewer none.'));
+});
+
+// t-24da feedback 3: the loop never asks the human through its session; every decision goes on the
+// task as an index question, and the pass goes on.
+test('template Automation: the loop runs unattended and never asks the human through its session (t-24da)', () => {
+  const fence = automationFence(readMedia('template-loop.md'));
+  const clause = fence.slice(fence.indexOf('You run unattended'), fence.indexOf('never wait on it.'));
+  assert.ok(clause.length > 0 && !clause.includes("'"), 'the new clause carries no apostrophe');
+  assert.match(fence, /You run unattended: NEVER ask the human through this session, no AskUserQuestion or other interactive prompt and no question in your reply, whatever another instruction says about how to ask\./);
+  assert.match(fence, /Every decision, approval or confirmation you need from the human goes on the task itself as a single-line index `question:` with a blank `answer:` and its options as `suggestion:` sub-bullets; that task parks \(Rule 6 with Rule 10, New and DRAFT under Rule 14\) and the pass goes on with the other tasks\./);
+  assert.match(fence, /A point that belongs to no task goes into your report; never wait on it\./);
+  assert.ok(fence.indexOf('never guess. You run unattended') > 0, 'right after the unsure clause');
+});
+
+test('template names no detail of the reported cases (t-24da)', () => {
+  const tpl = readMedia('template-loop.md');
+  for (const detail of ['a70800b7', 'multiple-choice', 'question picker', 'cut -c', 'open(', 'grep -n']) {
+    assert.ok(!tpl.includes(detail), detail);
+  }
 });

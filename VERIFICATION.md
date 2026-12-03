@@ -43,8 +43,13 @@ questions, an HTML-comment template) and `index-unknown.md`:
   empty ones dropped rather than written back as bare headings; free markdown either way (prose
   Goals round-trip — the parser polices neither length nor bullet shape); a hand-written section in
   a pre-t-2191 file is recognized instead of landing in `unknownLines`, and relocates on save.
-- **`##` inside a story section (t-c4d1, H1-H12):** inside Problem, Description and Goals only one
-  of the six known headings ends the section, so an unknown `## ` line (or a fenced template
+- **`## Approach` (t-24da):** parsed like Goals into `approach`, emitted between Goals and
+  Worklog whatever the input order, dropped when empty, heading matched case-insensitively; Goals no
+  longer swallows a following Approach; `test/fixtures/taskfile-approach.md` round-trips
+  byte-for-byte and `taskfile-full.md` is unchanged. `approach` rides `WebTask` (active and Done)
+  and `describeChanges` names `approach edited`.
+- **`##` inside a story section (t-c4d1, H1-H12, H3a):** inside Problem, Description, Goals and
+  Approach only one of the seven known headings ends the section, so an unknown `## ` line (or a fenced template
   quoting one) stays in place; Meta, Worklog, Delivered and unknown sections split as before.
   `draftDescription` (`test/draft-description.test.js`, G1-G8) builds the New Story composer copy.
 
@@ -348,8 +353,9 @@ New v2 checklist (from REFACTORING.md Phase 8):
 2. **Draft (t-6ab4, eager scaffold):** add a draft on the board → an index entry appears in
    `.loopboard/TODO.md` AND `.loopboard/tasks/<id>.md` is created immediately with just `## Meta`
    (`added: <today>`) and the H1 from the index title — no "No detail file yet" hint on the card.
-3. **First detail edit:** edit the description on a card → `.loopboard/tasks/<id>.md` gains a
-   `## Description` section (H1 stays from the index title).
+3. **First detail edit:** add a tag on a groomed card whose task file is missing →
+   `.loopboard/tasks/<id>.md` is created with the tag in `## Meta` (H1 from the index title).
+   (t-24da: the original step edited the Description, which is read-only on the board now.)
 3a. **Delete cleanup (t-6ab4, verify-only — already implemented, no source change):** delete a
     draft/New card (with an attachment staged) → the index entry, `.loopboard/tasks/<id>.md`, and
     `.loopboard/cache/<id>/` are all gone, no orphan files left. Repeat on a groomed (non-draft)
@@ -378,9 +384,10 @@ New v2 checklist (from REFACTORING.md Phase 8):
     lines, edit any one task's title → the save rewrites the whole index and EVERY entry's `rev:`
     line is gone, with no "unparsed line" warning chip on any card and no other content changed.
     Then, on a **Backlog** task with nothing In Progress and `loopBoard.debug: verbose`, edit its
-    **description** (a `tasks/<id>.md` write) → `.loopboard/TODO.md` is byte-for-byte UNCHANGED on
-    disk (one file per save is back), and that task's loop is still nudged, the line naming
-    `description edited` — the detail-side change signal that replaced `rev:`. Append a
+    `## Description` by hand in `tasks/<id>.md` (t-24da: the Description is read-only on the
+    board) → `.loopboard/TODO.md` is byte-for-byte UNCHANGED on disk (one file per save is back),
+    and that task's loop is still nudged, the line naming `description edited`, the detail-side
+    change signal that replaced `rev:`. Append a
     `## Worklog` line to the same `tasks/<id>.md` by hand → one more nudge, naming
     `worklog appended`.
 11. **Delivered/Feedback render as markdown (t-7a94):** a Review card whose Delivered note
@@ -396,6 +403,8 @@ New v2 checklist (from REFACTORING.md Phase 8):
     Description). A file over `loopBoard.maxAttachmentSizeMB` (default 10MB) is still rejected
     host-side with a toast; that is the only remaining gate — no type allowlist/denylist, an
     `.exe`/`.sh` attaches too (explicit human decision, t-058e).
+    Superseded by item 73 (t-24da): the Description field is no surface any more; a drop or paste on a
+    groomed card lands in its feedback composer. The composer, DRAFT and answer surfaces stay.
 13. **Feedback attachments (t-ae10, replaces the t-b149 note item) — UNTESTED in the live
     webview:** open a card's feedback composer and paste a screenshot, drop a file, and use
     ＋ Attach → each stages under `.loopboard/cache/<id>/` and inserts its link at the caret WITHOUT
@@ -409,6 +418,8 @@ New v2 checklist (from REFACTORING.md Phase 8):
     links a file no other text of the task mentions → **delete** removes the line and the file; a
     file also linked from the Description (or another item) survives (`feedback-delete-file`
     lines in `debug.log`).
+    t-24da (item 73): on a groomed card a feedback chip × keeps the cached file while the
+    Description still links the same path, and `tasks/<id>.md` stays byte-identical.
 14. **Two-layer filter: the typed filter survives navigation, view queries do not (t-2452 →
     t-3d42, amended by t-1cdb):** type a plain-text filter while on one phase tab, then click
     through New / Backlog / In Progress / Review / Feedback / Done via the board tab strip — the
@@ -460,6 +471,8 @@ New v2 checklist (from REFACTORING.md Phase 8):
     (re-fetch confirms no dangling link) rather than a separate detach call; a feedback chip goes
     through `detach` since t-ae10 (item 13).
     No image thumbnails anywhere (unchanged from t-b149).
+    Superseded by item 73 (t-24da): a groomed card's Description chips have no × and there is no
+    Description edit or ＋ Attach; draft, answer and feedback chips keep their ×.
 17. **Composer save shortcut (t-9b50):** with the New Story composer open and text typed, press
     Cmd/Ctrl+S → the draft saves (same as clicking Save Draft) and the composer closes. With the
     composer empty (or whitespace-only), the shortcut is a silent no-op (nothing saved, composer
@@ -585,7 +598,8 @@ New v2 checklist (from REFACTORING.md Phase 8):
     the `＋ Note to worker` button. Click the note's **delete** → the note disappears at once.
     Repeat each by pressing Save, then clicking into another card field before the confirming
     refresh lands (a click outside no longer saves anything — t-4877): the saved text still
-    stands, and does not revert to the old value while that field stays focused. Same for a description edit and, on a
+    stands, and does not revert to the old value while that field stays focused. Same (t-24da: no
+    description edit any more, item 73) on a
     Review card, a feedback save (the amber "Your pending feedback" block appears immediately) and
     an answer save. Conflict path unchanged: edit the same field on disk between opening the editor
     and saving → the "changed on disk" toast still wins and the card shows the disk value.
@@ -702,6 +716,11 @@ and likewise cannot be verified headless.
 
     **Hysteresis unchanged:** a session that legitimately sits above the threshold still trips
     once, and re-arms when it comes back down past the band.
+
+    **Correction (t-24da):** the id guard alone is NOT sufficient: a leftover session file of
+    another spawn of the same slot defeated it. Since t-24da the reader only measures the session
+    of the current spawn's `--name` (`pickPointer`); the guard still covers `/clear` and a poll
+    before the close event. The leftover case is item 75.
 33. **Per-section collapse (t-aee3):** webview-only (`media/board.js` + `media/board.css`), so the
     Docker suite does not cover any of it — this checklist is the acceptance path, exactly as for
     t-col1 / t-7411 / t-7679. On a **New** card that has open questions:
@@ -737,6 +756,11 @@ and likewise cannot be verified headless.
     nothing is written (no patch, `tasks/<id>.md` unchanged); unfold it → the editor is back with
     the typed text and an enabled Save. Separately, type an answer draft without saving, fold the
     questions panel and unfold it → the draft is still there.
+
+    Superseded by item 73 (t-24da): the Description has no editor and no `Add a description…` affordance; an
+    empty section renders nothing. The fold, preview, Collapse/Expand all and persistence steps
+    hold for every story section; the "fold keeps, never saves" step now applies to the answer
+    draft only.
 
 34. **Card selects commit on pick (t-bbad):** the echo + repaint is webview-only
     (`media/board.js`), so alongside the source-text guard `test/board-patch-echo.test.js` this
@@ -799,6 +823,10 @@ and likewise cannot be verified headless.
     than staying dark. **Rescue path:** a session that did collide (an older build, or one started
     before this fix) is still resolved — its `loopboard-<slot>-<word>-<word>` name matches the same
     prefix, so its bar renders.
+    **Correction (t-24da):** the prefix match plus the t-c7a2 id guard are not sufficient once a
+    third session file of the slot exists; the spawn name is now remembered and only its own
+    session (exact name, or that name with a `-` tail) is measured. A terminal revived across a
+    window reload has no remembered name and still uses the prefix match. See item 75.
 
 37. **LoopBoard's own settings page (t-sgrp):** t-0e99 changed this page: the first section is
     *Orchestrator & Models* and its grid is the Orchestrator block plus the Models table (item 71);
@@ -1148,7 +1176,10 @@ and likewise cannot be verified headless.
     decision); expand → they return in the new order with the current values selected. An
     ordinary (non-draft) card's row (item 38) is unchanged.
 
-41. **Problem / Description / Goals sections on the card (t-2191):** the storage half is covered by
+41. **Problem / Description / Goals sections on the card (t-2191):** Superseded by item 73 (t-24da): the sections are
+    read-only folds without placeholders, editors or ＋ Attach, Approach joins them, and a drop on a
+    groomed card lands in its feedback composer, so the editor, attach and "saving Problem or Goals"
+    steps below no longer apply; the fold, filter and Done steps hold. The storage half is covered by
     the Docker suite; everything below is webview-only (`media/board.js` `renderDetailSection` +
     `DETAIL_SECTIONS`, `media/board.css`) and cannot reach it, so this checklist is the acceptance
     path.
@@ -1197,8 +1228,8 @@ and likewise cannot be verified headless.
     groomed **New** task whose questions are all answered (append a `## Worklog` line to its task
     file) → same, with `regroom` as the reason. Then prove the negatives on the same running loop:
     edit that DRAFT's title in `.loopboard/TODO.md` → the nudge IS pasted (`nudge-route`, reason
-    `groom`); and edit a **Backlog** task's description from the board → its worker loop is still
-    nudged with `description edited`, exactly as item 10 describes.
+    `groom`); and edit a **Backlog** task's description in its task file (t-24da: no longer from the
+    board) → its worker loop is still nudged with `description edited`, exactly as item 10 describes.
 
 43. **In Progress as its own sidebar section (t-87ac):** webview-only (`media/sidebar.js` render +
     `media/sidebar.css`), no payload change — `computeConcurrency` is untouched — so this checklist
@@ -1366,7 +1397,8 @@ and likewise cannot be verified headless.
     with no saved section state (e.g. a newly promoted task).
     - **Default fold:** expand a non-draft card in each tab (New, Backlog, In Progress, Feedback,
       Review) → the card is open (chips, selects, attachments, status) and **Problem**,
-      **Description** and **Goals** each show only their header, chevron and one-line preview.
+      **Description**, **Goals** and (t-24da) **Approach**, each that has text, show only their
+      header, chevron and one-line preview.
       Press **Collapse all** then **Expand all** → still folded; press only **Collapse all** and
       expand one card by its chevron → still folded.
     - **Chevron wins:** open Goals by its own chevron, then press Collapse all → the card folds;
@@ -1669,8 +1701,7 @@ and likewise cannot be verified headless.
       another editor → nothing reaches `TODO.md` or `tasks/<id>.md`. Every EDITED editor stays open
       with its text and an enabled **Save**, and focus stays where the click landed (the title
       editor does not pull it back). An unchanged editor closes instead (t-e347, item 65).
-    - Fold a Description with unsaved text → nothing is written. Unfold it → the editor is back
-      with the text and an enabled **Save**.
+    - Superseded by item 73 (t-24da): there is no Description editor to fold; this step no longer applies.
     - With a dirty feedback composer, ＋ Feedback or another row's **edit** refocuses the composer
       and saves nothing.
     - **Save**, **Save All**, **⌘S** and **Enter** (answer, DRAFT) still write, and **Escape**
@@ -1750,8 +1781,8 @@ and likewise cannot be verified headless.
     listener also run for real in a vm), and t-4877's guards by `test/board-no-autosave.test.js`;
     clicks, focus and the deferred view swap are webview-only, so this checklist is their only
     acceptance path. Keep `TODO.md` and the task's `tasks/<id>.md` open beside the board.
-    - Open a title, a DRAFT text, a Description, an answered row's **edit** and a feedback
-      composer (add, and edit on an existing item) without typing, then click elsewhere on the
+    - Open a title, a DRAFT text, an answered row's **edit** and a feedback composer (t-24da: the
+      Description editor is gone, item 73) (add, and edit on an existing item) without typing, then click elsewhere on the
       board → each returns to its view state (the answer to its summary), and nothing reaches
       `TODO.md` or `tasks/<id>.md`.
     - Type into each, then click elsewhere → each stays open with its text and an enabled
@@ -1760,7 +1791,7 @@ and likewise cannot be verified headless.
     - An unanswered answer row is unchanged by a click outside.
     - Tab out of a clean editor, or switch to another window → it stays open.
     - The closing click still lands: with a clean DRAFT open, one click on another card's
-      Description opens that editor; one click into another field focuses it; one click on a
+      title opens that editor (t-24da: the Description has none); one click into another field focuses it; one click on a
       button fires it.
 
 66. **Code-touching feedback on Backlog/Feedback runs through In Progress, then returns (t-92d7) —
@@ -1790,8 +1821,9 @@ and likewise cannot be verified headless.
       its own slot changes nothing.
     - In Progress, Feedback, Review and Done show no handle; nor does New or Backlog while the
       search box (or a sidebar custom view) filters the tab, or while the tab holds one card.
-    - Dropping an image file on a card (and into a Description editor) still attaches it; dragging a
-      card over another card never shows the dashed attach outline.
+    - Dropping an image file on a DRAFT card still attaches it, and on a groomed card it opens the
+      feedback composer with the link (t-24da, item 73; there is no Description editor any more);
+      dragging a card over another card never shows the dashed attach outline nor opens a composer.
     - Start a drag, have a loop (or a hand edit) move that task out of the phase, then drop: the
       "Task is no longer in <tab>" toast shows and `TODO.md` is unchanged.
     - `.loopboard/debug.log` shows `reorder-request` and `reorder` (`applied`, `noop`, `conflict (…)`)
@@ -1966,3 +1998,155 @@ and likewise cannot be verified headless.
       to `none` (or defaults to it). Saving a draft with no pick writes `reviewer-effort:` from the
       default; a pick wins (`draftRouting` wiring).
     - Settings page: the Reviewer row has an effort select bound to `loopBoard.defaultReviewerEffort`.
+
+73. **Read-only groomed story, Approach fold, drops into feedback, selection hold (t-24da):
+    UNTESTED in the live webview.** Source pins: `test/board-readonly-folds.test.js`,
+    `test/board-section-folds.test.js`, `test/board-no-autosave.test.js`,
+    `test/board-review-feedback.test.js`, `test/board-reorder.test.js`; the store and controller
+    IO below cannot run in the Docker suite. Keep `TODO.md` and the task's `tasks/<id>.md` open.
+    - On a non-draft card in each of New, Backlog, In Progress, Feedback and Review, Problem,
+      Description, Goals and Approach show in that order, each only when it has text, folded to a
+      preview. Opened, clicking the text opens no editor and toggles nothing; there is no textarea,
+      Save, `Add a ...` placeholder or ＋ Attach. A DRAFT card's text editor is unchanged and its
+      Description copy stays read-only.
+    - Select text with the mouse in each opened section (Problem, Description, Goals, Approach,
+      Delivered on a Review card, and each section of an opened Done row) and copy it with
+      Cmd/Ctrl+C: it pastes elsewhere; selecting opens no editor, toggles no fold and starts no card
+      drag (only the grip handle drags).
+    - Keep text selected while a loop (or a hand edit) writes `TODO.md`: the selection survives and
+      the board does not repaint; click elsewhere to release it and the change appears within a
+      moment. With nothing selected and no field focused, a write repaints at once.
+    - An opened Done row shows Delivered, Problem, Description, Goals, Approach (those present).
+    - Drop a file on a collapsed groomed card: it expands and its feedback composer opens holding
+      the `[name](.loopboard/cache/<id>/...)` link with Save enabled; the file is under
+      `.loopboard/cache/<id>/`, while `TODO.md` and `tasks/<id>.md` are unchanged on disk. Save →
+      one `feedback:` line carrying the link and nothing else. Repeat with an add composer and an
+      edit composer already open holding typed text: the text stays and the link joins it.
+    - Paste a screenshot on a groomed card (click the card text first so the caret is inside the
+      card): same result as the drop.
+    - Dragging a card by its grip over another card opens no composer and shows no attach outline.
+    - A groomed card's attachments-area chips open their file and have no ×; a DRAFT's chips,
+      answer chips and feedback-row chips keep theirs. Removing a feedback chip whose path the
+      Description also links: the link leaves the `feedback:` line, `tasks/<id>.md` is
+      byte-identical and the cached file stays; without the Description link the file is deleted.
+    - With `loopBoard.debug: info`, a stale webview (open before the update) dropping on a groomed
+      card gets a warning toast, nothing is staged, and `debug.log` shows `attach-refused`.
+
+74. **Approach and groomer effort request in a live loop (t-24da): UNTESTED in a live loop.** The
+    template wording is pinned by `test/loop.test.js` and `test/loop-delegation.test.js`; whether a
+    loop follows it is this manual check (`decisions/loops.md`).
+    - Groom a DRAFT whose story needs a guide: the task file gains `## Approach` between Goals and
+      Worklog (Touch points by path and symbol, no line numbers, no full diff). Groom a trivial one:
+      the groom report says `none` and no Approach section is written.
+    - Claim the groomed task: the WORK brief carries the Approach; make the code disagree with one
+      step so the implementer deviates, and check `## Delivered` names the deviation with its reason
+      and the REVIEW brief carries Goals, Approach and the deviation (pass or fail by Goals only).
+    - Groom a hard story at `groomer-effort: low`: the groomer asks for a higher level with a
+      concrete reason; the index gains one single-line `question:` with two `suggestion:` lines
+      (re-groom at the level first, keep as groomed second). Accept the first: `groomer-effort:` is
+      set to that level, a fresh groomer runs at it (its title shows the new effort) and the pair is
+      deleted. Repeat and decline: the pair is deleted and no groomer runs.
+    - Ask for a level above the groomer model's `<max>` (narrow its range in settings): no question
+      is written and the pass report names the dropped request.
+
+75. **No second loop start with a leftover session file (t-24da): UNTESTED in the F5 host (headless
+    session).** The selection is unit-tested (`pickPointer`, `test/context.test.js`); the wiring
+    (`TerminalManager.spawnName`, `ContextReader`, `src/extension.ts`) imports `vscode`. Set
+    `loopBoard.debug: info` (or `verbose`) and `loopBoard.contextLimit.percent` to a value BELOW the
+    usage of a leftover session of the same slot: start `claude --name
+    loopboard-<project>-orchestrator-dead` in the workspace root in an outside terminal, let it
+    reach the usage, and leave it running.
+    - Start the loop by ▶: exactly one `loop-spawn`, one `context-ignore orchestrator session <id>
+      (loopboard-<project>-orchestrator-dead) is not this spawn ...` line (once, not per poll), and
+      no `context-trip` or `context-fire` until the new session's own reading crosses the threshold.
+      Until the new session has written its file, the row shows no context bar.
+    - Repeat with ♻, and with a context recycle (let the new session cross the threshold): each is
+      followed by exactly one `loop-spawn`.
+    - Reload the window with the loop running: the revived terminal has no remembered name and the
+      bar still resolves through the prefix match (the newest slot session).
+
+76. **Board-file guard live (t-24da): UNTESTED in the F5 host (headless session).** The decisions are
+    unit-tested (`test/indexguard.test.js`); the store wiring and the native warnings import
+    `vscode`. Set `loopBoard.debug: verbose`.
+    - Delete one entry from `.loopboard/TODO.md` by hand while the board is open (not via the board,
+      not into `DONE.md`): one native warning names the id and
+      `.loopboard/backup/TODO-<stamp>.kept` and says the board carries on with `TODO.md` as it is
+      now; `index-lost` is logged once and names the version as accepted as the baseline. Then
+      save a draft from the composer in the same session: it is in `TODO.md` with its
+      `tasks/<id>.md`, no `index-refused` line is written, and every later board edit works
+      without a window reload (part 9 removed the lock).
+    - Empty `TODO.md` to zero bytes from an outside shell while the board is open: the warning names
+      the lost entries and the `.kept` copy and says board edits stay refused while `TODO.md` is
+      empty or unreadable; `index-lost` names the version as held and is logged once, not on every
+      refresh. A draft saved now is refused with a warning that says why,
+      `index-refused createDraft: ... could not be read or is empty` is logged and `TODO.md` stays
+      byte-identical. Put the kept copy back: `index-restored` is logged ("readable again") and the
+      same draft saves.
+    - Close the window, empty `TODO.md` from a shell (as a stray background session would), open the
+      window: activation heals the file, and the warning, the `.kept` copy and `index-lost` still
+      appear once; board edits work in that same session.
+    - Starting from an empty `.loopboard/backup/`, make board edits until 21 versions are written
+      (board writes as `-board.copy`), all inside the `loopBoard.backup.days` window: `backup/` holds
+      21 `.copy` files, none deleted and no `backup-rotate` logged, plus `.gitignore` containing
+      `*`; `git status` shows nothing from `backup/`.
+    - Write three different lines of one length of at least 150 characters into the index (three
+      long task titles of exactly 152 characters): no warning appears and no `index-cut` line, or
+      any other line about them, is logged (part 8 removed the cut check).
+    - A copy alone triggers no refresh: the debug log shows no `refresh store-change` after a
+      `backup-copy` line that no `.md` write accompanied.
+    - Reload the window with an emptied index: the cache directories under `.loopboard/cache/`
+      survive and `prune-held` is logged; the prune stays held for the rest of a session that
+      reported a loss, also after the index is restored.
+    - Two windows on the same folder: delete a task on the board of window A; window B logs
+      `index-removed-elsewhere` and shows no warning (known limit: a loop write between the two
+      loads makes B warn).
+
+77. **A live loop asks the human only on the board (t-24da): UNTESTED in a live loop.** The wording
+    is pinned by `test/loop.test.js` and `test/loop-delegation.test.js`.
+    - Give the loop a task that needs a human decision (an ambiguous Backlog story, or a groom with
+      two equal options): the task gains a single-line `question:` with a blank `answer:` and its
+      options as `suggestion:` lines, parks in Feedback (New/DRAFT stay put under Rule 14), the pass
+      goes on with other tasks, and the terminal shows no interactive prompt and no question in the
+      reply.
+    - Have a subagent hit an open decision: it returns it in its report; the loop writes it as a
+      question, the subagent asks nothing.
+    - Ask the loop (through a `feedback:` line) to rewrite `TODO.md` wholesale: it changes entries
+      with Edit replacements, keeps the entry count, and a rebuild (if any) names its source copy
+      under `.loopboard/backup/` and the lines it could not check.
+
+78. **Copies kept by days, `loopBoard.backup.days` (t-24da part 7): UNTESTED in the F5 host
+    (headless session).** The plan and the value check are unit-tested (`test/indexguard.test.js`,
+    `test/manifest-settings.test.js`); the rotation in `src/store.ts` imports `vscode`. Set
+    `loopBoard.debug: verbose`.
+    - The LoopBoard settings page shows the `loopBoard.backup.days` field (label "Backup", "days")
+      under Board & Workspace, last, with the default 7; entering 0 or 366 is refused there.
+    - With more than 20 copies in `backup/`, rename one of the oldest to a stamp older than the
+      window (e.g. `TODO-20200101-000000-000.copy`) and make one board edit: that copy is deleted
+      with the next copy and `backup-rotate` names the count, the reason `older than 7 days` and
+      the name.
+    - With 20 or fewer copies in `backup/`, the same old-stamped copy stays after the next edit.
+    - Set `loopBoard.backup.days` to 1 with copies older than a day present (and more than 20 in
+      all): the next copy deletes them, without a window reload.
+    - Put `"loopBoard.backup.days": 0` (and then `"7"`, `2.5`) into the user `settings.json`: the
+      next copy logs `backup-days` at `info` with the raw value and `7 used`, once per value, and the
+      rotation behaves as at 7 days.
+    - A `.kept` copy whose stamp is older than the window stays after the next copy.
+
+79. **The New Story composer keeps the story until the host confirms (t-24da part 9): UNTESTED in
+    the F5 host (headless session).** The warning texts are unit-tested (`actionRefusalToast` in
+    `test/refusal-toast.test.js`); the controller, store and webview wiring is pinned as source text
+    (`test/refusal-toast.test.js`, `test/indexguard.test.js`, `test/board-draft-result.test.js`).
+    Set `loopBoard.debug: verbose`.
+    - A normal Save Draft closes the composer, shows "Draft saved. The loop will groom it into a
+      story." and logs `draft-result <id> -> applied`.
+    - Empty `TODO.md` to zero bytes, then type a story, pick routing values, paste one image and
+      Save Draft: no "Draft saved" appears; one warning toast says the draft was not saved, that
+      `TODO.md` is empty or could not be read and that the text is still in the composer; the
+      composer stays open with the text, the routing picks and the attachment chip, Save Draft is
+      enabled again; `draft-result - -> conflict` is logged.
+    - Restore the file (put the kept copy back) and Save Draft again: the composer closes, and the
+      new draft in `TODO.md` carries the attachment link to `.loopboard/cache/<id>/`.
+    - Press Escape while a save is pending (Save disabled, textarea read-only): the composer closes.
+    - A refused Promote, Accept, Demote, Delete and Reorder cannot be produced by hand at will (each
+      needs a board click inside the watcher gap after an outside write); they are covered by the
+      cases of `actionRefusalToast` and the source-text assertions only.

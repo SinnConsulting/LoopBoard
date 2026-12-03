@@ -26,11 +26,12 @@ export interface WebTask {
   links: string[];
   dependsOn: { id: string; met: boolean }[];
   tags: string[]; // normalized tag names (t-0b10); [] when none, Done entries included
-  // The three story sections of the task file (t-2191), always strings ('' when the section is
-  // absent) so the board can render an "add one" affordance without a null check.
+  // The four story sections of the task file (t-2191, t-24da), always strings ('' when the section
+  // is absent): the board renders each read-only fold only when it has text.
   problem: string;
   description: string;
   goals: string;
+  approach: string;
   questions: { text: string; answer: string; answered: boolean; suggestions: string[] }[];
   feedback: string[]; // one item per `feedback:` line (t-ae10), any phase; [] when none
   delivered: string | null;
@@ -200,6 +201,7 @@ function taskToWeb(t: Task, doneIds: Set<string>, armed: ReadonlySet<string>): W
     problem: t.problem ?? '',
     description: t.description ?? '',
     goals: t.goals ?? '',
+    approach: t.approach ?? '',
     questions: t.questions.map((q) => ({ text: q.text, answer: q.answer, answered: q.answer.trim().length > 0, suggestions: q.suggestions || [] })),
     feedback: t.feedback,
     delivered: t.delivered ?? null,
@@ -232,6 +234,7 @@ function doneEntryToWeb(e: DoneEntry, doneIds: Set<string>): WebTask {
     problem: e.problem ?? '',
     description: e.description ?? '',
     goals: e.goals ?? '',
+    approach: e.approach ?? '',
     questions: [],
     feedback: [],
     delivered: e.delivered ?? null,

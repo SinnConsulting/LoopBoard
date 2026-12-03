@@ -2,9 +2,9 @@
 // Section folds (t-d5f2). media/board.js is a webview asset the Docker suite never loads, so
 // — like test/board-patch-echo.test.js — these invariants are asserted over the SOURCE TEXT.
 //
-// What they pin down: every section fold — Problem / Description / Goals AND the Open questions
-// panel — with no saved override starts FOLDED whatever Collapse all / Expand all last set, and
-// those buttons no longer touch any section override. The questions panel used to follow the tab
+// What they pin down: every section fold (Problem / Description / Goals / Approach, t-24da, all
+// read-only now, AND the Open questions panel) with no saved override starts FOLDED whatever
+// Collapse all / Expand all last set, and those buttons no longer touch any section override. The questions panel used to follow the tab
 // default and be reset by the buttons (t-aee3); the review feedback on t-d5f2 changed that
 // requirement, so its case below pins the new rule rather than the old one.
 const { test } = require('node:test');
@@ -25,11 +25,11 @@ function fnBody(name) {
 }
 
 test('story sections with no override fall back to folded, not to the tab default', () => {
-  // Same fields the card renders as story sections, all folded through isSectionCollapsed.
-  for (const f of ['problem', 'description', 'goals']) {
-    assert.ok(code.includes("{ field: '" + f + "',"), 'DETAIL_SECTIONS should carry ' + f);
-  }
-  assert.ok(code.includes('isSectionCollapsed(t.id, field)'), 'story sections read their fold via isSectionCollapsed');
+  // The four story sections (t-24da replaces the DETAIL_SECTIONS field list: the editors are gone),
+  // in canonical order, each folded through renderReadOnlySection's isSectionCollapsed.
+  assert.ok(code.includes("const STORY_SECTIONS = [['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals'], ['approach', 'Approach']];"),
+    'STORY_SECTIONS lists the four sections in order');
+  assert.ok(fnBody('renderReadOnlySection').includes('isSectionCollapsed(t.id, name)'), 'story sections read their fold via isSectionCollapsed');
   const body = fnBody('isSectionCollapsed');
   assert.ok(/\n\s*return true;\s*$/.test(body), 'a section with no override must fall back to folded');
   assert.ok(!body.includes('collapsedDefault'), 'isSectionCollapsed must not read collapsedDefault');

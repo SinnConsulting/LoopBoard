@@ -27,12 +27,21 @@
 // as the board's only writer) still overflowed by exactly 12 lines after a second compress pass.
 // 257 -> 262 (t-0b10, decisions/docs.md): the tag rule (task-file `- tags:` line + Rule 14 tag
 // sentence) adds exactly 5 lines; owner-approved at merge with main.
+// 262 -> 278 (t-24da, decisions/docs.md): the groomer-owned ## Approach (task-file block, Rule 4,
+// Rule 14, Rule 16) and the groomer effort-request bullet in **Subagents** took the file from 262
+// to 288 lines; a template-loop-compress pass in an Opus subagent (self-check passed, lossless)
+// brought it to 278, still 16 over, so MAX_LINES rises by exactly that overflow (human-answered
+// story: compress first, then raise by the lines still over).
+// 278 -> 285 (t-24da parts 4 to 6, decisions/docs.md): the Storage `backup/` line, the Rule 6
+// NEVER clause and the Rule 16 board-file sentences took the file from 278 to 293 lines; a second
+// template-loop-compress pass in an Opus subagent (self-check passed, lossless) brought it to 285,
+// still 7 over, so MAX_LINES rises by exactly that overflow (same human-answered rule).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const MAX_LINES = 262;
+const MAX_LINES = 285;
 
 test('media/template-loop.md stays within its line budget', () => {
   const text = fs.readFileSync(path.join(process.cwd(), 'media', 'template-loop.md'), 'utf8');

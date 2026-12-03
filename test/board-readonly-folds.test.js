@@ -63,15 +63,55 @@ test("renderReview renders Delivered through renderReadOnlySection as 'delivered
   assert.doesNotMatch(body, /mdToHtml/, 'Delivered is no longer rendered open by renderReview itself');
 });
 
+test('renderCard renders the four story sections read-only, each only when it has text (t-24da)', () => {
+  const body = fnBody('renderCard');
+  assert.match(body, /for \(const \[name, label\] of STORY_SECTIONS\) \{\n\s+if \(\(t\[name\] \|\| ''\)\.trim\(\)\) card\.append\(renderReadOnlySection\(t, name, label, t\[name\]\)\);/);
+  // Selectable text: the read-only body carries no click handler besides links, no tabindex/role
+  // view, and only the grip handle is draggable.
+  const ro = fnBody('renderReadOnlySection');
+  assert.doesNotMatch(ro, /onclick|tabindex|role:/, 'no click-to-edit view');
+  assert.equal((ro.match(/addEventListener\(/g) || []).length, 1, 'the only listener is the link click');
+  assert.ok(ro.includes("body.querySelectorAll('a[data-mdlink]').forEach((a) => {\n      a.addEventListener('click',"), 'on the links');
+  const draggables = code.split('\n').filter((l) => /draggable: 'true'|\.draggable = true/.test(l));
+  assert.equal(draggables.length, 1, 'one draggable element: the grip handle');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'board.css'), 'utf8');
+  assert.doesNotMatch(css, /user-select:\s*none/, 'no section text is made unselectable');
+});
+
+test('a board refresh is held while text inside the board is selected, and flushed when released (t-24da)', () => {
+  const vm = require('node:vm');
+  const run = (sel, inRoot) => {
+    const root = { contains: (n) => n === inRoot };
+    const ctx = { document: { getSelection: () => sel, getElementById: (id) => (id === 'root' ? root : null) } };
+    vm.createContext(ctx);
+    vm.runInContext(fnBody('hasBoardSelection') + '\n  }', ctx);
+    return ctx.hasBoardSelection();
+  };
+  const inside = {};
+  assert.equal(run({ isCollapsed: true, anchorNode: inside }, inside), false, 'a collapsed selection (a caret) holds nothing');
+  assert.equal(run({ isCollapsed: false, anchorNode: {} }, inside), false, 'a selection outside #root holds nothing');
+  assert.equal(run({ isCollapsed: false, anchorNode: inside }, inside), true, 'a selection inside the board holds');
+  assert.equal(run(null, inside), false);
+  assert.ok(code.includes('function holdsRefresh() { return isEditing() || hasBoardSelection(); }'));
+  assert.match(fnBody('scheduleRender'), /if \(holdsRefresh\(\)\) \{ pendingRender = true; return; \}/);
+  assert.ok(code.includes('if (holdsRefresh() && !forceNextBoard) {\n        pendingBoard = incoming;'), 'the board message is held');
+  assert.match(fnBody('flushDeferred'), /if \(holdsRefresh\(\)\) return;/);
+  assert.ok(code.includes("document.addEventListener('focusout', () => {\n    setTimeout(flushDeferred, 50);\n  });"));
+  const sc = code.split('\n').filter((l) => l.includes("addEventListener('selectionchange'"));
+  assert.equal(sc.length, 1, 'one selectionchange listener');
+  assert.ok(code.includes("document.addEventListener('selectionchange', () => {\n    if (pendingBoard || pendingRender) setTimeout(flushDeferred, 50);\n  });"));
+  assert.doesNotMatch(code, /isEditing\(\) && !forceNextBoard|if \(isEditing\(\)\) \{ pendingRender/, 'no hold site is left on isEditing alone');
+});
+
 test('renderDone renders its sections through renderReadOnlySection; doneDetailBlock is gone', () => {
   const body = fnBody('renderDone');
   assert.ok(body.includes('renderReadOnlySection(t, name, label, text)'), 'Done sections go through the read-only fold');
-  for (const [name, label] of [['delivered', 'Delivered'], ['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals']]) {
+  for (const [name, label] of [['delivered', 'Delivered'], ['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals'], ['approach', 'Approach']]) {
     assert.ok(body.includes("['" + name + "', '" + label + "', t." + name + ']'), 'Done row carries ' + name);
   }
-  // Order unchanged: Delivered first, then Problem → Description → Goals.
-  const order = ['delivered', 'problem', 'description', 'goals'].map((n) => body.indexOf("['" + n + "',"));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'Delivered → Problem → Description → Goals');
+  // Delivered first, then Problem → Description → Goals → Approach (t-24da adds the last).
+  const order = ['delivered', 'problem', 'description', 'goals', 'approach'].map((n) => body.indexOf("['" + n + "',"));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'Delivered → Problem → Description → Goals → Approach');
   assert.ok(!src.includes('doneDetailBlock'), 'doneDetailBlock is neither defined nor called');
   // The row's own chevron stays transient and chevron-only.
   assert.ok(body.includes('u.doneOpen = !u.doneOpen'));

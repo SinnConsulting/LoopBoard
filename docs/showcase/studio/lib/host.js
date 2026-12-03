@@ -111,7 +111,7 @@ class Host {
     const done = parseDone(this.read('DONE.md') || '').map((entry) => {
       const text = this.read(`tasks/${entry.id}.md`);
       const detail = text === undefined ? emptyDetail() : parseTaskFile(text);
-      return { ...entry, problem: detail.problem, description: detail.description, goals: detail.goals, delivered: detail.delivered, tags: detail.tags };
+      return { ...entry, problem: detail.problem, description: detail.description, goals: detail.goals, approach: detail.approach, delivered: detail.delivered, tags: detail.tags };
     });
     const tagRegistry = registryEntries(parseRegistry(this.read('tags.md') || ''));
     return { preamble: doc.preamble, tasks, done, tagRegistry };
@@ -295,7 +295,9 @@ class Host {
       }
       case 'createDraft':
         this.createDraft(msg.text, msg.groomer || this.defaults().groomer, msg.model || this.defaults().worker);
-        await this.toast('info', 'Draft saved — the loop will groom it into a story.');
+        await this.toast('info', 'Draft saved. The loop will groom it into a story.');
+        // The composer waits for this answer (controller.onCreateDraft) before it closes.
+        await this.post('board', { type: 'draftResult', status: 'applied' });
         return this.refresh();
       case 'reveal':
         return this.post('board', { type: 'reveal', taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined });

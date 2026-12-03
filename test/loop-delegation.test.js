@@ -83,7 +83,7 @@ test('template: complexity is a record (four signals, levels, the report line an
 test('template: the Haiku helper test — kind, determined, checkable, worth it; doubt keeps the task model', () => {
   const r = subagentsRule();
   assert.match(r, /`model: haiku`, `effort: low`/);
-  assert.match(r, /ONLY if ALL hold — kind: search or inventory across many files/);
+  assert.match(r, /ONLY if ALL hold: kind: search or inventory across many files/);
   assert.match(r, /determined: the brief fixes the result/);
   assert.match(r, /checkable: the caller verifies the output before use/);
   assert.match(r, /worth it: more than one or two of the caller's own tool calls/);
@@ -173,4 +173,97 @@ test('template: Rule 14 and the Automation fence route grooming writes through t
   const fence = tail.slice(tail.indexOf('```') + 3, tail.indexOf('```', tail.indexOf('```') + 3));
   assert.match(fence, /board-blind: you write its returned report to the board yourself, and first apply any recovered groom\.md, Rule 16/);
   assert.match(fence, /review the PR against the ## Goals you put in its brief/);
+});
+
+// ---- t-24da: the groomer-owned ## Approach and the groomer effort request ----
+
+function rule14() {
+  const tpl = read('media/template-loop.md');
+  return flat(tpl.slice(tpl.indexOf('\n14. '), tpl.indexOf('\n15. ')));
+}
+
+test('template: the task-file format and Rule 4 place the Approach after Goals, groomer-owned, never edited by a worker (t-24da)', () => {
+  const tpl = read('media/template-loop.md');
+  const block = tpl.slice(tpl.indexOf('loopboard:sync:task-file-format:begin'), tpl.indexOf('loopboard:sync:task-file-format:end'));
+  assert.ok(block.indexOf('## Goals') < block.indexOf('## Approach') && block.indexOf('## Approach') < block.indexOf('## Worklog'), 'Goals, Approach, Worklog');
+  assert.match(block, /## Approach\n<optional, groomer-owned, a worker NEVER edits it; how to build it: Goals bind, Approach advises>\n/);
+  assert.match(tpl, /tasks\/<id>\.md {2}# per-task detail: meta, problem, description, goals, approach, worklog, delivered/);
+  const rule4 = flat(tpl.slice(tpl.indexOf('\n4. '), tpl.indexOf('\n5. ')));
+  assert.match(rule4, /\(\+ `## Description`\/`## Approach` for step-7 path fixes, the only exception\), NEVER `## Problem`\/`## Goals`\/`## Approach`; no implementer subagent ever edits the Approach\./);
+});
+
+test('template Rule 14: the GROOM report carries an Approach with five parts, path and symbol, no full diff, or none (t-24da)', () => {
+  const r = rule14();
+  assert.match(r, /It also drafts `## Approach`, the implementer's guide: Touch points \(files, functions, data by path and symbol, in the Approach NEVER line numbers\), Pattern to copy, Steps \(only when order matters\), Rejected \(alternatives and why\), Watch out \(traps: persisted formats, project rules and decisions, tests, tool quirks\)/);
+  assert.match(r, /snippets allowed, NEVER a full ready-made diff; `none` when no guide is needed \(the loop then writes no section\)/);
+  assert.match(r, /Goals bind, Approach advises: the implementer follows it by default, deviates only where the code disagrees and reports each deviation with its reason; review judges pass or fail by Goals only\./);
+  assert.match(r, /re-groom may revise all four groomer-owned sections, the Approach included/);
+  assert.match(r, /grounds claims in latest `main` with file:line/, 'the pinned file:line clause stays beside it');
+});
+
+test('template Rule 16: the GROOM report and the GROOM/WORK/REVIEW briefs carry the Approach (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /The report also carries `## Approach`, or `none` when no guide is needed\./);
+  assert.match(r, /A GROOM brief also carries the Approach rules \(Rule 14\) and the effort request \(Subagents\); a WORK brief the Approach; a REVIEW brief the Goals, the Approach and the deviations the implementer reported\./);
+  assert.ok(r.indexOf('in its brief. A GROOM brief also') > 0, 'right after the pinned brief sentence');
+  assert.ok(r.indexOf('reason for the recommendation. The report also carries') > 0, 'right after the pinned report sentence');
+});
+
+test('template: the groomer may ask for a higher groomer effort; the human answers, the loop writes it (t-24da)', () => {
+  const r = subagentsRule();
+  const start = r.indexOf('- Effort request');
+  assert.ok(start > r.indexOf('Complexity is a RECORD, never routing'), 'a bullet after the Complexity bullet');
+  const b = r.slice(start, r.indexOf('- Haiku helper'));
+  assert.match(b, /^- Effort request \(New\/DRAFT grooming only, never the GROOM step of Automation \(4\)\/\(5\)\)/);
+  assert.match(b, /a GROOM subagent that finds the effort named in its brief too low for the story still returns the full story plus ONE extra human decision naming the effort it ran at, the higher level it asks for \(at most `xhigh`\) and the concrete thing it could not establish at this effort/);
+  assert.match(b, /You write it as a single-line `question:` with two `suggestion:` lines: re-groom at the asked level \(its reason, cost one more groomer run\) first, keep the story as groomed second/);
+  assert.match(b, /Write NO question when the asked level is not above the effort the groomer ran at or is above the groomer model's `<max>`; name the dropped request in your pass report/);
+  assert.match(b, /An answer accepting a level: set `groomer-effort:` to it on the index entry \(the human's level, not yours\), re-groom with a FRESH GROOM subagent at it \(never a SendMessage resume\) and delete the pair/);
+  assert.match(b, /A declining answer: delete the pair, no groomer run unless another answered question on the task needs folding/);
+  assert.match(b, /Nothing raises, lowers or questions a task's `effort:` or `reviewer-effort:`, and no WORK or REVIEW brief carries the request/);
+  // The pinned sentences around it stay word for word.
+  assert.match(r, /EVERY Agent-tool spawn MUST pass `model` and `effort`, NEVER picked or estimated by you/);
+  assert.match(r, /A model it lists as `<model> <min>-<max>` clamps that effort into the range/);
+  assert.match(r, /Complexity is a RECORD, never routing/);
+  assert.match(r, /a resume \(SendMessage\) keeps its spawn effort/);
+});
+
+// t-24da feedback 2: TODO.md was emptied by a write that truncated it before reading it, then
+// rebuilt from a cut transcript view. The loop is told how to write and rebuild a board file.
+test('template: the Storage block lists backup/ as read-only copies for the loop (t-24da)', () => {
+  const tpl = read('media/template-loop.md');
+  const storage = tpl.slice(tpl.indexOf('## Storage'), tpl.indexOf('## Workflow'));
+  assert.match(storage, /\n {2}backup\/ +# the extension's copies of TODO\.md; the loop reads them, never writes or deletes\n/);
+});
+
+test('template Rule 16: board files are changed by exact Edit replacements, never truncated before read (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /The loop changes a board file with the Edit tool, one exact replacement per change, NEVER by a command that opens the file for writing in the expression that reads it and NEVER by a shell redirect onto the file/);
+  assert.match(r, /an unavoidable whole-file write reads the full text into a variable, writes a temp file beside the original, checks it and only then renames it over the original/);
+});
+
+test('template Rule 16: a board-file write keeps the entry count or is not kept (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /After a board-file write the number of entries equals the number before plus or minus exactly what the step adds or removes; otherwise the write is not kept \(no rename, or the file put back from the newest copy\) and the report names it/);
+});
+
+test('template Rule 16: rebuild only from a full copy, never from a transcript (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /NEVER rebuild a board file from a transcript, tool output or an earlier read \(it may be filtered or cut\); rebuild only from a full copy: the newest copy under `\.loopboard\/backup\/` that holds every entry, else git/);
+});
+
+test('template Rule 16: after a rebuild every line is checked against the copy, a cut line is repaired from a copy, no length check (t-24da)', () => {
+  const r = rule16();
+  assert.match(r, /After any rebuild compare every line with the full copy and name in the report every line that could not be checked\./);
+  assert.match(r, /A line an earlier rebuild cut is repaired the same way, from a copy or git version from before the cut, NEVER by guess\./);
+  const tpl = read('media/template-loop.md');
+  for (const gone of ['typical cut width', '200, 220, 250', 'shares one long length']) assert.ok(!flat(tpl).includes(gone), gone);
+});
+
+// t-24da feedback 3: a loop runs unattended; it asks the human only through index questions.
+test('template Rule 6: NEVER ask the human through the session; a subagent reports an open decision (t-24da)', () => {
+  const tpl = read('media/template-loop.md');
+  const rule6 = flat(tpl.slice(tpl.indexOf('\n6. '), tpl.indexOf('\n7. ')));
+  assert.match(rule6, /NEVER ask the human through your session \(no AskUserQuestion or other interactive prompt, no question in a reply\)/);
+  assert.match(rule6, /a subagent returns an open decision in its report instead of asking/);
 });

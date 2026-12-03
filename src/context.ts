@@ -129,12 +129,30 @@ export function parseSessionPointer(text: string): SessionPointer | undefined {
 // Several session files can match one slot: two VSCode windows on the same folder, or a stale
 // `<pid>.json` left behind by a SIGKILLed process. Taking whichever the directory listed first
 // showed another process's number and could fire a spurious restart on a healthy loop (t-2b89
-// review), so the freshest `updatedAt` wins. Ties keep the first match — with no timestamps to
-// separate them there is nothing better to go on.
+// review), so the freshest `updatedAt` wins. Ties keep the first match: with no timestamps to
+// separate them there is nothing better to go on. Only used as is for a terminal whose spawn name
+// is unknown (`pickPointer`).
 export function newestPointer(pointers: SessionPointer[]): SessionPointer | undefined {
   let best: SessionPointer | undefined;
   for (const p of pointers) if (!best || p.updatedAt > best.updatedAt) best = p;
   return best;
+}
+
+// Among the slot's pointers, only the one THIS spawn wrote counts (t-24da): a leftover session of
+// another spawn of the same slot (a background or orphaned `claude` that outlived its terminal) can
+// live for days, and before the new process has written its own file it was the newest match, so
+// its reading tripped a second restart about 1 s after every start. `spawnName` is the `--name`
+// the terminal was spawned with; the `-` tail is Claude Code's collision rename of that name. No
+// own pointer yet means no reading, the "no indicator, no restart" degradation. A terminal this
+// extension instance did not spawn (revived across a window reload) has no known name and keeps
+// the newest prefix match.
+export function pickPointer(
+  matches: SessionPointer[],
+  spawnName: string | undefined
+): { pointer?: SessionPointer; foreign: SessionPointer[] } {
+  if (!spawnName) return { pointer: newestPointer(matches), foreign: [] };
+  const own = matches.filter((p) => p.name === spawnName || p.name.startsWith(spawnName + '-'));
+  return { pointer: newestPointer(own), foreign: matches.filter((p) => !own.includes(p)) };
 }
 
 // A session file belongs to a slot when it names the workspace AND carries our `--name`. The cwd
@@ -153,6 +171,7 @@ export function newestPointer(pointers: SessionPointer[]): SessionPointer | unde
 //
 // Loop names never nest, so the prefix is only ambiguous against a `-`-separated suffix, exactly
 // the shape of both cases above. A legacy per-model session (`loopboard-opus-…`) never matches.
+// The prefix also admits every OTHER spawn of the slot; `pickPointer` narrows to this spawn.
 export function matchesSlot(pointer: SessionPointer, workspaceCwd: string, loop: LoopId, project: string): boolean {
   if (pointer.cwd !== workspaceCwd) return false;
   const name = sessionName(loop, project);
@@ -255,6 +274,10 @@ export function shouldTrip(
 // session's id and its transcript still reads at the pre-restart number. That stale value used to
 // count as a fresh trip, because every restart path ALSO wipes the `trippedSession` marker that
 // would have suppressed it.
+//
+// Since t-24da the reader resolves only the pointer of the current spawn's `--name`, so a respawn
+// no longer reads the old process at all; this guard still covers `/clear` (same process and name,
+// new id) and a poll between `dispose()` and the close event.
 //
 // The test is exact rather than time-based on purpose: a session id never comes back. `/clear`
 // mints a new id in the same process (t-2b89, decisions/loops.md) and a respawn is a new process,

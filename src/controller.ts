@@ -1,6 +1,6 @@
 // Wires store + terminals + panel + sidebar. Handles webview messages and refreshes.
 import * as vscode from 'vscode';
-import { Store, DraftRouting } from './store';
+import { Store, DraftRouting, DraftOutcome } from './store';
 import { TerminalManager } from './terminals';
 import { BoardPanel } from './panel';
 import { SettingsPanel } from './settingspanel';
@@ -16,7 +16,7 @@ import {
 } from './settingsform';
 import { buildModelGrid, gridPatch } from './settingsgrid';
 import { MigrationPlan, SettingValues, actionWrites, buildMigrationPlan, decideAutoMigrate, scanKeys } from './settingsmigrate';
-import { FieldPatch, refusalToast } from './merge';
+import { BoardAction, FieldPatch, actionRefusalToast, refusalToast } from './merge';
 import { tagColorToast } from './tags';
 import { BuildStamp, WEBVIEW_ASSETS, describeStamp, stampsDiffer } from './buildstamp';
 import {
@@ -126,6 +126,8 @@ export class Controller {
   // it is the old file's echo and is dropped whole (`isStaleSession`), before the threshold is even
   // looked at. Released only by a reading with a DIFFERENT id, never by ■ or ▶: a ▶ after ■ starts
   // a new process with a new id, so the guard is inert there and still covers the same race.
+  // Since t-24da the reader resolves only the current spawn's own session, which keeps another
+  // spawn's leftover out; this guard remains for `/clear` and the poll before the close event.
   private contextEnded = new Map<LoopId, string>();
   // Live subagents per slot (t-sbag), filled by the same poll as `contextUsage`. `agentBusy` is the
   // SECOND busy signal next to the tracker's In-Progress task: a loop whose session still has an
@@ -335,6 +337,11 @@ export class Controller {
   async refresh(trigger = 'message'): Promise<void> {
     this.store.debugLog('verbose', 'refresh', trigger);
     const board = await this.store.load();
+    // Native, not a board toast: the loop runs with the board tab closed (t-24da).
+    for (const message of this.store.takeIndexWarnings()) {
+      this.store.debugLog('info', 'popup', `warning - ${message}`);
+      void vscode.window.showWarningMessage(message);
+    }
     this.maybeNudge(this.lastBoard, board);
     this.lastBoard = board;
     // A deferred restart fires on the idle signal: the freshly loaded board is the only place "is
@@ -451,9 +458,10 @@ export class Controller {
         // case that genuinely has nothing to show.
         continue;
       }
-      // The ended session's echo (t-c7a2): the new `claude` has not written its session file yet,
-      // so the reader still resolves the id we just killed and its transcript still reads at the
-      // pre-restart number. Drop the reading WHOLE — it is not stored (so the row shows no bar,
+      // The ended session's echo (t-c7a2): after a `/clear`, or on a poll between `dispose()` and
+      // the close event, the reader can still resolve the id we just ended and its transcript
+      // still reads at the pre-restart number (a respawn's new name never matches the old file,
+      // t-24da). Drop the reading WHOLE: it is not stored (so the row shows no bar,
       // today's "no measurement" rendering, rather than a stale one), not compared against the
       // threshold and cannot trip. The hysteresis below keeps its meaning for the NEW session; this
       // guard sits in front of it rather than replacing it.
@@ -1061,43 +1069,9 @@ export class Controller {
       case 'disarmPromote':
         this.disarmPromote(String(msg.taskId ?? ''), 'right-click');
         return this.refresh('auto-promote-disarm');
-      case 'createDraft': {
-        // Ungroomed drafts carry every routing value explicitly (default when unspecified, t-0e99)
-        // so the orchestrator knows unambiguously how to groom, work and review the story, never
-        // left to the implicit default.
-        await this.store.createDraft(String(msg.text ?? ''), today(), this.draftRouting(msg));
-        this.toast('info', 'Draft saved — the loop will groom it into a story.');
-        return this.refresh();
-      }
-      case 'createDraftWithAttach': {
-        // The New Story composer has no task id until a draft exists (t-att1 rework: pasted/
-        // dropped images are held pending in the webview — never auto-saved — and ride the
-        // Save Draft commit as an `attachments` array, staged onto the fresh draft here).
-        const text = String(msg.text ?? '').trim();
-        const attachments: unknown[] = Array.isArray(msg.attachments) ? msg.attachments : [];
-        if (!text) return;
-        const cfg = this.config();
-        const draft = await this.store.createDraft(text, today(), this.draftRouting(msg));
-        if (draft.id) {
-          // Stage bytes only (no auto-append) and then resolve the composer's caret-inserted
-          // `[name](loopboard-pending:<n>)` placeholders to the real staged cache paths.
-          const staged: { token: string; name: string; path: string }[] = [];
-          const removedTokens: string[] = [];
-          for (const a of attachments as { filename?: unknown; dataBase64?: unknown; token?: unknown }[]) {
-            const filename = String(a?.filename ?? '');
-            if (!filename || typeof a?.dataBase64 !== 'string') continue;
-            const result = await this.store.stageAttachment(draft.id, filename, base64ToBytes(a.dataBase64), cfg.maxAttachmentSizeMB * 1024 * 1024, false);
-            if (result.status === 'error') {
-              this.toast('warning', result.message ?? 'Could not attach that file.', draft.id);
-              const token = String(a?.token ?? '');
-              if (token) removedTokens.push(token);
-            } else if (result.path) staged.push({ token: String(a?.token ?? ''), name: result.path.split('/').pop() ?? filename, path: result.path });
-          }
-          await this.store.resolvePendingLinks(draft.id, staged, removedTokens);
-        }
-        this.toast('info', 'Draft saved — the loop will groom it into a story.');
-        return this.refresh();
-      }
+      case 'createDraft':
+      case 'createDraftWithAttach':
+        return this.onCreateDraft(msg);
       case 'spawnLoop':
         if (isLoopId(msg.loop)) {
           // A ▶ on a running loop only reveals it, so the clock is reset only for a real start.
@@ -1154,43 +1128,41 @@ export class Controller {
       }
       case 'attach': {
         // t-att1 (any file type since t-058e), drag-drop/paste only (no file-picker button). A
-        // whole-card drop (no `field`) appends straight to the task's Description, same as
-        // before. A drop/paste scoped to an already-open Description, answer, or feedback
-        // field (`field` set, keyed by `reqId`) only stages the bytes here — the webview folds
-        // the returned link into that field's own draft value and saves it through the normal
-        // field-patch path, so it lands in the right place instead of always the Description.
+        // drop/paste scoped to an open draft text, answer or feedback composer (`field` set,
+        // keyed by `reqId`) only stages the bytes: the webview folds the returned link into that
+        // field's draft and saves it through the normal patch path. A drop on a groomed card is
+        // sent as `feedback` too (t-24da). A fieldless drop appends to a DRAFT's text; for a
+        // groomed task the store refuses it (only a stale webview still sends one).
         const taskId = String(msg.taskId ?? '');
         const filename = String(msg.filename ?? '');
         if (!taskId || !filename || typeof msg.dataBase64 !== 'string') return;
-        const field = msg.field === 'description' || msg.field === 'answer' || msg.field === 'title' || msg.field === 'feedback' ? msg.field : undefined;
+        const field = msg.field === 'answer' || msg.field === 'title' || msg.field === 'feedback' ? msg.field : undefined;
         const result = await this.store.stageAttachment(
           taskId, filename, base64ToBytes(msg.dataBase64), this.config().maxAttachmentSizeMB * 1024 * 1024, !field
         );
         if (msg.reqId) {
           // Field-scoped: the webview folds the link into the field's draft value, no refresh
-          // here. Whole-card: the webview mirrors the append locally for an immediate repaint
-          // (`description` carries the store's authoritative post-append text), but still
-          // refresh so deferred board state reconciles with disk.
-          BoardPanel.current?.post({ type: 'attachStaged', reqId: msg.reqId, status: result.status, path: result.path, filename, message: result.message, description: result.description, title: result.title });
+          // here. A draft drop: the webview mirrors the appended draft text (`title`, the store's
+          // authoritative text) for an immediate repaint, and the refresh reconciles with disk.
+          BoardPanel.current?.post({ type: 'attachStaged', reqId: msg.reqId, status: result.status, path: result.path, filename, message: result.message, title: result.title });
           if (field) return;
           return this.refresh();
         }
-        if (result.status === 'error') this.toast('warning', result.message ?? 'Could not attach that file.', taskId);
-        else if (result.status === 'notfound') this.toast('warning', 'That task no longer exists on disk — the board was refreshed.', taskId);
+        this.warnRefused('attach', result, taskId);
         return this.refresh();
       }
       case 'detach': {
-        // t-att1 rework: the attachments area's × — delete the staged file and strip its markdown
-        // link from the story's Description in one store-owned step, then mirror the result back
-        // (same reply pattern as attachStaged) so the card repaints while a field is focused.
+        // A draft chip's or a feedback chip's × (t-att1, t-ae10, t-24da): the store deletes or keeps
+        // the staged file and strips the link in one step, then the result is mirrored back (same
+        // reply pattern as attachStaged) so the card repaints while a field is focused.
         const taskId = String(msg.taskId ?? '');
         const relPath = String(msg.path ?? '');
         if (!taskId || !relPath) return;
         const result = await this.store.removeAttachment(taskId, relPath);
         if (msg.reqId) {
           BoardPanel.current?.post({ type: 'attachRemoved', reqId: msg.reqId, status: result.status, message: result.message, description: result.description, title: result.title, feedback: result.feedback });
-        } else if (result.status === 'error') {
-          this.toast('warning', result.message ?? 'Could not delete that attachment.', taskId);
+        } else if (result.status === 'error' || result.status === 'conflict') {
+          this.warnRefused('detach', result, taskId);
         }
         return this.refresh();
       }
@@ -1870,6 +1842,62 @@ export class Controller {
     return this.refresh();
   }
 
+  // The New Story composer's Save Draft (t-24da part 9). Ungroomed drafts carry every routing
+  // value explicitly (default when unspecified, t-0e99) so the orchestrator knows how to groom,
+  // work and review the story. Every path answers the board with a `draftResult`, after the toast
+  // and before the refresh: the composer keeps its text and pending attachments until it reads
+  // `applied`. The message carries no request id; Save is disabled while a draft is in flight.
+  private async onCreateDraft(msg: any): Promise<void> {
+    const text = String(msg.text ?? '').trim();
+    let outcome: DraftOutcome;
+    try {
+      outcome = text ? await this.store.createDraft(text, today(), this.draftRouting(msg)) : { status: 'error', message: 'The draft has no text.' };
+    } catch (e) {
+      outcome = { status: 'error', message: e instanceof Error ? e.message : String(e) };
+    }
+    if (outcome.status === 'applied') {
+      if (outcome.id && Array.isArray(msg.attachments) && msg.attachments.length) await this.linkDraftAttachments(outcome.id, msg.attachments);
+      this.toast('info', 'Draft saved. The loop will groom it into a story.');
+    } else {
+      this.warnRefused('createDraft', outcome);
+    }
+    this.store.debugLog('verbose', 'draft-result', `${outcome.id ?? '-'} -> ${outcome.status}${outcome.message ? ` (${outcome.message})` : ''}`);
+    BoardPanel.current?.post({ type: 'draftResult', status: outcome.status, message: outcome.message });
+    return this.refresh();
+  }
+
+  // A fresh draft's pending attachments (t-att1 rework): pasted/dropped files are held in the
+  // webview (never auto-saved) and ride Save Draft. Stage the bytes only (no auto-append), then
+  // resolve the composer's caret-inserted `[name](loopboard-pending:<n>)` placeholders to the real
+  // staged cache paths. The draft is saved by now, so a failure here is a warning, never a refusal.
+  private async linkDraftAttachments(draftId: string, attachments: unknown[]): Promise<void> {
+    try {
+      const cfg = this.config();
+      const staged: { token: string; name: string; path: string }[] = [];
+      const removedTokens: string[] = [];
+      for (const a of attachments as { filename?: unknown; dataBase64?: unknown; token?: unknown }[]) {
+        const filename = String(a?.filename ?? '');
+        if (!filename || typeof a?.dataBase64 !== 'string') continue;
+        const result = await this.store.stageAttachment(draftId, filename, base64ToBytes(a.dataBase64), cfg.maxAttachmentSizeMB * 1024 * 1024, false);
+        if (result.status === 'error') {
+          this.toast('warning', result.message ?? 'Could not attach that file.', draftId);
+          const token = String(a?.token ?? '');
+          if (token) removedTokens.push(token);
+        } else if (result.path) staged.push({ token: String(a?.token ?? ''), name: result.path.split('/').pop() ?? filename, path: result.path });
+      }
+      const links = await this.store.resolvePendingLinks(draftId, staged, removedTokens);
+      this.warnRefused('links', links, draftId);
+    } catch (e) {
+      this.toast('warning', `The draft is saved, but its files could not be staged: ${e instanceof Error ? e.message : String(e)}`, draftId);
+    }
+  }
+
+  // The warning for a board action the store did not apply; nothing for `applied` and `noop`.
+  private warnRefused(action: BoardAction, outcome: { status: string; message?: string }, taskId?: string, tab?: string): void {
+    const text = actionRefusalToast(action, outcome.status, outcome.message, tab);
+    if (text) this.toast('warning', text, taskId);
+  }
+
   // `reqId` (t-5831) is the webview's id for this patch (`sendPatch`). Every outcome is answered
   // with it in a `patchResult`, posted before the refresh, so the board knows WHICH edit was
   // refused and can give its text back in an editor. The toast text is the pure `refusalToast`.
@@ -1897,8 +1925,9 @@ export class Controller {
     if (action === 'promote') {
       if (await this.confirmPromote(taskId)) {
         this.disarmPromote(taskId, 'left-click promote');
-        await this.store.promote(taskId, today());
-        this.toast('success', 'Promoted to Backlog', undefined, 'check');
+        const r = await this.store.promote(taskId, today());
+        if (r.status === 'applied') this.toast('success', 'Promoted to Backlog', undefined, 'check');
+        else this.warnRefused('promote', r, taskId);
       } else {
         this.store.debugLog('info', 'gate-cancelled', `promote ${taskId}`);
       }
@@ -1909,16 +1938,15 @@ export class Controller {
       if (r.status === 'applied') {
         this.toast('success', 'Accepted — archived to DONE.md', undefined, 'check');
         await this.countLoveAccept();
-      } else this.toast('warning', 'Could not accept — the task was not found on disk.');
+      } else this.warnRefused('accept', r, taskId);
     } else if (action === 'demote') {
       const r = await this.store.demote(taskId, today());
-      if (r.status === 'conflict') this.toast('warning', 'Task is no longer in Backlog — the board was refreshed.', taskId);
-      else if (r.status === 'notfound') this.toast('warning', 'That task no longer exists on disk — the board was refreshed.', taskId);
-      else this.toast('success', 'Demoted to New', undefined, 'check');
+      if (r.status === 'applied') this.toast('success', 'Demoted to New', undefined, 'check');
+      else this.warnRefused('demote', r, taskId);
     } else if (action === 'delete') {
       if (!(await this.confirmDelete(taskId, false))) { this.store.debugLog('info', 'gate-cancelled', `delete ${taskId}`); return; }
       const r = await this.store.deleteTask(taskId);
-      if (r.status === 'notfound') this.toast('warning', 'That task no longer exists on disk — the board was refreshed.', taskId);
+      this.warnRefused('delete', r, taskId);
     } else if (action === 'deleteDone') {
       if (!(await this.confirmDelete(taskId, true))) { this.store.debugLog('info', 'gate-cancelled', `deleteDone ${taskId}`); return; }
       const r = await this.store.deleteDone(taskId);
@@ -1932,9 +1960,7 @@ export class Controller {
   private async onReorder(taskId: string, phase: string, beforeId: string | null): Promise<void> {
     this.store.debugLog('info', 'reorder-request', `${taskId} before ${beforeId ?? 'end'} in ${phase}`);
     const r = await this.store.reorder(taskId, phase, beforeId);
-    const tab = phase === 'new' ? 'New' : 'Backlog';
-    if (r.status === 'conflict') this.toast('warning', `Task is no longer in ${tab} — the board was refreshed.`, taskId);
-    else if (r.status === 'notfound') this.toast('warning', 'That task no longer exists on disk — the board was refreshed.', taskId);
+    this.warnRefused('reorder', r, taskId, phase === 'new' ? 'New' : 'Backlog');
     return this.refresh();
   }
 
@@ -2008,6 +2034,10 @@ export class Controller {
       } else if (r.status === 'notfound') {
         this.autoPromoteArms.delete(taskId);
         this.store.debugLog('info', 'auto-promote-drop', `${taskId} — no longer on disk`);
+      } else if (r.message) {
+        const arm = this.autoPromoteArms.get(taskId);
+        if (arm) this.autoPromoteArms.set(taskId, { ...arm, fingerprint: null });
+        this.store.debugLog('info', 'auto-promote-refused', `${taskId}: the index write was refused, ${r.message} Nothing was written; arm kept`);
       } else {
         const arm = this.autoPromoteArms.get(taskId);
         if (arm) this.autoPromoteArms.set(taskId, { ...arm, fingerprint: null });

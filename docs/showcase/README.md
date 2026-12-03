@@ -116,10 +116,12 @@ Click **New Story**, write it like you'd brief a colleague, and pick who **groom
 - **Problem** - why the task exists.
 - **Description** - the groomed story.
 - **Goals** - verifiable outcomes; review judges the delivery against them.
+- **Approach** - how to build it, for the implementer (optional).
 - **Questions** - decisions that are yours, often with one-click suggested answers.
 
-Paste, drop or **＋ Attach** screenshots; they're saved under `.loopboard/cache/` and linked from
-the story.
+The groomed story is read-only on the board: change it with feedback or in the file. Paste, drop
+or **＋ Attach** screenshots; they're saved under `.loopboard/cache/`. A file dropped on a groomed
+story becomes feedback: it opens the card's feedback composer with the link, saved on **Save**.
 
 </details>
 
@@ -315,14 +317,21 @@ all state lives in `.loopboard/`.
   LOOP.md          workflow rules + the loop instructions, re-read every pass
   tasks/<id>.md    per task: meta, problem, description, goals, worklog, delivered
   cache/<id>/      attached images (created on the first attach)
+  backup/          copies of TODO.md, kept by LoopBoard (created on the first copy)
   debug.log        trace, only while loopBoard.debug is on (capped at 10 MB)
 ```
 
 - **Field-level, atomic saves.** Every save re-reads the file, patches one field and writes the
   whole file back (temp file + rename). On approval the index entry moves to `DONE.md`; the task
   file stays in `tasks/`.
-- **Images.** Drop, paste or **＋ Attach** them on a card, an answer or the New Story composer.
-  They're stored under `.loopboard/cache/<id>/`, linked from the task, and deleted on approval.
+- **Images.** Drop, paste or **＋ Attach** them on a draft, an answer, a feedback item or the New
+  Story composer; one dropped on a groomed story becomes feedback. They're stored under
+  `.loopboard/cache/<id>/`, linked from the task, and deleted on approval.
+- **Copies of the index.** LoopBoard keeps the versions of `TODO.md` of the last 7 days in
+  `.loopboard/backup/` (`loopBoard.backup.days`; the 20 newest always stay, plus up to 5 from before
+  entries went missing), refuses a board write that would lose entries, and warns when entries
+  vanish. The directory ignores itself for git (its own `.gitignore`), and
+  restoring a copy is up to you.
 - **Gitignore it (recommended).** LoopBoard never edits your `.gitignore`, so add `.loopboard/`
   yourself: `debug.log` records values verbatim and attached images land in `cache/`.
 

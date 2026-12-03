@@ -377,9 +377,11 @@ export interface TaskDetail {
   // Groomer-owned bookends around the story (t-2191): `problem` is why the task exists (short and
   // factual), `goals` is what "done" means (a bullet list the reviewer judges `delivered` against).
   // Both free markdown like `description`, both optional — existing task files simply have neither.
+  // `approach` (t-24da) is the groomer's implementation guide: Goals bind, Approach advises.
   problem?: string;
   description?: string;
   goals?: string;
+  approach?: string;
   delivered?: string;
   unknownLines: string[]; // preserved verbatim, flagged in UI
   raw: string;
@@ -397,9 +399,9 @@ export interface IndexDoc {
   entries: IndexEntry[];
 }
 
-// DONE.md entries, each carrying its task file's problem/description/goals/delivered for the
-// Done-tab card expansion (t-628b, t-2191) — everything else about a done task stays index-only.
-export type DoneEntry = IndexEntry & Pick<TaskDetail, 'problem' | 'description' | 'goals' | 'delivered' | 'tags'>;
+// DONE.md entries, each carrying its task file's story sections and delivered for the Done-tab card
+// expansion (t-628b, t-2191, t-24da); everything else about a done task stays index-only.
+export type DoneEntry = IndexEntry & Pick<TaskDetail, 'problem' | 'description' | 'goals' | 'approach' | 'delivered' | 'tags'>;
 
 export interface Board {
   preamble: string; // index preamble (round-tripped verbatim)

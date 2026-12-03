@@ -323,6 +323,8 @@ test('detail changes are named per section, and Meta per field', () => {
     describeChanges(before, { ...before, problem: 'why', description: 'new', goals: '- done when' }),
     ['problem edited', 'description edited', 'goals edited'],
   );
+  // t-24da: the Approach is a fourth groomer-owned section, named on its own like the others.
+  assert.deepStrictEqual(describeChanges(before, { ...before, approach: 'copy the goals pattern' }), ['approach edited']);
   assert.deepStrictEqual(describeChanges(before, { ...before, delivered: 'shipped' }), ['delivered edited']);
   assert.deepStrictEqual(
     describeChanges(before, { ...before, worklog: ['2026-09-01', '2026-09-02'] }),

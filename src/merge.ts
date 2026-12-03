@@ -352,3 +352,41 @@ export function refusalToast(status: string, field: string): string | undefined 
       return undefined;
   }
 }
+
+// A board action the store did not apply (t-24da part 9): the composer's draft, the gates, a
+// reorder, an attachment and a fresh draft's attachment links. `reason` is the store's `message`
+// (a refused index write says why); `tab` names the reorder's tab. `undefined` = nothing to warn.
+export type BoardAction = 'createDraft' | 'promote' | 'accept' | 'demote' | 'delete' | 'reorder' | 'attach' | 'detach' | 'links';
+
+const ACTION_HEAD: Record<BoardAction, string> = {
+  createDraft: 'Draft not saved.',
+  promote: 'Could not promote the task.',
+  accept: 'Could not accept the task.',
+  demote: 'Could not demote the task.',
+  delete: 'Could not delete the task.',
+  reorder: 'Could not move the task.',
+  attach: 'Could not attach that file.',
+  detach: 'Could not delete that attachment.',
+  links: 'The files are staged but not linked in the draft.',
+};
+
+export function actionRefusalToast(action: BoardAction, status: string, reason?: string, tab?: string): string | undefined {
+  if (status === 'applied' || status === 'noop') return undefined;
+  const head = ACTION_HEAD[action] ?? 'The board action was not applied.';
+  const kept = action === 'createDraft' ? ' Your text is still in the composer.' : '';
+  switch (status) {
+    case 'conflict':
+      if (reason) return `${head} ${reason} Nothing was written to TODO.md.${kept}`;
+      if (action === 'demote') return 'Task is no longer in Backlog. The board was refreshed.';
+      if (action === 'reorder') return `Task is no longer in ${tab || 'its tab'}. The board was refreshed.`;
+      return `${head} The file changed on disk. The board was refreshed.${kept}`;
+    case 'notfound':
+      return `That task no longer exists on disk. The board was refreshed.${kept}`;
+    case 'error':
+      // An attach or detach message already says what failed; today's toast shows it alone.
+      if (!reason) return head + kept;
+      return (action === 'attach' || action === 'detach' ? reason : `${head} ${reason}`) + kept;
+    default:
+      return `${head} The board was refreshed.${kept}`;
+  }
+}

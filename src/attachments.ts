@@ -33,6 +33,16 @@ export function stripAttachmentLink(text: string, path: string): string {
   return stripped === text ? text : stripped.replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+// Where a staged attachment goes (t-24da): a field-scoped stage hands the link to the open field
+// (`'field'`), an unscoped one on a DRAFT appends it to the draft text (`'draft-title'`). An
+// unscoped stage for a groomed task is refused before any byte is written: the board never
+// writes into a groomed Description, and only a stale webview can still send one.
+export type AttachRoute = 'field' | 'draft-title' | 'refuse';
+export function attachRoute(isDraft: boolean, fieldScoped: boolean): AttachRoute {
+  if (fieldScoped) return 'field';
+  return isDraft ? 'draft-title' : 'refuse';
+}
+
 // Which attachments of a removed text may be deleted from the cache: every path it links that no
 // remaining text of the same task still mentions (title, story sections, other feedback items,
 // answers — the caller passes them). A plain substring check, deliberately conservative: any

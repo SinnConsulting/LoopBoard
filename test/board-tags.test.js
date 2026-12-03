@@ -66,6 +66,12 @@ test('the existing tokens and an empty query are unchanged', () => {
   assert.match(code(source), /function matchesQuery\(t\) \{ return taskMatches\(t, effectiveQuery\(\)\); \}/);
 });
 
+test('in-tab search matches text only the Approach section holds (t-24da)', () => {
+  const t = T({ title: 'Story', problem: 'p', description: 'd', goals: 'g', approach: 'Copy the renderDone pattern' });
+  assert.equal(taskMatches(t, 'renderdone pattern'), true);
+  assert.equal(taskMatches(T({ title: 'Story' }), 'renderdone pattern'), false);
+});
+
 test('the webview name rule agrees with the host normalizeTag', () => {
   for (const s of ['bug', '  Bug ', 'Two  Words', 'a,b', 'a:b', '--x--', '', '   ', 'UI/UX', 'ÄÖ Ü']) {
     assert.equal(normTag(s), normalizeTag(s), JSON.stringify(s));

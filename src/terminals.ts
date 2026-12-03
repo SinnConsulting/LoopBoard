@@ -37,6 +37,10 @@ export class TerminalManager {
   // real visibility, so it needs no knowledge of whether the panel is currently shown (VS Code
   // offers no panel-visibility API, and hiding the panel never clears `activeTerminal`) (t-9c3f).
   private revealedLoop: LoopId | undefined;
+  // The `--name` of each loop's last spawn, so the context reader measures only that session
+  // (t-24da, reverses t-x1t1's "never remembered"): another spawn's session of the same slot can
+  // outlive its terminal for days. Session-only, like the terminals.
+  private spawnNames = new Map<LoopId, string>();
 
   constructor(
     private getCwd: () => vscode.Uri,
@@ -146,12 +150,13 @@ export class TerminalManager {
     this.revealedLoop = loop;
     // `--name loopboard-<project>-<loop>-<suffix>` is what lets the context indicator (t-2b89) find THIS
     // loop's session file among all live claude processes (they all share the workspace cwd). The
-    // suffix is fresh per spawn (t-x1t1) and deliberately NOT remembered: the `--name` registry is
-    // global to `~/.claude/sessions/`, so without it a second VSCode window on a different folder,
-    // or a recycle respawning before the old process let go, would take the bare name first and
-    // this session would be renamed `nameSource: "collision"` for its whole life, hiding the bar.
-    // `matchesSlot` reads the bare `loopboard-<project>-<loop>` as a prefix, so the reader needs nothing more.
+    // suffix is fresh per spawn (t-x1t1): the `--name` registry is global to `~/.claude/sessions/`,
+    // so without it a second VSCode window on a different folder, or a recycle respawning before
+    // the old process let go, would take the bare name first and this session would be renamed
+    // `nameSource: "collision"` for its whole life, hiding the bar. The name is remembered
+    // (`spawnName`) so the reader can tell this spawn's file from another spawn's of the same slot.
     const name = spawnSessionName(loop, this.getProject(), sessionSuffix(Math.random()));
+    this.spawnNames.set(loop, name);
     const base = buildClaudeBase(cfg.permissionMode, modelString, name, cfg.orchestrator.effort);
     const d = cfg.defaults;
     const models = cfg.models.map((m) => `${m.id}${isNarrowed(m) ? ` ${m.minEffort}-${m.maxEffort}` : ''}`);
@@ -179,6 +184,11 @@ export class TerminalManager {
       vscode.window.showWarningMessage('LoopBoard: no loop instructions found in .loopboard/LOOP.md Automation section, so claude was started without a loop.');
     }
     this.changeEmitter.fire();
+  }
+
+  // Undefined for a loop terminal this instance never spawned (one revived across a reload).
+  spawnName(loop: LoopId): string | undefined {
+    return this.spawnNames.get(loop);
   }
 
   // `note` is appended to the log detail. Only the manual ■/♻ handlers pass one (what the stop
