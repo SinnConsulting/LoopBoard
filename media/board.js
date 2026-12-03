@@ -141,6 +141,9 @@
   // Deliberately NOT persisted via saveState: base64 image payloads can exceed the webview
   // state budget; pending images live only as long as the webview does.
   let composerAttachments = [];
+  // A draft is with the host until its `draftResult` (t-24da part 9). Never in saveState: a webview
+  // reloaded meanwhile shows the composer with its text, editable.
+  let composerSaving = false;
   const ui = {}; // per-task UI state, keyed by task id
   // Collapse state, scoped PER PHASE TAB (t-7679): `collapsedDefault[phaseKey]` covers that tab's
   // cards with no explicit entry (so collapse-all/expand-all applies to future cards in that tab
@@ -1077,6 +1080,8 @@
       h('span', { class: 'muted-11' }, label), sel);
   }
 
+  function closeComposer() { composerOpen = false; composerSaving = false; composerText = ''; resetComposerRouting(); composerAttachments = []; phase = 'new'; resetSearch(); saveState(); render(); }
+
   function renderComposer() {
     const area = h('textarea', {
       class: 'composer-area', rows: '10',
@@ -1084,6 +1089,7 @@
       oninput: (e) => { composerText = e.target.value; saveBtn.disabled = composerText.trim().length === 0; saveState(); },
     });
     area.value = composerText;
+    area.readOnly = composerSaving;
     // Groomer + worker model selectors ('' = default model), mirroring the card selects.
     const modelSelect = (label, value, defOpt, onchange, isGroomer) => {
       const sel = h('select', { class: 'model-select', 'aria-label': label });
@@ -1097,15 +1103,14 @@
       return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
         h('span', { class: 'muted-11' }, label), sel);
     };
-    const closeComposer = () => { composerOpen = false; composerText = ''; resetComposerRouting(); composerAttachments = []; phase = 'new'; resetSearch(); saveState(); render(); };
     // Committing on pointerdown (not click) beats a mid-gesture board refresh that tears the button
     // down via render()'s `root.textContent = ''` — waiting for `click` risks it being swallowed
     // when the composer textarea is unfocused (see t-d3dd). Routed through the shared
-    // makeGateButton double-fire guard (t-2238) — previously unguarded and latent (masked only
-    // because closeComposer() tears the button out of the DOM before the trailing click lands).
+    // makeGateButton double-fire guard (t-2238). The composer stays open, marked as saving, until
+    // the host's `draftResult` (t-24da part 9); a second commit meanwhile posts nothing.
     const commitDraft = () => {
       const t = composerText.trim();
-      if (!t) return;
+      if (!t || composerSaving) return;
       if (composerAttachments.length) {
         post({
           type: 'createDraftWithAttach', text: t, ...composerRouting(),
@@ -1114,10 +1119,12 @@
       } else {
         post({ type: 'createDraft', text: t, ...composerRouting() });
       }
-      closeComposer();
+      composerSaving = true;
+      saveBtn.disabled = true;
+      area.readOnly = true;
     };
     const saveBtn = makeGateButton({
-      class: 'btn-primary', type: 'button', disabled: composerText.trim().length === 0, style: { width: 'auto', padding: '8px 16px' },
+      class: 'btn-primary', type: 'button', disabled: composerSaving || composerText.trim().length === 0, style: { width: 'auto', padding: '8px 16px' },
     }, commitDraft, 'Save Draft');
     // t-att1 rework: pasting/dropping an image no longer auto-saves the draft (that ended the
     // typing flow mid-thought). The image is held in memory, `[filename](loopboard-pending:<n>)`
@@ -1126,6 +1133,7 @@
     // (no id/path exists before the draft is saved). The list below the textarea carries a
     // remove × per pending image, which also strips its placeholder from the text.
     const addPendingAttachment = (file) => {
+      if (composerSaving) return; // it would not ride the draft already posted
       // Enforce the size cap at attach time, matching every existing-card surface (t-5f50):
       // the composer round-trips bytes to the host only on Save Draft, so without this check an
       // oversized file was silently accepted into the draft and only rejected — with a dangling
@@ -1201,7 +1209,7 @@
       pendingEl,
       h('div', { class: 'composer-actions' },
         saveBtn,
-        h('button', { class: 'btn-secondary', type: 'button', onclick: () => { composerOpen = false; composerText = ''; resetComposerRouting(); composerAttachments = []; saveState(); render(); } }, 'Cancel'),
+        h('button', { class: 'btn-secondary', type: 'button', onclick: () => { composerOpen = false; composerSaving = false; composerText = ''; resetComposerRouting(); composerAttachments = []; saveState(); render(); } }, 'Cancel'),
         attachBtn,
         modelSelect('Groom with', composerGroomer, groomerDefaultOpt(), (v) => { composerGroomer = v; saveState(); }, true),
         plainComposerSelect('Groom effort', composerGroomerEffort, effortDefaultOpt(board && board.defaultGroomerEffort), EFFORT_VALUES, (v) => { composerGroomerEffort = v; saveState(); }),
@@ -3033,6 +3041,14 @@
         refusedPatches.push(patch);
         forceNextBoard = true;
       }
+    } else if (msg.type === 'draftResult') {
+      // The host's answer to Save Draft, posted before the refresh. Only `applied` closes the
+      // composer; any other status leaves text, routing picks and pending attachments as they were
+      // (the host shows the warning).
+      if (!composerSaving) return;
+      composerSaving = false;
+      if (msg.status === 'applied') closeComposer();
+      else { composerNeedsFocus = true; render(); }
     } else if (msg.type === 'reveal') {
       if (typeof msg.tag === 'string') openTagOverview(msg.tag);
       else revealTask(msg.taskId, msg.phase, msg.composer, msg.search);
@@ -3095,6 +3111,7 @@
       phase = targetPhase || 'new';
       overviewSelected = false;
       composerOpen = true;
+      composerSaving = false;
       composerText = '';
       resetComposerRouting();
       composerAttachments = [];
