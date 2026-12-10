@@ -1270,7 +1270,7 @@
           onclick: () => toggleCollapse(t.id),
         }, icon(SVG.chevron)),
         icon(SVG.robot, 'muted head-icon'),
-        h('div', { style: { flex: '1' } },
+        h('div', { class: 'draft-head-main', style: { flex: '1' } },
           h('div', { class: 'draft-head-row', style: { display: 'flex', alignItems: 'center', gap: '8px' } },
             h('span', { class: 'draft-badge' }, 'Draft'),
             idChip(t.id),

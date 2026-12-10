@@ -376,9 +376,10 @@ textarea { resize: vertical; }
   border-radius: 4px; padding: 1px 6px;
 }
 .draft-head-row { margin-bottom: 8px; min-height: 24px; }
+.draft-head-main { min-width: 0; }
 .draft-headline { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .draft-text { font-size: 13px; line-height: 1.6; text-align: left; color: var(--vscode-foreground, #cccccc); }
-.draft-text-btn { display: block; width: 100%; background: none; border: none; padding: 0; cursor: text; font-family: inherit; }
+.draft-text-btn { display: block; width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; background: none; border: none; padding: 0; cursor: text; font-family: inherit; }
 .draft-text-btn:hover { color: var(--vscode-foreground, #cccccc); }
 .draft-text-btn:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px; }
 .muted { color: var(--vscode-descriptionForeground, #9d9d9d); }

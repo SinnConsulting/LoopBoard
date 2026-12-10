@@ -89,3 +89,11 @@ test('the host reads the Title and still answers draftResult', () => {
   assert.match(fn, /canonicalLine\(String\(msg\.title \?\? ''\)\)/);
   assert.match(fn, /createDraft\(text, today\(\), this\.draftRouting\(msg\), title\)/);
 });
+
+test('a long draft title cannot widen the card: the head column and body title are width-bounded', () => {
+  const css = fs.readFileSync(path.join(root, 'media', 'board.css'), 'utf8');
+  assert.match(css, /\.draft-head-main \{ min-width: 0; \}/);
+  assert.match(css, /\.draft-headline \{[^}]*min-width: 0;[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
+  assert.match(css, /\.draft-text-btn \{[^}]*min-width: 0;[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/);
+  assert.match(board, /class: 'draft-head-main'/);
+});

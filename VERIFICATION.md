@@ -2180,3 +2180,8 @@ and likewise cannot be verified headless.
     - A worker that finds a story not groomed enough returns a re-groom request: ONE `question:`
       with a blank `answer:` and two suggestions, no effort or model question, no groomer started
       before the human answered. A groomed title is at most 96 characters.
+84. **Long draft title stays inside the card (t-9ddd): UNTESTED in the F5 host (headless session).**
+    - A draft whose index title is very long (a legacy untitled draft) keeps the card within the
+      board width: the head-row headline is one line clipped with an ellipsis (full text in its
+      tooltip), the body title text wraps inside the card, and the description and selects do not
+      stretch past the right edge.
