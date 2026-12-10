@@ -123,6 +123,7 @@
   // Composer draft is persisted in vscode state (same blob as `phase`) so it survives the webview
   // being hidden/recreated on tab/window switch (retainContextWhenHidden is false) — see t-ntx1.
   let composerOpen = !!saved.composerOpen;
+  let composerTitle = saved.composerTitle || '';
   let composerText = saved.composerText || '';
   let composerGroomer = saved.composerGroomer || ''; // '' = default model
   let composerModel = saved.composerModel || '';     // '' = default model
@@ -268,7 +269,7 @@
     return ui[id];
   }
   function saveState() {
-    vscode.setState({ phase, overviewTag, overviewSelected, lastTag, tagGroups, collapsedDefault, collapsed, appliedCardsCollapsed, sections, composerOpen, composerText, composerGroomer, composerModel, composerGroomerEffort, composerEffort, composerReviewer, composerReviewerEffort, userQuery, viewQuery, heldAnswers, rescuedAnswers, rescuedFeedback });
+    vscode.setState({ phase, overviewTag, overviewSelected, lastTag, tagGroups, collapsedDefault, collapsed, appliedCardsCollapsed, sections, composerOpen, composerTitle, composerText, composerGroomer, composerModel, composerGroomerEffort, composerEffort, composerReviewer, composerReviewerEffort, userQuery, viewQuery, heldAnswers, rescuedAnswers, rescuedFeedback });
   }
 
   // ---- single-line index values (t-c4d1) ----
@@ -1064,6 +1065,8 @@
   function composerRouting() {
     return { groomer: composerGroomer, groomerEffort: composerGroomerEffort, model: composerModel, effort: composerEffort, reviewer: composerReviewer, reviewerEffort: composerReviewerEffort };
   }
+  const TITLE_MAX_LENGTH = 96;
+  function composerHasContent() { return composerTitle.trim().length > 0 || composerText.trim().length > 0; }
   function resetComposerRouting() {
     composerGroomer = ''; composerModel = ''; composerGroomerEffort = ''; composerEffort = ''; composerReviewer = ''; composerReviewerEffort = '';
   }
@@ -1080,16 +1083,23 @@
       h('span', { class: 'muted-11' }, label), sel);
   }
 
-  function closeComposer() { composerOpen = false; composerSaving = false; composerText = ''; resetComposerRouting(); composerAttachments = []; phase = 'new'; resetSearch(); saveState(); render(); }
+  function closeComposer() { composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting(); composerAttachments = []; phase = 'new'; resetSearch(); saveState(); render(); }
 
   function renderComposer() {
     const area = h('textarea', {
       class: 'composer-area', rows: '10',
       placeholder: 'Describe the story in your own words — goal, context, anything you know. An agent will structure it into title, description and tasks.',
-      oninput: (e) => { composerText = e.target.value; saveBtn.disabled = composerText.trim().length === 0; saveState(); },
+      oninput: (e) => { composerText = e.target.value; saveBtn.disabled = !composerHasContent(); saveState(); },
     });
     area.value = composerText;
     area.readOnly = composerSaving;
+    const titleInput = h('input', {
+      class: 'composer-area composer-title', type: 'text', maxlength: String(TITLE_MAX_LENGTH), 'aria-label': 'Title',
+      placeholder: 'Title (optional): a short headline for the draft card',
+      oninput: (e) => { composerTitle = e.target.value; saveBtn.disabled = !composerHasContent(); saveState(); },
+    });
+    titleInput.value = composerTitle;
+    titleInput.readOnly = composerSaving;
     // Groomer + worker model selectors ('' = default model), mirroring the card selects.
     const modelSelect = (label, value, defOpt, onchange, isGroomer) => {
       const sel = h('select', { class: 'model-select', 'aria-label': label });
@@ -1110,21 +1120,23 @@
     // the host's `draftResult` (t-24da part 9); a second commit meanwhile posts nothing.
     const commitDraft = () => {
       const t = composerText.trim();
-      if (!t || composerSaving) return;
+      const title = canonAnswer(composerTitle);
+      if (!composerHasContent() || composerSaving) return;
       if (composerAttachments.length) {
         post({
-          type: 'createDraftWithAttach', text: t, ...composerRouting(),
+          type: 'createDraftWithAttach', title, text: t, ...composerRouting(),
           attachments: composerAttachments.map((a) => ({ token: a.token, filename: a.filename, dataBase64: a.dataBase64 })),
         });
       } else {
-        post({ type: 'createDraft', text: t, ...composerRouting() });
+        post({ type: 'createDraft', title, text: t, ...composerRouting() });
       }
       composerSaving = true;
       saveBtn.disabled = true;
       area.readOnly = true;
+      titleInput.readOnly = true;
     };
     const saveBtn = makeGateButton({
-      class: 'btn-primary', type: 'button', disabled: composerSaving || composerText.trim().length === 0, style: { width: 'auto', padding: '8px 16px' },
+      class: 'btn-primary', type: 'button', disabled: composerSaving || !composerHasContent(), style: { width: 'auto', padding: '8px 16px' },
     }, commitDraft, 'Save Draft');
     // t-att1 rework: pasting/dropping an image no longer auto-saves the draft (that ended the
     // typing flow mid-thought). The image is held in memory, `[filename](loopboard-pending:<n>)`
@@ -1205,11 +1217,12 @@
     return h('div', {},
       h('div', { class: 'composer-header' }, 'New story'),
       h('div', { class: 'pane-explainer' }, 'Describe the story in your own words — an agent structures it for you.'),
+      titleInput,
       area,
       pendingEl,
       h('div', { class: 'composer-actions' },
         saveBtn,
-        h('button', { class: 'btn-secondary', type: 'button', onclick: () => { composerOpen = false; composerSaving = false; composerText = ''; resetComposerRouting(); composerAttachments = []; saveState(); render(); } }, 'Cancel'),
+        h('button', { class: 'btn-secondary', type: 'button', onclick: () => { composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting(); composerAttachments = []; saveState(); render(); } }, 'Cancel'),
         attachBtn,
         modelSelect('Groom with', composerGroomer, groomerDefaultOpt(), (v) => { composerGroomer = v; saveState(); }, true),
         plainComposerSelect('Groom effort', composerGroomerEffort, effortDefaultOpt(board && board.defaultGroomerEffort), EFFORT_VALUES, (v) => { composerGroomerEffort = v; saveState(); }),
@@ -1534,6 +1547,12 @@
     return url.length > 28 ? url.slice(0, 26) + '…' : url;
   }
 
+  function draftHeadline(t) {
+    const raw = String(t.title || '').replace(/^DRAFT:\s*/, '');
+    const paths = extractAttachments(raw, t.id).map((a) => a.path);
+    return (paths.length ? stripAttachmentLinks(raw, paths) : raw).replace(/\s+/g, ' ').trim();
+  }
+
   function renderDraft(t) {
     const u = getUi(t.id);
     const isCollapsedCard = isCollapsed(t.id);
@@ -1649,9 +1668,9 @@
             h('span', { class: 'draft-badge' }, 'Draft'),
             idChip(t.id),
             holdBadge(t),
-            h('span', { class: 'muted-11' }, t.groomer === GROOMER_HOLD
-              ? 'on hold — pick a groomer to have the loop structure this into a story'
-              : 'the loop will structure this into a story')),
+            h('span', { class: 'muted-11 draft-headline', title: draftHeadline(t) || undefined }, draftHeadline(t) || (t.groomer === GROOMER_HOLD
+              ? 'on hold: pick a groomer to have the loop structure this into a story'
+              : 'the loop will structure this into a story'))),
           // Tags (t-0b10): the same chips an ordinary card carries, shown collapsed too.
           h('div', { class: 'chips draft-tags' }, tagNodes(t, true)),
           // Selects sit directly under the badge row, above the draft text (t-720f) — the same
@@ -1664,7 +1683,10 @@
             groomEffortSelect(t),
             h('span', { class: 'muted-11' }, 'Work with'),
             workSel,
-            workEffortSelect(t)),
+            workEffortSelect(t),
+            h('span', { class: 'muted-11' }, 'Review with'),
+            reviewSelect(t),
+            reviewEffortSelect(t)),
           isCollapsedCard ? null : textEl,
           isCollapsedCard ? null : descEl,
           isCollapsedCard ? null : attachEl,
@@ -2119,7 +2141,7 @@
     }
     workSel.addEventListener('change', (e) => commitSelect(t, 'model', normModelValue(e.target.value, workDefOpt)));
     let groomSel = null;
-    if (t.phase === 'new') {
+    if (t.phase === 'new' || t.phase === 'feedback') {
       const groomDefOpt = groomerDefaultOpt();
       const groomVal = groomerSelectValue(t.groomer, groomDefOpt);
       groomSel = h('select', { class: 'model-select', 'aria-label': 'Groom with', 'data-field': 'groomer' });
@@ -2276,7 +2298,7 @@
   // "On hold" badge (t-65a2): a New/DRAFT task with `groomer: none` belongs to no loop and is
   // never groomed, so the state has to be visible without opening the Groom-with select.
   function holdBadge(t) {
-    if (t.groomer !== GROOMER_HOLD || (t.phase !== 'new' && !t.isDraft)) return null;
+    if (t.groomer !== GROOMER_HOLD || (t.phase !== 'new' && t.phase !== 'feedback' && !t.isDraft)) return null;
     const el = h('span', { class: 'qa-pending' }, 'on hold — not groomed');
     el.title = 'No groomer: loops skip this story entirely. Pick a groomer to take it off hold.';
     return el;
@@ -2298,7 +2320,7 @@
       total,
       waiting: answered < total,
       // t-6936: a New story whose questions are all answered but still present owes a re-groom.
-      regroomPending: phase === 'new' && total > 0 && answered === total,
+      regroomPending: (phase === 'new' || phase === 'feedback') && total > 0 && answered === total,
       label: answered + ' / ' + total + ' answered',
     };
   }
@@ -2316,12 +2338,12 @@
   function questionWaitTip(t) {
     return t.phase === 'new'
       ? 'The groomer waits until every question is answered — answers are held on the board and written to the index only when all ' + t.questions.length + ' are filled.'
-      : 'The worker resumes only when every question is answered — answers are held on the board until then.';
+      : 'The groomer folds the answers into the story once every question is answered, then the task returns to Backlog. Answers are held on the board until then.';
   }
   // Question-status chip (t-4b75): on every card that renders the questions panel with at least
   // one question (Feedback, New), collapsed or expanded. Amber `.qa-pending` while anything is
   // owed (blank answers, or a New re-groom), a neutral `.chip` on a fully answered Feedback card —
-  // the worker resumes and nothing is owed. `data-qchip` is the hook updateHead refreshes in place.
+  // the groomer owes a fold. `data-qchip` is the hook updateHead refreshes in place.
   function questionChip(t) {
     if (t.isDraft || !t.questions || !t.questions.length) return null;
     if (t.phase !== 'feedback' && t.phase !== 'new') return null;
@@ -2475,8 +2497,8 @@
     // the story is not actually ready to promote, even though the meter is full and the count
     // reads "N / N answered". The badge sits BESIDE the count rather than replacing it (the count
     // stays useful) and is driven from updateHead(), which re-runs as each row is saved, so
-    // answering the last question flips it immediately with no board refresh. Feedback cards never
-    // show it — a fully-answered Feedback card means the worker resumes, which is correct.
+    // answering the last question flips it immediately with no board refresh. Feedback cards show it too:
+    // a fully answered one owes a fold.
     const pendingEl = h('span', { class: 'qa-pending' }, 're-groom pending');
     pendingEl.title = REGROOM_TIP;
     const WAIT_TIP = questionWaitTip(t);
@@ -2582,7 +2604,7 @@
       const editor = h('div', { class: 'qa-editor' });
       const ta = h('textarea', { class: 'field qa-input', 'data-field': 'answer', 'data-qindex': String(i), rows: '2', placeholder: isNew
         ? 'Type your answer — it guides how this story is groomed and executed.'
-        : 'Type your answer — the worker resumes when every question is answered.' });
+        : 'Type your answer. The groomer folds the answers into the story once all are answered, then the task returns to Backlog.' });
       ta.value = u.answerDrafts[i] != null ? u.answerDrafts[i] : answerAt(i);
       autoGrow(ta);
       // "use on question N" of a rescued answer (t-5831) asks for this row's focus once.
@@ -3112,6 +3134,7 @@
       overviewSelected = false;
       composerOpen = true;
       composerSaving = false;
+      composerTitle = '';
       composerText = '';
       resetComposerRouting();
       composerAttachments = [];

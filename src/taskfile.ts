@@ -72,6 +72,19 @@ export function draftDescription(text: string): string | undefined {
   return lines.length > 1 ? lines.join('\n') : undefined;
 }
 
+export function draftIndexParts(title: string, text: string): { indexTitle: string; description: string | undefined } {
+  const t = String(title ?? '').trim().replace(/\s+/g, ' ');
+  if (!t) return { indexTitle: 'DRAFT: ' + text.trim().replace(/\s+/g, ' '), description: draftDescription(text) };
+  const lines = trimBlankEdges(
+    String(text)
+      .replace(/\r\n?/g, '\n')
+      .replace(/[ \t]*\[[^\]\n]*\]\(loopboard-pending:[^)\s]*\)/g, '')
+      .replace(/[ \t]*\[[^\]\n]*\]\(\.loopboard\/cache\/[^)\s]*\)/g, '')
+      .split('\n'),
+  );
+  return { indexTitle: 'DRAFT: ' + t, description: lines.length ? lines.join('\n') : undefined };
+}
+
 export function parseTaskFile(text: string): TaskDetail {
   const detail = emptyDetail(text);
   const lines = text.split('\n');

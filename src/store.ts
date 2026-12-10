@@ -10,7 +10,7 @@ import * as vscode from 'vscode';
 import { Board, DoneEntry, IndexEntry, Task, TaskDetail } from './model';
 import { parseTodo, parseDone, EDITABLE_PHASES } from './parser';
 import { serializeTodo, serializeDone } from './writer';
-import { parseTaskFile, serializeTaskFile, draftDescription } from './taskfile';
+import { parseTaskFile, serializeTaskFile, draftIndexParts } from './taskfile';
 import { FieldPatch, applyPatch, applyDetailPatch, patchTarget, normalizeModel, normalizeGroomer, normalizeReviewer, normalizeEffort } from './merge';
 import { promoteIndex, promoteIndexIfReady, promoteDetail, demoteIndex, demoteDetail, acceptDetail, acceptDoneEntry, moveEntry, MoveOutcome } from './gates';
 import { isEmptyOrMissing, planSync, SyncPlan } from './sync';
@@ -974,13 +974,14 @@ export class Store {
     });
   }
 
-  async createDraft(text: string, today: string, routing?: DraftRouting): Promise<DraftOutcome> {
+  async createDraft(text: string, today: string, routing?: DraftRouting, title = ''): Promise<DraftOutcome> {
     return this.writeLock.run(async () => {
+      const parts = draftIndexParts(title, text);
       const indexText = await this.readFile(this.todoUri);
       const doc = parseTodo(indexText ?? '');
       const draft: IndexEntry = {
         id: '',
-        title: 'DRAFT: ' + text.trim().replace(/\s+/g, ' '),
+        title: parts.indexTitle,
         phase: 'new',
         checked: false,
         isDraft: true,
@@ -1009,14 +1010,14 @@ export class Store {
       // Composer copy (t-c4d1): the title above is flattened to one line, so a multi-line composer
       // text also lands verbatim in ## Description (placeholders and cache links stripped — the
       // links stay in the title), where its lists and paragraphs survive.
-      skeleton.description = draftDescription(text);
+      skeleton.description = parts.description;
       await this.atomicWrite(this.taskUri(draft.id), serializeTaskFile(skeleton, draft.title, draft.id));
       this.debugLog('info', 'createDraft', `${draft.id} = ${draft.title}`);
       this.debugLog('verbose', 'createDraft-routing', `${draft.id} -> groomer ${draft.groomer ?? '-'}/${draft.groomerEffort ?? '-'}, ` +
         `worker ${draft.model ?? '-'}/${draft.effort ?? '-'}, reviewer ${draft.reviewer ?? '-'}/${draft.reviewerEffort ?? '-'}`);
       this.debugLog('verbose', 'createDraft-description', skeleton.description === undefined
-        ? `${draft.id} -> no copy (one line or nothing left once links are stripped)`
-        : `${draft.id} -> copied ${skeleton.description.split('\n').length} line(s) into ## Description`);
+        ? `${draft.id} -> ${title.trim() ? 'titled, ' : ''}no copy (one line or nothing left once links are stripped)`
+        : `${draft.id} -> ${title.trim() ? 'titled, ' : ''}copied ${skeleton.description.split('\n').length} line(s) into ## Description`);
       return { status: 'applied', id: draft.id };
     });
   }

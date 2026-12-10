@@ -49,11 +49,12 @@ test('the routing selects commit through commitSelect with the patch field as da
   assert.match(board, /routingSelect\(t, 'reviewer', 'Review with'/);
 });
 
-test('the draft card shows both effort selects but no Review with; full cards show Review with', () => {
+test('the draft card shows both effort selects and Review with; full cards show Review with', () => {
   const draft = block(board, 'function renderDraft(');
   assert.match(draft, /groomEffortSelect\(t\)/);
   assert.match(draft, /workEffortSelect\(t\)/);
-  assert.ok(!draft.includes('reviewSelect('), 'Review with is for non-draft cards and the composer');
+  assert.match(draft, /reviewSelect\(t\)/);
+  assert.match(draft, /reviewEffortSelect\(t\)/);
   const selects = board.slice(board.indexOf("const selectsRow = h('div', { class: 'card-selects'"));
   const row = selects.slice(0, selects.indexOf(');') + 2);
   assert.match(row, /groomSel \? groomEffortSelect\(t\) : null/, 'groom effort only where Groom with shows (New)');
@@ -66,8 +67,8 @@ test('the composer offers all five routing picks and sends them with the draft',
   for (const label of ["'Groom with'", "'Groom effort'", "'Work with'", "'Work effort'", "'Review with'"]) {
     assert.ok(composer.includes(label), label);
   }
-  assert.match(composer, /post\(\{ type: 'createDraft', text: t, \.\.\.composerRouting\(\) \}\)/);
-  assert.match(composer, /type: 'createDraftWithAttach', text: t, \.\.\.composerRouting\(\),/);
+  assert.match(composer, /post\(\{ type: 'createDraft', title, text: t, \.\.\.composerRouting\(\) \}\)/);
+  assert.match(composer, /type: 'createDraftWithAttach', title, text: t, \.\.\.composerRouting\(\),/);
   assert.match(block(board, 'function composerRouting('), /groomer: composerGroomer, groomerEffort: composerGroomerEffort, model: composerModel, effort: composerEffort, reviewer: composerReviewer/);
 });
 

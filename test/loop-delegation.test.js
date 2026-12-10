@@ -155,7 +155,7 @@ test('template Rule 16: subagents are board-blind, the loop is the ONLY writer',
 test('template Rule 16: the groom report lands in /tmp, and an unwritten one is recovered, not re-groomed', () => {
   const r = rule16();
   assert.match(r, /Before returning, it also writes that report to `\/tmp\/loopboard\/<workspace>\/<id>\/groom\.md`/);
-  assert.match(r, /Every pass, before spawning any groomer: a New task or DRAFT whose `groom\.md` is newer than its `tasks\/<id>\.md` \(or that has no task file\)/);
+  assert.match(r, /Every pass, before spawning any groomer: a New task, DRAFT or answered Feedback task \(fold\) whose `groom\.md` is newer than its `tasks\/<id>\.md` \(or that has no task file\)/);
   assert.match(r, /apply it as above, note "recovered" in its Worklog, and do not re-groom it/);
 });
 
@@ -204,7 +204,7 @@ test('template Rule 14: the GROOM report carries an Approach with five parts, pa
 test('template Rule 16: the GROOM report and the GROOM/WORK/REVIEW briefs carry the Approach (t-24da)', () => {
   const r = rule16();
   assert.match(r, /The report also carries `## Approach`, or `none` when no guide is needed\./);
-  assert.match(r, /A GROOM brief also carries the Approach rules \(Rule 14\) and the effort request \(Subagents\); a WORK brief the Approach; a REVIEW brief the Goals, the Approach and the deviations the implementer reported\./);
+  assert.match(r, /A GROOM brief also carries the Approach rules and the 96-character title limit \(Rule 14\) and the effort request \(Subagents\), a fold also the task's branch; a WORK brief the Approach; a REVIEW brief the Goals, the Approach and the deviations the implementer reported\./);
   assert.ok(r.indexOf('in its brief. A GROOM brief also') > 0, 'right after the pinned brief sentence');
   assert.ok(r.indexOf('reason for the recommendation. The report also carries') > 0, 'right after the pinned report sentence');
 });
@@ -214,12 +214,12 @@ test('template: the groomer may ask for a higher groomer effort; the human answe
   const start = r.indexOf('- Effort request');
   assert.ok(start > r.indexOf('Complexity is a RECORD, never routing'), 'a bullet after the Complexity bullet');
   const b = r.slice(start, r.indexOf('- Haiku helper'));
-  assert.match(b, /^- Effort request \(New\/DRAFT grooming only, never the GROOM step of Automation \(4\)\/\(5\)\)/);
+  assert.match(b, /^- Effort request \(New\/DRAFT grooming and the Feedback fold of Automation \(4\), never step \(5\)\)/);
   assert.match(b, /a GROOM subagent that finds the effort named in its brief too low for the story still returns the full story plus ONE extra human decision naming the effort it ran at, the higher level it asks for \(at most `xhigh`\) and the concrete thing it could not establish at this effort/);
   assert.match(b, /You write it as a single-line `question:` with two `suggestion:` lines: re-groom at the asked level \(its reason, cost one more groomer run\) first, keep the story as groomed second/);
   assert.match(b, /Write NO question when the asked level is not above the effort the groomer ran at or is above the groomer model's `<max>`; name the dropped request in your pass report/);
-  assert.match(b, /An answer accepting a level: set `groomer-effort:` to it on the index entry \(the human's level, not yours\), re-groom with a FRESH GROOM subagent at it \(never a SendMessage resume\) and delete the pair/);
-  assert.match(b, /A declining answer: delete the pair, no groomer run unless another answered question on the task needs folding/);
+  assert.match(b, /An answer accepting a level: set `groomer-effort:` to it on the index entry \(the human's level, not yours\), re-groom or fold with a FRESH GROOM subagent at it \(never a SendMessage resume\) and delete the pair/);
+  assert.match(b, /A declining answer: delete the pair, no groomer run unless another answered question on the task needs folding; in a fold the task moves to Backlog once no pair is left/);
   assert.match(b, /Nothing raises, lowers or questions a task's `effort:` or `reviewer-effort:`, and no WORK or REVIEW brief carries the request/);
   // The pinned sentences around it stay word for word.
   assert.match(r, /EVERY Agent-tool spawn MUST pass `model` and `effort`, NEVER picked or estimated by you/);

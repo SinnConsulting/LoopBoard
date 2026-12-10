@@ -16,7 +16,7 @@ import {
 } from './settingsform';
 import { buildModelGrid, gridPatch } from './settingsgrid';
 import { MigrationPlan, SettingValues, actionWrites, buildMigrationPlan, decideAutoMigrate, scanKeys } from './settingsmigrate';
-import { BoardAction, FieldPatch, actionRefusalToast, refusalToast } from './merge';
+import { BoardAction, FieldPatch, actionRefusalToast, canonicalLine, refusalToast } from './merge';
 import { tagColorToast } from './tags';
 import { BuildStamp, WEBVIEW_ASSETS, describeStamp, stampsDiffer } from './buildstamp';
 import {
@@ -1849,9 +1849,10 @@ export class Controller {
   // `applied`. The message carries no request id; Save is disabled while a draft is in flight.
   private async onCreateDraft(msg: any): Promise<void> {
     const text = String(msg.text ?? '').trim();
+    const title = canonicalLine(String(msg.title ?? ''));
     let outcome: DraftOutcome;
     try {
-      outcome = text ? await this.store.createDraft(text, today(), this.draftRouting(msg)) : { status: 'error', message: 'The draft has no text.' };
+      outcome = text || title ? await this.store.createDraft(text, today(), this.draftRouting(msg), title) : { status: 'error', message: 'The draft has no text.' };
     } catch (e) {
       outcome = { status: 'error', message: e instanceof Error ? e.message : String(e) };
     }

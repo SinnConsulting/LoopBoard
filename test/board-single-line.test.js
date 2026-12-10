@@ -180,10 +180,10 @@ test('[F6] a canonical empty value on an answered row is a retraction patching `
 
 test('[G9] createDraft writes the composer copy into the skeleton before serializing; renderDraft paints t.description', () => {
   const create = extractBlock(store, 'async createDraft(');
-  const copy = create.indexOf('skeleton.description = draftDescription(text);');
+  const copy = create.indexOf('skeleton.description = parts.description;');
   assert.ok(copy > 0, 'the copy is written into the skeleton');
   assert.ok(copy < create.indexOf('serializeTaskFile(skeleton, draft.title, draft.id)'), 'before serializeTaskFile');
-  assert.match(store, /import \{ parseTaskFile, serializeTaskFile, draftDescription \} from '\.\/taskfile';/);
+  assert.match(store, /import \{ parseTaskFile, serializeTaskFile, draftIndexParts \} from '\.\/taskfile';/);
   const c = code(draft);
   assert.match(c, /if \(\(t\.description \|\| ''\)\.trim\(\)\) \{/);
   assert.match(c, /html: mdToHtml\(desc\)/);

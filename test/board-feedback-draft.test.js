@@ -1,0 +1,93 @@
+'use strict';
+// t-9ddd: webview behaviour the Docker suite cannot run. media/board.js is pinned as SOURCE TEXT
+// (like test/board-routing.test.js); what the webview draws is VERIFICATION.md items 80-83, not run headless.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const board = fs.readFileSync(path.join(root, 'media', 'board.js'), 'utf8');
+const host = fs.readFileSync(path.join(root, 'src', 'controller.ts'), 'utf8');
+
+function block(text, marker) {
+  const start = text.indexOf(marker);
+  assert.ok(start >= 0, 'expected to find: ' + marker);
+  let depth = 0;
+  for (let i = text.indexOf('{', start); i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return text.slice(start, i + 1);
+  }
+  throw new Error('unbalanced braces after ' + marker);
+}
+
+test('the Groom with select is built for New and Feedback cards only, by the one existing block', () => {
+  const card = block(board, 'function renderCard(');
+  assert.match(card, /if \(t\.phase === 'new' \|\| t\.phase === 'feedback'\) \{\s*const groomDefOpt = groomerDefaultOpt\(\);/);
+  assert.equal((card.match(/'Groom with'/g) || []).length, 2, 'one select and one label: no second copy of the block');
+  assert.match(card, /groomSel \? groomEffortSelect\(t\) : null/);
+});
+
+test('a Feedback card with groomer none shows the hold badge', () => {
+  const badge = block(board, 'function holdBadge(');
+  assert.match(badge, /t\.phase !== 'new' && t\.phase !== 'feedback' && !t\.isDraft/);
+});
+
+test('no Feedback copy says the worker resumes; the tooltip and placeholder name the fold', () => {
+  const tip = block(board, 'function questionWaitTip(');
+  assert.doesNotMatch(tip, /resume/i);
+  assert.match(tip, /groomer folds the answers/);
+  assert.match(tip, /returns to Backlog/);
+  const q = block(board, 'function renderQuestions(');
+  assert.doesNotMatch(q, /worker resumes/);
+  assert.match(q, /The groomer folds the answers into the story once all are answered, then the task returns to Backlog\./);
+});
+
+test('a draft card shows Review with and Review effort after Work effort; headline sits in the head row', () => {
+  const draft = block(board, 'function renderDraft(');
+  assert.ok(draft.indexOf('workEffortSelect(t)') < draft.indexOf('reviewSelect(t)'));
+  assert.ok(draft.indexOf('reviewSelect(t)') < draft.indexOf('reviewEffortSelect(t)'));
+  const head = draft.slice(draft.indexOf("class: 'draft-head-row'"), draft.indexOf('tagNodes(t, true)'));
+  assert.match(head, /draft-headline/);
+  assert.match(head, /title: draftHeadline\(t\)/);
+});
+
+test('the headline drops the DRAFT: prefix and attachment links, folds to one line', () => {
+  const fn = block(board, 'function draftHeadline(');
+  assert.match(fn, /replace\(\/\^DRAFT:\\s\*\/, ''\)/);
+  assert.match(fn, /extractAttachments\(raw, t\.id\)/);
+  assert.match(fn, /stripAttachmentLinks/);
+});
+
+test('a titled draft is edited through the one-line editor; the story text is read-only and posts no description patch', () => {
+  const draft = block(board, 'function renderDraft(');
+  assert.match(draft, /commitPatch\(t\.id, 'title'/);
+  assert.doesNotMatch(draft, /'description'/);
+  assert.match(draft, /renderFeedback\(t\)/);
+  assert.match(draft, /mdToHtml\(desc\)/);
+});
+
+test('the composer Title: maxlength is one named constant of 96, no limit on the story text', () => {
+  assert.match(board, /const TITLE_MAX_LENGTH = 96;/);
+  const comp = block(board, 'function renderComposer(');
+  assert.match(comp, /maxlength: String\(TITLE_MAX_LENGTH\)/);
+  assert.doesNotMatch(comp.slice(comp.indexOf("class: 'composer-area',"), comp.indexOf('area.value')), /maxlength/);
+  assert.ok(comp.indexOf('titleInput,\n      area,') > 0, 'the Title sits above the story text');
+});
+
+test('the Title rides both draft messages, is kept in webview state, and Cancel and close clear it', () => {
+  assert.match(board, /type: 'createDraftWithAttach', title, text: t/);
+  assert.match(board, /post\(\{ type: 'createDraft', title, text: t/);
+  assert.match(board, /let composerTitle = saved\.composerTitle \|\| '';/);
+  assert.match(board, /composerOpen, composerTitle, composerText/);
+  assert.match(block(board, 'function closeComposer()'), /composerTitle = '';/);
+  const cancel = board.slice(board.indexOf("'Cancel'") - 260, board.indexOf("'Cancel'"));
+  assert.match(cancel, /composerTitle = '';/);
+  assert.match(block(board, 'function composerHasContent()'), /composerTitle\.trim\(\)\.length > 0 \|\| composerText\.trim\(\)\.length > 0/);
+});
+
+test('the host reads the Title and still answers draftResult', () => {
+  const fn = block(host, 'private async onCreateDraft(');
+  assert.match(fn, /canonicalLine\(String\(msg\.title \?\? ''\)\)/);
+  assert.match(fn, /createDraft\(text, today\(\), this\.draftRouting\(msg\), title\)/);
+});

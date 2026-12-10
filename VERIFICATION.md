@@ -1932,8 +1932,8 @@ and likewise cannot be verified headless.
       subagent's name shows that full prefix before the story title.
     - Board: card and composer selects offer the enabled models (no `auto`) for Groom with, Work
       with and Review with (On hold / `none` for groom and review), with an effort select
-      (`low`…`xhigh`) beside Groom with and Work with; Review with shows on non-draft cards and in
-      the composer, not on the draft card. Each pick writes the matching index line in the fixed
+      (`low`…`xhigh`) beside Groom with and Work with; Review with and Review effort show on every card, the
+      draft card (t-9ddd) and the composer included. Each pick writes the matching index line in the fixed
       order; picking `default (…)` removes it. A draft saved from the composer carries all five
       routing lines (the picks, else the defaults; a `max` default leaves its effort line out).
     - Settings page (dense, dropdowns): the Roles table (Orchestrator, Groomer, Worker, Reviewer:
@@ -2150,3 +2150,33 @@ and likewise cannot be verified headless.
     - A refused Promote, Accept, Demote, Delete and Reorder cannot be produced by hand at will (each
       needs a board click inside the watcher gap after an outside write); they are covered by the
       cases of `actionRefusalToast` and the source-text assertions only.
+80. **Feedback card selects and fold copy (t-9ddd): UNTESTED in the F5 host (headless session).**
+    Source text is pinned in `test/board-feedback-draft.test.js` and `test/question-status.test.js`.
+    - A Feedback card shows Groom with and Groom effort before Work with, On hold last; a pick
+      writes `groomer:` / `groomer-effort:`. Backlog, In Progress and Review cards show none.
+    - `groomer: none` on a Feedback card shows the "on hold" badge.
+    - The wait tooltip and the answer placeholder say the groomer folds the answers and the task
+      returns to Backlog; no copy says the worker resumes. A fully answered card shows the amber
+      "re-groom pending" chip until its pairs are gone.
+81. **Draft card Review with and headline (t-9ddd): UNTESTED in the F5 host (headless session).**
+    - A draft card shows Review with and Review effort after Work effort; the effort select is
+      disabled while Review with is `none`.
+    - The head row shows the headline (the index title without `DRAFT:` and attachment links) on one
+      line, ellipsis when long, full text as tooltip, also while the card is collapsed.
+82. **New Story Title field (t-9ddd): UNTESTED in the F5 host (headless session).**
+    - The Title input sits above the story text; typing stops at 96 characters and a longer paste is
+      cut to 96. Save Draft is enabled with only a Title or only text.
+    - Save with a Title: the index line is `DRAFT: <Title>`, the full story text is in the task
+      file's `## Description` (also a single line), the card shows the Title as headline, the story
+      text read-only below it, and the feedback box. Clicking the Title edits the index line; no
+      story text editor appears. Attachments show as chips.
+    - Cancel, Escape and a refused save (Title kept) behave as for the story text.
+83. **Fold, branch and re-groom flow in a live loop (t-9ddd): UNTESTED, needs a running loop.**
+    - Answer every question of a Feedback task: its groomer folds them (fresh groomer when the
+      model or effort changed), the pairs are deleted, the task lands in Backlog while another task
+      is In Progress; `groomer: none` is not folded.
+    - A task parked in Feedback has its work committed and pushed first, `link:` names the branch,
+      and a later claim continues on that branch.
+    - A worker that finds a story not groomed enough returns a re-groom request: ONE `question:`
+      with a blank `answer:` and two suggestions, no effort or model question, no groomer started
+      before the human answered. A groomed title is at most 96 characters.

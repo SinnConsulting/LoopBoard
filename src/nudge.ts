@@ -14,7 +14,7 @@ import { IndexEntry, Task, GROOMER_HOLD } from './model';
 //   groom    — a DRAFT waiting to be expanded into a story (Rule 14)
 //   regroom  — a New task whose questions are ALL answered, not yet folded into the story (Rule 14)
 //   backlog  — a claimable Backlog task (Rules 2/15)
-//   answers  — a Feedback task whose every question now has an answer (Rule 10)
+//   answers  - a Feedback task whose every question now has an answer: its groomer folds them (Rule 10)
 //   feedback — an unaddressed `feedback:` sub-bullet, any phase incl. drafts (Rule 13; t-ae10 folded
 //              the old `note` reason in here)
 export type NudgeReason = 'groom' | 'regroom' | 'backlog' | 'answers' | 'feedback';
@@ -57,7 +57,8 @@ export function routeEntry(entry: IndexEntry): NudgeReason | null {
   if (entry.feedback.length > 0) return 'feedback';
   if (entry.phase === 'backlog') return 'backlog';
   if (entry.phase === 'feedback') {
-    // Rule 10: resume only when EVERY question has an answer. One blank answer = still parked.
+    // Rule 10: fold only when EVERY question has an answer, and not on hold. One blank answer = still parked.
+    if (entry.groomer === GROOMER_HOLD) return null;
     if (entry.questions.length > 0 && entry.questions.every(answered)) return 'answers';
     return null;
   }
@@ -84,10 +85,12 @@ function changed(prev: Task, next: Task): boolean {
 // grooming it, costing a whole empty pass — or a human touching a story the groomer re-reads on its
 // next real trigger anyway. Covers both shapes at once, since both are the same detail-first write:
 // the first groom (DRAFT line standing, reason `groom`) and the re-groom (answers all filled,
-// reason `regroom`). Scoped to New/DRAFT only: from Backlog onward a detail-only edit is real work
-// for the worker and still nudges (t-f1b0).
+// reason `regroom`). The Feedback fold (t-9ddd) writes the same way, so a fully answered Feedback task
+// is covered too; from Backlog onward a detail-only edit is real work for the worker and still
+// nudges (t-f1b0).
 function detailOnlyGrooming(prev: Task, next: Task): boolean {
-  return (next.isDraft || next.phase === 'new') && prev.raw === next.raw;
+  const folding = next.phase === 'feedback' && routeEntry(next) === 'answers';
+  return (next.isDraft || next.phase === 'new' || folding) && prev.raw === next.raw;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : `${n} ${many}`);

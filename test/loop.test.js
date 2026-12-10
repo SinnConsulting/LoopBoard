@@ -314,7 +314,7 @@ test('template Automation block: delegation is always on, the review runs on the
   assert.ok(!fence.includes('DELEGATED-WORK MODE') && !fence.includes('`Delegate work to subagents`'), 'the old switch is gone');
   assert.ok(!fence.includes('`without review`'), 'the old review-off phrase is gone');
   assert.match(fence, /you NEVER edit code yourself/);
-  assert.match(fence, /implementer subagent \(Agent tool\) on the task's resolved model and effort, which fetches/, 'implementer on the task model and effort');
+  assert.match(fence, /implementer subagent \(Agent tool\) on the task's resolved model and effort, which on a first claim fetches/, 'implementer on the task model and effort');
   assert.match(fence, /no git worktree, no --no-verify/, 'implementer inherits the git contract');
   assert.match(fence, /writes any `\.loopboard\/` file/, 'subagents never write the tracker');
   assert.match(fence, /If the task's resolved reviewer is `none`: take the returned PR straight through the finishing order above/);
@@ -324,7 +324,7 @@ test('template Automation block: delegation is always on, the review runs on the
   assert.match(fence, /NEVER merge a PR/, 'the prohibition is stated, not merely implied by absence');
   assert.match(fence, /Review = delivered with its PR still OPEN/, 'an open PR is the normal successful end state');
   assert.match(fence, /re-delegate ONCE/, 'fail path: one re-delegation');
-  assert.match(fence, /second fail → `phase: feedback`/, 'then Feedback with the findings');
+  assert.match(fence, /second fail → park under Rule 12 with `phase: feedback`/, 'then Feedback with the findings');
   assert.match(fence, /never self-accept/, 'Rule 1 gate survives');
   assert.match(fence, /Only one implementer or review subagent runs at a time/);
   assert.ok(fence.indexOf('DELEGATION (always on)') > fence.indexOf('reply "no changes"'), 'the clause trails the ordinary pass so the base instructions are untouched');
@@ -375,7 +375,7 @@ test('template: the Automation fence writes, revises, guides by and reviews agai
   assert.match(fence, /fold each incorporated decision into ## Problem\/## Description\/## Goals\/## Approach as it belongs \(a re-groom may revise all four\)/);
   assert.match(fence, /\(7\) If a referenced path\/file\/PR\/dependency changed since a task was written, update the task file \(its ## Description and ## Approach included\) to match reality/);
   assert.match(fence, /FIRST write ## Delivered \(naming how each ## Goals bullet was met, and any that was not, plus each reported deviation from the ## Approach with its reason\)/);
-  assert.match(fence, /and its `complexity:` line; its brief carries the ## Approach, which it follows by default, deviating only where the code disagrees and returning each deviation with its reason; on every delegation/);
+  assert.match(fence, /and its `complexity:` line; its brief carries the ## Approach, which it follows by default \(deviating only where the code disagrees and returning each deviation with its reason\); it never asks for, recommends or offers another worker effort, worker model or reviewer and never weighs the complexity record against `effort:`/);
   assert.match(fence, /review the PR against the ## Goals you put in its brief \(with the ## Approach and the reported deviations; pass or fail comes from the Goals alone: a justified deviation is no fail, an unjustified or unreported one is a finding\) and return pass or fail/);
 });
 
@@ -384,15 +384,16 @@ test('template: a Feedback or Review task whose answers or feedback change the s
   const step4 = fence.slice(fence.indexOf('(4) '), fence.indexOf('(5) '));
   const step5 = fence.slice(fence.indexOf('(5) '), fence.indexOf('(6) '));
   const order = [
-    'if the answers change its Problem, Description or Goals',
-    'FIRST spawn or resume a GROOM subagent with its task file story and the answers',
+    'FOLD it (Rule 10)',
+    'spawn a GROOM subagent on its resolved groomer and groomer-effort',
     'write the returned sections to the task file',
     'delete the folded question/answer pairs from the index',
-    'ONLY then let an implementer continue',
+    'as the LAST action set `phase: backlog`',
   ].map((x) => step4.indexOf(x));
-  order.forEach((i) => assert.ok(i > 0, 'step (4) names every re-groom step'));
-  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'groom, write, delete, then implement');
-  assert.match(step5, /feedback that changes its Problem, Description or Goals takes the same GROOM step first, as in \(4\)/);
+  order.forEach((i) => assert.ok(i > 0, 'step (4) names every fold step'));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'groom, write, delete, then Backlog LAST');
+  assert.doesNotMatch(step4, /move it back to In Progress|let an implementer continue/, 'no answered Feedback task goes to In Progress');
+  assert.match(step5, /feedback that changes its Problem, Description or Goals takes its own GROOM step first, spawned as in Rule 14/);
 });
 
 test('template: the Automation intro and Notes describe ONE orchestrator loop', () => {
@@ -477,7 +478,7 @@ test('template: code-touching feedback on Backlog/Feedback runs through In Progr
   assert.match(r13, /A Backlog round trip branches off latest `main`, names the branch in `## Worklog`; the later claim continues on that `task\/\*\*` branch, never a second one/);
 
   // Rule 2 blocks the round trip while another task is In Progress.
-  assert.match(flat(rule2), /no loop starts a Backlog task, resumes a Review\/Feedback task or runs a feedback round trip \(Rule 13\)/);
+  assert.match(flat(rule2), /no loop starts a Backlog task, resumes a Review task or runs a feedback round trip \(Rule 13\)/);
   assert.match(r13, /ROUND TRIP, gated by Rule 2/);
 
   // In Progress still applies in place; Review still reopens through In Progress, Review LAST.

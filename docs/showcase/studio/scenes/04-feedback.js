@@ -1,5 +1,5 @@
 /* Feedback: a loop parks a task on questions instead of guessing; you answer (or accept a
- * suggestion) and the loop resumes by itself. */
+ * suggestion) and its groomer folds the answers in. */
 'use strict';
 
 const { files } = require('../lib/workspace');
@@ -38,25 +38,24 @@ module.exports = {
     await rec.click(ctx.board.locator(`[data-task="${ID}"] .qa-suggestion`).first(), { ms: 600 });
     await rec.hold(1300);
 
-    // Rule 10: every question answered → the owning loop resumes the task on its next pass (the
+    // Rule 10: every question answered → the task's groomer folds the answers into the story and the task returns to Backlog (the
     // nudge pastes the task id into its terminal right away).
-    await rec.caption('3', 'All answered — the loop resumes on its own');
+    await rec.caption('3', 'All answered: the groomer folds them in, the task returns to Backlog');
     term.raw('opus', `<span class="t-dim">&gt;</span> ${esc(host.nudges.opus || '')}`);
     term.busy('opus', true);
-    term.status('opus', 'Resuming t-5e61… (3s)');
+    term.status('opus', 'Folding t-5e61… (3s)');
     await term.render(6);
     await rec.hold(700);
-    host.editIndex(ID, (e) => { e.phase = 'inprogress'; e.questions = []; });
+    host.editIndex(ID, (e) => { e.phase = 'backlog'; e.questions = []; });
     host.editDetail(ID, (d) => {
       d.description += '\n\nExponential backoff with jitter, capped at 5 attempts; a delivery that still fails is dead-lettered to a `webhook_failures` table.';
-      d.worklog.push('2026-09-25 (opus): resumed — questions answered');
+      d.worklog.push('2026-09-25 (opus): folded, questions answered');
     });
     await host.refresh();
-    term.say('opus', 'Resumed <span class="t-blue">t-5e61</span> — folding the answers into the description.');
-    term.tool('opus', 'Write', 'src/webhooks/retry.ts', 'Wrote 58 lines');
-    term.status('opus', 'Implementing… (41s)');
+    term.say('opus', 'Folded <span class="t-blue">t-5e61</span>: the answers are in the description, back to Backlog.');
+    term.status('opus', 'Idle (41s)');
     await term.render(6);
-    await rec.click(ui.tab(ctx, 'In Progress'), { ms: 500 });
+    await rec.click(ui.tab(ctx, 'Backlog'), { ms: 500 });
     await rec.hold(2200);
     await rec.hideCaption();
     await rec.moveTo(700, 420, 400);

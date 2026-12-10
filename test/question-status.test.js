@@ -48,10 +48,10 @@ test('summarizeQuestions: a partly answered New story is waiting, not re-groom p
   assert.equal(s.label, '1 / 2 answered');
 });
 
-test('summarizeQuestions: a fully answered Feedback card owes nothing', () => {
+test('summarizeQuestions: a fully answered Feedback card owes a fold (re-groom pending)', () => {
   const s = plain(summarizeQuestions(['a'], 'feedback'));
   assert.equal(s.waiting, false);
-  assert.equal(s.regroomPending, false);
+  assert.equal(s.regroomPending, true);
   assert.equal(s.label, '1 / 1 answered');
 });
 

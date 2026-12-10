@@ -97,13 +97,27 @@ test('feedback routes in EVERY phase with one reason, outranking the phase reaso
   assert.strictEqual(routeEntry(entry({ isDraft: true, groomer: 'none', feedback: ['x'] })), null);
 });
 
-test('Feedback routes only when EVERY question is answered (Rule 10)', () => {
+test('Feedback routes only when EVERY question is answered and it is not on hold (Rule 10, t-9ddd)', () => {
   const all = entry({ phase: 'feedback', model: 'fable', questions: [q('a', 'yes'), q('b', 'no')] });
   assert.deepStrictEqual(routeEntry(all), 'answers');
   const partial = entry({ phase: 'feedback', model: 'fable', questions: [q('a', 'yes'), q('b')] });
   assert.strictEqual(routeEntry(partial), null);
   const none = entry({ phase: 'feedback', model: 'fable', questions: [] });
   assert.strictEqual(routeEntry(none), null);
+  const held = entry({ phase: 'feedback', groomer: 'none', questions: [q('a', 'yes')] });
+  assert.strictEqual(routeEntry(held), null, 'on hold: not folded until the human picks a groomer');
+  const picked = entry({ phase: 'feedback', groomer: 'sonnet', questions: [q('a', 'yes')] });
+  assert.deepStrictEqual(routeEntry(picked), 'answers');
+});
+
+test('a fully answered Feedback task whose change is confined to the task file nudges nobody (t-9ddd)', () => {
+  const before = entry({ phase: 'feedback', groomer: 'fable', questions: [q('pick', 'this')], raw: 'index block' });
+  assert.deepStrictEqual(routeEntry(before), 'answers');
+  const next = { ...before, description: 'folded', detailRaw: '# t\n\n## Description\n\nfolded\n' };
+  assert.deepStrictEqual(computeNudges([before], [next]), []);
+  const skipped = [];
+  computeNudges([before], [next], skipped);
+  assert.deepStrictEqual(skipped.map((i) => [i.taskId, i.reason]), [[before.id, 'answers']]);
 });
 
 test('Review routes only with unaddressed feedback (Rule 13); In Progress without feedback never routes', () => {

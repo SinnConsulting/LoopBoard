@@ -8,15 +8,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { draftDescription, parseTaskFile, serializeTaskFile } = require('../out-test/taskfile.js');
+const { draftDescription, draftIndexParts, parseTaskFile, serializeTaskFile } = require('../out-test/taskfile.js');
 const { parseTodo } = require('../out-test/parser.js');
 
 const store = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'store.ts'), 'utf8');
 
-// createDraft's title expression, taken from the source so the test cannot drift from it.
-const TITLE_EXPR = "'DRAFT: ' + text.trim().replace(/\\s+/g, ' ')";
-assert.ok(store.includes('title: ' + TITLE_EXPR + ','), 'store.createDraft builds the title with this expression');
-const draftTitle = (text) => 'DRAFT: ' + text.trim().replace(/\s+/g, ' ');
+// createDraft builds its title and copy through the pure draftIndexParts; the store must use it.
+assert.ok(store.includes('title: parts.indexTitle,'), 'store.createDraft takes the index title from draftIndexParts');
+assert.ok(store.includes('skeleton.description = parts.description;'), 'store.createDraft takes the copy from draftIndexParts');
+const draftTitle = (text) => draftIndexParts('', text).indexTitle;
 
 // The skeleton createDraft writes, carrying the copy; returns the first written text.
 function scaffold(text) {
@@ -81,4 +81,46 @@ test('[G7] a `- [ ] x` line is kept in the copy, and the title is one line', () 
 test('[G8] only placeholders and whitespace: no copy', () => {
   assert.equal(draftDescription('[a.png](loopboard-pending:1)\n  \n[b.png](loopboard-pending:2)\n'), undefined);
   assert.equal(draftDescription('  \n\t\n'), undefined);
+});
+
+test('[T1] without a Title the output is the one-line index title and today\'s copy, byte for byte', () => {
+  for (const text of ['fix the thing', '1. a\n2. b', '  spaced   out  \n']) {
+    const parts = draftIndexParts('', text);
+    assert.equal(parts.indexTitle, 'DRAFT: ' + text.trim().replace(/\s+/g, ' '));
+    assert.equal(parts.description, draftDescription(text));
+    assert.deepEqual(draftIndexParts('   ', text), parts, 'a blank Title is no Title');
+  }
+});
+
+test('[T2] a Title becomes the index line and the whole story text, also one line, lands in ## Description', () => {
+  const one = draftIndexParts('  Retry   webhooks ', 'fix the thing');
+  assert.equal(one.indexTitle, 'DRAFT: Retry webhooks');
+  assert.equal(one.description, 'fix the thing');
+  const many = draftIndexParts('Lists', '1. a\n2. b');
+  assert.equal(many.indexTitle, 'DRAFT: Lists');
+  assert.equal(many.description, '1. a\n2. b');
+});
+
+test('[T3] a titled draft strips placeholders and cache links from the copy and keeps no line for empty text', () => {
+  const parts = draftIndexParts('T', 'see [a.png](loopboard-pending:1) and [b.png](.loopboard/cache/t-1/b.png)');
+  assert.equal(parts.description, 'see and');
+  assert.equal(draftIndexParts('T', '   ').description, undefined);
+});
+
+test('[T4] a multi-line Title folds to one index line that parses back as ONE entry', () => {
+  const parts = draftIndexParts('a\nb', 'x');
+  assert.equal(parts.indexTitle, 'DRAFT: a b');
+  const doc = parseTodo('## Tasks\n\n- [ ] ' + parts.indexTitle + '\n  - id: t-1\n');
+  assert.equal(doc.entries.length, 1);
+  assert.equal(doc.entries[0].isDraft, true);
+});
+
+test('[T5] the titled skeleton round-trips as a fixpoint', () => {
+  const parts = draftIndexParts('Retry', 'one line story');
+  const skeleton = parseTaskFile('');
+  skeleton.added = '2026-12-10';
+  skeleton.description = parts.description;
+  const out = serializeTaskFile(skeleton, parts.indexTitle, 't-1');
+  assert.equal(serializeTaskFile(parseTaskFile(out), parts.indexTitle, 't-1'), out);
+  assert.equal(parseTaskFile(out).description, 'one line story');
 });

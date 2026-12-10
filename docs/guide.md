@@ -71,7 +71,7 @@ delivers it to **Review**. You **approve** it into `DONE.md`. Two clicks; the lo
     <td width="33%" valign="top">
       <b>4 · Answer questions</b><br>
       <sub>A stuck loop asks instead of guessing.</sub><br>
-      <a href="https://raw.githubusercontent.com/SinnConsulting/LoopBoard/main/docs/showcase/gifs/04-feedback.gif"><img src="https://raw.githubusercontent.com/SinnConsulting/LoopBoard/main/docs/showcase/gifs/04-feedback.gif" width="100%" alt="A task parked in Feedback; accepting a suggested answer lets the loop resume" /></a>
+      <a href="https://raw.githubusercontent.com/SinnConsulting/LoopBoard/main/docs/showcase/gifs/04-feedback.gif"><img src="https://raw.githubusercontent.com/SinnConsulting/LoopBoard/main/docs/showcase/gifs/04-feedback.gif" width="100%" alt="A task parked in Feedback; accepting a suggested answer lets the groomer fold the answers in" /></a>
     </td>
     <td width="33%" valign="top">
       <b>5 · Review or approve</b><br>
@@ -142,7 +142,7 @@ At most one task is **In Progress** across the board; the sidebar shows which.
 <summary><b>4 · Answer questions</b></summary>
 
 A loop that needs your decision parks the task in **Feedback** and stops. Once every question is
-answered, the loop resumes it. LoopBoard also **nudges** that loop's terminal, so it acts now
+answered, its groomer folds them into the story and the task returns to Backlog. LoopBoard also **nudges** that loop's terminal, so it acts now
 instead of on its next pass - without interrupting work in flight.
 
 </details>
@@ -395,7 +395,7 @@ is a subagent with its own `model` and `effort`, passed per spawn, which needs *
 |---|---|
 | Write a story in plain words | Groom it into problem, description, goals, questions |
 | **Promote** New → Backlog | Claim the top Backlog task (one In Progress, board-wide) |
-| Answer questions | Resume the parked task |
+| Answer questions | The groomer folds them in, then Backlog |
 | Write review feedback | Rework and deliver again |
 | **Approve** Review → `DONE.md` | Nothing - it's done |
 | **Demote** Backlog → New | Leave it alone until promoted again |

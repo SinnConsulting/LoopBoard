@@ -294,7 +294,7 @@ class Host {
         return this.refresh();
       }
       case 'createDraft':
-        this.createDraft(msg.text, msg.groomer || this.defaults().groomer, msg.model || this.defaults().worker);
+        this.createDraft(msg.text, msg.groomer || this.defaults().groomer, msg.model || this.defaults().worker, msg.title);
         await this.toast('info', 'Draft saved. The loop will groom it into a story.');
         // The composer waits for this answer (controller.onCreateDraft) before it closes.
         await this.post('board', { type: 'draftResult', status: 'applied' });
@@ -379,10 +379,10 @@ class Host {
     return this.refresh();
   }
 
-  createDraft(text, groomer, model) {
+  createDraft(text, groomer, model, title) {
     const doc = parseTodo(this.read('TODO.md') || '');
     const draft = {
-      id: '', title: 'DRAFT: ' + text.trim().replace(/\s+/g, ' '), phase: 'new', checked: false, isDraft: true,
+      id: '', title: 'DRAFT: ' + (title && title.trim() ? title.trim().replace(/\s+/g, ' ') : text.trim().replace(/\s+/g, ' ')), phase: 'new', checked: false, isDraft: true,
       model: normalizeModel(model || ''), groomer: normalizeGroomer(groomer || ''),
       questions: [], notes: [], feedback: [], unknownLines: [], raw: '',
     };
