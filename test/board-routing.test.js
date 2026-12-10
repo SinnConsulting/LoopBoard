@@ -1,7 +1,4 @@
 'use strict';
-// t-0e99: the board's routing selects and the sidebar's single Orchestrator row. media/*.js are
-// webview assets the Docker suite never loads, so, like test/board-patch-echo.test.js, these pin the
-// SOURCE TEXT; what the webviews actually draw is VERIFICATION.md item 71 (untested here).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -27,7 +24,6 @@ function block(text, marker) {
 test('every model select offers the enabled models only, never auto; Groom with adds On hold last', () => {
   assert.match(board, /function modelOptions\(leadOpt, current\) \{ return withCurrent\(\[leadOpt\]\.concat\(\(board && board\.models\) \|\| \[\]\), current\); \}/);
   assert.match(board, /function groomerOptions\(leadOpt, current\) \{ return modelOptions\(leadOpt, current === GROOMER_HOLD_OPT \? undefined : current\)\.concat\(\[GROOMER_HOLD_OPT\]\); \}/);
-  // A model switched off (Sonnet and Fable ship off) stays selectable on a task that already names it.
   assert.match(board, /function withCurrent\(opts, current\) \{ return current && opts\.indexOf\(current\) === -1 \? opts\.concat\(\[current\]\) : opts; \}/);
   assert.equal((board.match(/modelOptions\(workDefOpt, workVal\)/g) || []).length, 2, 'both Work with selects pass the task value');
   assert.equal((board.match(/groomerOptions\(groomDefOpt, groomVal\)/g) || []).length, 2, 'both Groom with selects pass the task value');
@@ -86,7 +82,6 @@ test('In Progress and Agents rows share one shape: grey `Opus Medium` head, then
   assert.ok(!sidebar.includes('agent-dot'), 'Agents rows drop the dot to match the In Progress rows');
   assert.match(sidebar, /h\('span', \{ class: 'agent-model' \}, a\.head\),\s*marquee\(h\('span', \{ class: 'marquee-text' \}, a\.title\)\)/);
   assert.ok(!sidebar.includes('a.model || l.name'), 'no model column of its own: the model lives in the name');
-  // A loop is "working" whenever any task is In Progress: one orchestrator does all of them.
   assert.match(sidebar, /const owns = !!\(board\.concurrency && board\.concurrency\.inProgress\.length\);/);
 });
 

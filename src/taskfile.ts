@@ -1,24 +1,7 @@
-// `.loopboard/tasks/<id>.md` parser/writer (tolerant, §2.2). Pure — no vscode imports so it runs
-// under `node --test`.
-//
-// Pure content, no frontmatter: the index owns title/phase/model/groomer/questions/feedback.
-// Fixed headings (Meta, Problem, Description, Goals, Approach, Worklog, Delivered), all optional;
-// the writer emits canonical order, omits empty sections, and rewrites the H1 from the index
-// title. Problem, Goals (t-2191) and Approach (t-24da) are groomer-owned free markdown, read-only
-// on the board: the parser validates NEITHER their length nor their shape, so a Goals section
-// written as prose still round-trips; "short and factual" / "a bullet list" / the Approach parts
-// are LOOP.md rule text, not a grammar. Unknown headings/keys (including a legacy `## Feedback`
-// section, feedback now lives in the index, not migrated) are preserved verbatim and flagged.
-// Inside the four story sections an unknown `## ` line is story text and stays in place; only a
-// known heading ends them (t-c4d1, not fence-aware).
-// Fixpoint: serializeTaskFile(parseTaskFile(x)) is idempotent.
 
 import { TaskDetail, normalizeTags } from './model';
 
 const META_KEYS = ['added', 'started', 'promoted', 'completed', 'link', 'depends on', 'tags', 'complexity-groomer', 'complexity-worker', 'worker'];
-// Removed key (t-33cb): a stale `- owner:` line from a pre-removal task file is recognized and
-// silently dropped on parse, never landing in unknownLines/re-emitted — so it can't reintroduce
-// the flagged "unparsed line" chip or get relocated to the bottom of the file.
 const DROPPED_META_KEYS = ['owner'];
 
 function splitList(v: string): string[] {
@@ -39,7 +22,6 @@ function emptyDetail(raw: string): TaskDetail {
   };
 }
 
-// Drop leading/trailing blank lines from a section body.
 function trimBlankEdges(lines: string[]): string[] {
   const out = lines.slice();
   while (out.length && out[0].trim() === '') out.shift();
@@ -47,22 +29,13 @@ function trimBlankEdges(lines: string[]): string[] {
   return out;
 }
 
-// The seven headings the writer emits, and the four free-markdown story sections among them.
 const KNOWN_SECTIONS = ['meta', 'problem', 'description', 'goals', 'approach', 'worklog', 'delivered'];
 const STORY_SECTIONS = ['problem', 'description', 'goals', 'approach'];
 
-// `## Goals `, `##  goals` → `goals`: case-insensitive, surrounding spaces ignored.
 function headingName(line: string): string {
   return line.replace(/^##\s+/, '').trim().toLowerCase();
 }
 
-// The New Story composer's copy for a fresh draft's ## Description (t-c4d1). The draft title is the
-// text flattened to one line; a text with more than one line is also kept here verbatim, so a
-// pasted list or paragraph break survives. Pending-attachment placeholders
-// (`[name](loopboard-pending:N)`, only ever rewritten in the title) and `.loopboard/cache/` links
-// (they stay in the title, and a second copy would draw a second chip) are stripped; blank edge
-// lines are trimmed, inner blank lines and indentation stay. Returns undefined — no copy — when
-// what is left is a single line (the title already says it) or nothing at all.
 export function draftDescription(text: string): string | undefined {
   const stripped = String(text)
     .replace(/\r\n?/g, '\n')
@@ -89,8 +62,6 @@ export function parseTaskFile(text: string): TaskDetail {
   const detail = emptyDetail(text);
   const lines = text.split('\n');
 
-  // Group into sections keyed by "## Heading"; everything before the first heading (the H1) is
-  // display-only and dropped (the index title wins on serialize).
   let i = 0;
   while (i < lines.length && !/^##\s+/.test(lines[i])) i++;
 
@@ -98,8 +69,6 @@ export function parseTaskFile(text: string): TaskDetail {
     const heading = lines[i];
     const name = headingName(heading);
     const body: string[] = [];
-    // The four story sections are free markdown (t-c4d1): a `## ` line inside them is story text,
-    // and only one of the seven known headings ends them. Every other section ends at any `## `.
     const story = STORY_SECTIONS.includes(name);
     i++;
     while (i < lines.length && !(/^##\s+/.test(lines[i]) && (!story || KNOWN_SECTIONS.includes(headingName(lines[i]))))) {
@@ -114,7 +83,6 @@ export function parseTaskFile(text: string): TaskDetail {
           const kv = line.match(/^\s*-\s+([A-Za-z][A-Za-z -]*?):\s?([\s\S]*)$/);
           const key = kv ? kv[1].trim().toLowerCase() : '';
           if (kv && DROPPED_META_KEYS.includes(key)) {
-            // silently discarded — see DROPPED_META_KEYS
           } else if (kv && META_KEYS.includes(key)) {
             const v = kv[2].trim();
             switch (key) {
@@ -178,7 +146,6 @@ export function parseTaskFile(text: string): TaskDetail {
         break;
       }
       default: {
-        // Unknown section: preserve heading + body verbatim (flagged in UI).
         detail.unknownLines.push(heading, ...body);
         break;
       }
@@ -204,8 +171,6 @@ export function serializeTaskFile(detail: TaskDetail, title: string, id: string)
   if (detail.worker) meta.push(`- worker: ${detail.worker}`);
   if (meta.length) blocks.push(['## Meta', ...meta].join('\n'));
 
-  // Canonical order (t-2191, t-24da): Problem frames the story, Description tells it, Goals close
-  // it, Approach guides the implementer.
   if (detail.problem) blocks.push(`## Problem\n\n${detail.problem}`);
   if (detail.description) blocks.push(`## Description\n\n${detail.description}`);
   if (detail.goals) blocks.push(`## Goals\n\n${detail.goals}`);
@@ -219,7 +184,6 @@ export function serializeTaskFile(detail: TaskDetail, title: string, id: string)
   }
   if (detail.delivered) blocks.push(`## Delivered\n\n${detail.delivered}`);
 
-  // Unknown headings/content, preserved verbatim at the end.
   const unknown = trimBlankEdges(detail.unknownLines);
   if (unknown.length) blocks.push(unknown.join('\n'));
 

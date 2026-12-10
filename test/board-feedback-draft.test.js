@@ -1,6 +1,4 @@
 'use strict';
-// t-9ddd: webview behaviour the Docker suite cannot run. media/board.js is pinned as SOURCE TEXT
-// (like test/board-routing.test.js); what the webview draws is VERIFICATION.md items 80-83, not run headless.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -3,9 +3,6 @@ const assert = require('node:assert');
 const { routeEntry, computeNudges, formatNudge, describeChanges, mergeNudgeItems } = require('../out-test/nudge');
 
 let seq = 0;
-// A minimal composed Task (index entry + detail), the shape computeNudges diffs. Change detection
-// is a TEXT fingerprint of both halves (t-f1b0): `raw` is the index block, `detailRaw` the
-// tasks/<id>.md text — so a caller that wants "this entry changed" passes a different one of them.
 function entry(over = {}) {
   seq += 1;
   return {
@@ -29,7 +26,6 @@ function entry(over = {}) {
 
 const q = (text, answer = '') => ({ text, answer, suggestions: [] });
 
-// ---- routeEntry: the Rules 14/15 work split, one target (t-0e99) ----
 
 test('New/DRAFT is grooming work, everything from Backlog on is worker work, whatever the models', () => {
   for (const groomer of [undefined, 'opus', 'sonnet', 'fable', 'haiku']) {
@@ -75,7 +71,6 @@ test('a groomed New task with only blank answers is waiting on the human, not a 
 });
 
 test('feedback routes in EVERY phase with one reason, outranking the phase reason (Rule 13, t-ae10)', () => {
-  // Backlog onward, whatever the phase and whatever the `model:`.
   for (const phase of ['backlog', 'inprogress', 'feedback', 'review']) {
     assert.deepStrictEqual(
       routeEntry(entry({ phase, model: 'fable', feedback: ['do this'], questions: [q('a')] })),
@@ -84,7 +79,6 @@ test('feedback routes in EVERY phase with one reason, outranking the phase reaso
     );
     assert.deepStrictEqual(routeEntry(entry({ phase, feedback: ['do this'] })), 'feedback', phase + ' default');
   }
-  // New and DRAFT: grooming work, outranking regroom/groom.
   assert.deepStrictEqual(
     routeEntry(entry({ phase: 'new', groomer: 'fable', model: 'opus', feedback: ['retitle this'], questions: [q('a', 'yes')] })),
     'feedback',
@@ -93,7 +87,6 @@ test('feedback routes in EVERY phase with one reason, outranking the phase reaso
     routeEntry(entry({ isDraft: true, feedback: ['fold this in'] })),
     'feedback',
   );
-  // …and never on hold.
   assert.strictEqual(routeEntry(entry({ isDraft: true, groomer: 'none', feedback: ['x'] })), null);
 });
 
@@ -129,7 +122,6 @@ test('Review routes only with unaddressed feedback (Rule 13); In Progress withou
   assert.strictEqual(routeEntry(entry({ phase: 'inprogress', model: 'opus' })), null);
 });
 
-// ---- computeNudges: only CHANGED entries, one loop each ----
 
 test('the first board of a session nudges nobody', () => {
   const next = [entry({ phase: 'backlog', model: 'opus' })];
@@ -144,9 +136,6 @@ test('an unchanged entry is not nudged again, a changed one is', () => {
   assert.strictEqual(items[0].reason, 'backlog');
 });
 
-// The capability the removed `rev:` marker existed for (t-f1b0): a human edits the Description or
-// a worklog line in tasks/<id>.md and the index block does not move at all. With an index-only
-// fingerprint the owning loop would never hear about it.
 test('an edit confined to the task file still nudges — the fingerprint covers the detail text', () => {
   const before = entry({ phase: 'backlog', model: 'opus', description: 'old', raw: 'unchanged index block' });
   const next = { ...before, description: 'new', detailRaw: '# t\n\n## Description\n\nnew\n' };
@@ -154,16 +143,10 @@ test('an edit confined to the task file still nudges — the fingerprint covers 
   const items = computeNudges([before], [next]);
   assert.strictEqual(items.length, 1);
   assert.deepStrictEqual(items[0].changes, ['description edited']);
-  // An appended worklog line is the same shape and must behave the same way.
   const appended = { ...before, worklog: ['2026-09-18'], detailRaw: '# t\n\n## Worklog\n\n- 2026-09-18\n' };
   assert.deepStrictEqual(computeNudges([before], [appended])[0].changes, ['worklog appended']);
-  // …and the signal is the TEXT, not the parsed detail fields: with EVERY other field byte-identical
-  // and only `detailRaw` moved (a reordered Meta block, a heading reflow), the nudge still fires.
-  // Pins the detail side the way the `raw: 'canonicalized'` case pins the index side — an
-  // implementation diffing parsed detail fields instead of the text would fail here and only here.
   const reflowed = { ...before, detailRaw: before.detailRaw + '\n' };
   assert.deepStrictEqual(computeNudges([before], [reflowed])[0].changes, ['changed']);
-  // t-2191: a re-groom that only rewrote Problem or Goals is the same index-silent shape.
   const regroomed = { ...before, problem: 'why', goals: '- done when', detailRaw: '# t\n\n## Problem\n\nwhy\n' };
   assert.deepStrictEqual(computeNudges([before], [regroomed])[0].changes, ['problem edited', 'goals edited']);
 });
@@ -185,7 +168,6 @@ test('a Backlog nudge is suppressed while any task is In Progress (Rule 2)', () 
   const busy = entry({ phase: 'inprogress', model: 'fable' });
   const next = [{ ...backlog, raw: 'moved' }, busy];
   assert.deepStrictEqual(computeNudges([backlog, busy], next), []);
-  // …but grooming and feedback are not Backlog claims, so they still route.
   const draft = entry({ isDraft: true, groomer: 'fable' });
   const items = computeNudges([backlog, busy, draft], [{ ...backlog, raw: 'moved' }, busy, { ...draft, raw: 'moved' }]);
   assert.strictEqual(items.length, 1);
@@ -206,18 +188,12 @@ test('every change reaches the one orchestrator once, in board order, whatever i
   assert.ok(items.every((i) => !('model' in i)), 'an item names no loop or model: there is one target');
 });
 
-// ---- the New/DRAFT detail-only carve-out (t-6cbf) ----
 
-// The loop writes a groom's tasks/<id>.md FIRST and replaces the `- [ ] DRAFT:` line after (Rule
-// 16), so between its two writes the board would nudge "is a draft to groom" into the very loop
-// that is grooming it — one wholly empty pass per groomed draft.
 test('a DRAFT whose change is confined to the task file nudges nobody (t-6cbf)', () => {
   const before = entry({ isDraft: true, groomer: 'fable', raw: '- [ ] DRAFT: t-1 — do a thing' });
   const next = { ...before, problem: 'why', goals: '- done when', detailRaw: '# t\n\n## Problem\n\nwhy\n' };
   assert.strictEqual(before.raw, next.raw, 'the index block is byte-identical — only the detail moved');
   assert.deepStrictEqual(computeNudges([before], [next]), []);
-  // The suppression is surfaced for the controller's verbose debug line: task id + the reason it
-  // WOULD have carried.
   const skipped = [];
   computeNudges([before], [next], skipped);
   assert.strictEqual(skipped.length, 1);
@@ -248,17 +224,14 @@ test('an INDEX-side edit on a New/DRAFT task still nudges its groomer (t-6cbf)',
   const draft = entry({ isDraft: true, groomer: 'fable', raw: '- [ ] DRAFT: t-1 — do a thing' });
   const edited = { ...draft, title: 'do a different thing', raw: '- [ ] DRAFT: t-1 — do a different thing' };
   assert.deepStrictEqual(computeNudges([draft], [edited]).map((i) => i.reason), ['groom']);
-  // A `feedback:` added to the entry, with the detail file moving in the same refresh.
   const noted = { ...draft, feedback: ['retitle this'], raw: draft.raw + '\n  - feedback: retitle this', detailRaw: 'detail 2' };
   assert.deepStrictEqual(computeNudges([draft], [noted]).map((i) => i.reason), ['feedback']);
-  // The human filling the last blank answer on a groomed New task — the real re-groom trigger.
   const asked = entry({ phase: 'new', groomer: 'fable', questions: [q('pick one')], raw: 'index block' });
   const answered = { ...asked, questions: [q('pick one', 'this one')], raw: 'index block + answer' };
   const items = computeNudges([asked], [answered]);
   assert.deepStrictEqual(items.map((i) => i.reason), ['regroom']);
 });
 
-// ---- describeChanges: which FIELD moved, never its text (t-f8bd) ----
 
 test('a task the previous board did not have is a new entry', () => {
   assert.deepStrictEqual(describeChanges(undefined, entry()), ['new entry']);
@@ -271,7 +244,6 @@ test('index fields are named, and enum values (phase and the routing keys) appea
   assert.deepStrictEqual(describeChanges(before, { ...before, model: 'sonnet' }), ['model → sonnet']);
   assert.deepStrictEqual(describeChanges(before, { ...before, groomer: 'none' }), ['groomer → none']);
   assert.deepStrictEqual(describeChanges(before, { ...before, model: undefined }), ['model → default']);
-  // t-0e99: the three new routing keys are named the same way.
   assert.deepStrictEqual(describeChanges(before, { ...before, effort: 'high' }), ['effort → high']);
   assert.deepStrictEqual(describeChanges(before, { ...before, groomerEffort: 'xhigh' }), ['groomer-effort → xhigh']);
   assert.deepStrictEqual(describeChanges(before, { ...before, reviewer: 'none' }), ['reviewer → none']);
@@ -329,15 +301,12 @@ test('feedback items are counted, never quoted', () => {
 test('detail changes are named per section, and Meta per field', () => {
   const before = entry({ description: 'old', worklog: ['2026-09-01'] });
   assert.deepStrictEqual(describeChanges(before, { ...before, description: 'new' }), ['description edited']);
-  // t-2191: the two groomer-owned sections are named individually, never folded into
-  // 'description edited' — a re-groom that only rewrote Goals has to be visible as such.
   assert.deepStrictEqual(describeChanges(before, { ...before, problem: 'why' }), ['problem edited']);
   assert.deepStrictEqual(describeChanges(before, { ...before, goals: '- done when' }), ['goals edited']);
   assert.deepStrictEqual(
     describeChanges(before, { ...before, problem: 'why', description: 'new', goals: '- done when' }),
     ['problem edited', 'description edited', 'goals edited'],
   );
-  // t-24da: the Approach is a fourth groomer-owned section, named on its own like the others.
   assert.deepStrictEqual(describeChanges(before, { ...before, approach: 'copy the goals pattern' }), ['approach edited']);
   assert.deepStrictEqual(describeChanges(before, { ...before, delivered: 'shipped' }), ['delivered edited']);
   assert.deepStrictEqual(
@@ -365,17 +334,13 @@ test('several fields moving at once are all named', () => {
 test('a text change with no visible field delta still yields a descriptor', () => {
   const before = entry({ phase: 'backlog', model: 'opus' });
   assert.deepStrictEqual(describeChanges(before, { ...before, raw: 'canonicalized' }), ['changed']);
-  // …and it still produces a nudge, never a dropped one.
   const items = computeNudges([before], [{ ...before, raw: 'canonicalized' }]);
   assert.deepStrictEqual(items[0].changes, ['changed']);
-  // A question TEXT edit is the same case: the fingerprint sees it, the descriptors only count
-  // questions, so the ['changed'] fallback is what keeps it reachable.
   const asked = entry({ phase: 'backlog', model: 'opus', questions: [q('old text')] });
   const reworded = { ...asked, questions: [q('new text')], raw: 'reworded' };
   assert.deepStrictEqual(computeNudges([asked], [reworded])[0].changes, ['changed']);
 });
 
-// ---- mergeNudgeItems: a task held for a downed terminal unions its descriptors ----
 
 test('held items union their change descriptors under one id, newest reason winning', () => {
   const held = [
@@ -389,11 +354,9 @@ test('held items union their change descriptors under one id, newest reason winn
   assert.deepStrictEqual(merged.map((i) => i.taskId), ['t-abcd', 't-ef01', 't-2222']);
   assert.deepStrictEqual(merged[0].changes, ['new entry', 'answer filled (question 1)']);
   assert.strictEqual(merged[0].reason, 'regroom');
-  // The held array is not mutated in place.
   assert.deepStrictEqual(held[0].changes, ['new entry']);
 });
 
-// ---- formatNudge: one short line naming ids and fields, never task text ----
 
 test('the nudge line names each task by id and changed fields, not by title, on a single line', () => {
   const line = formatNudge([
@@ -409,8 +372,6 @@ test('the nudge line names each task by id and changed fields, not by title, on 
   assert.ok(!line.includes('\n'), 'a newline would submit the line mid-sentence');
 });
 
-// The human's actual requirement (t-f8bd), table-driven over EVERY reason so a new routing branch
-// cannot bypass it: no free text of any kind reaches the pasted line.
 test('no task text of any kind reaches the nudge line, in any reason branch', () => {
   const SENTINELS = {
     title: 'SENTINEL-TITLE',
@@ -467,7 +428,6 @@ test('a long list is capped and summarised', () => {
   assert.ok(!line.includes('\n'));
 });
 
-// ---- t-0e99: no routing carve-out once nothing writes routing picks (owner decision 2026-10-14) ----
 
 test('a routing re-pick on a New/DRAFT task nudges its groomer: the orchestrator never writes routing lines', () => {
   const before = entry({ isDraft: true, groomer: 'sonnet', raw: '- [ ] DRAFT: t-1, do it\n  - id: t-1\n  - groomer: sonnet' });

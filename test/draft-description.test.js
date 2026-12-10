@@ -1,8 +1,4 @@
 'use strict';
-// The New Story composer's copy into a fresh draft's ## Description (t-c4d1, item 4). The index title
-// stays the flattened `DRAFT:` one-liner (store.createDraft); `draftDescription` (src/taskfile.ts,
-// pure) builds the verbatim multi-line copy the eager-scaffolded task file also gets. The store's
-// wiring and the draft card's paint are pinned in test/board-single-line.test.js [G9].
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,12 +9,10 @@ const { parseTodo } = require('../out-test/parser.js');
 
 const store = fs.readFileSync(path.resolve(__dirname, '..', 'src', 'store.ts'), 'utf8');
 
-// createDraft builds its title and copy through the pure draftIndexParts; the store must use it.
 assert.ok(store.includes('title: parts.indexTitle,'), 'store.createDraft takes the index title from draftIndexParts');
 assert.ok(store.includes('skeleton.description = parts.description;'), 'store.createDraft takes the copy from draftIndexParts');
 const draftTitle = (text) => draftIndexParts('', text).indexTitle;
 
-// The skeleton createDraft writes, carrying the copy; returns the first written text.
 function scaffold(text) {
   const skeleton = parseTaskFile('');
   skeleton.added = '2026-09-26';

@@ -1,5 +1,3 @@
-/* Feedback: a loop parks a task on questions instead of guessing; you answer (or accept a
- * suggestion) and its groomer folds the answers in. */
 'use strict';
 
 const { files } = require('../lib/workspace');
@@ -38,8 +36,6 @@ module.exports = {
     await rec.click(ctx.board.locator(`[data-task="${ID}"] .qa-suggestion`).first(), { ms: 600 });
     await rec.hold(1300);
 
-    // Rule 10: every question answered → the task's groomer folds the answers into the story and the task returns to Backlog (the
-    // nudge pastes the task id into its terminal right away).
     await rec.caption('3', 'All answered: the groomer folds them in, the task returns to Backlog');
     term.raw('opus', `<span class="t-dim">&gt;</span> ${esc(host.nudges.opus || '')}`);
     term.busy('opus', true);

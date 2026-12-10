@@ -1,7 +1,4 @@
 'use strict';
-// t-24da part 9: the New Story composer keeps the story until the host confirms the draft. The
-// webview (media/board.js) and the showcase mirror host never load in the Docker suite, so their
-// wiring is pinned as SOURCE TEXT; the live behaviour is a VERIFICATION.md item (unrun headless).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

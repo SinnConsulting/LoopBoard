@@ -1,7 +1,4 @@
 'use strict';
-// t-9ddd: an answered Feedback task is folded by its groomer and returns to Backlog; park order,
-// continued claim, the worker's effort ban and re-groom request, the 96-character title clause.
-// Only wording can be pinned; a live loop obeying it is VERIFICATION.md item 83 (not run headless).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
