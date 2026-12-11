@@ -544,7 +544,7 @@
       const caret = composerCaret;
       composerCaret = null;
       requestAnimationFrame(() => {
-        const ta = document.querySelector('.composer-area');
+        const ta = document.querySelector('textarea.composer-area');
         if (!ta) return;
         ta.focus();
         if (caret != null) { try { ta.setSelectionRange(caret, caret); } catch (e) {  } }
