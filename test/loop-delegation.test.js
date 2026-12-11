@@ -1,9 +1,4 @@
 'use strict';
-// t-716f: every loop subagent spawn passes `model` and `effort` (Agent tool, Claude Code 2.1.292+),
-// picked by the template's signal rubric. Replaces test/loop-agents.test.js, whose subjects — the
-// `.claude/agents/loop-*.md` effort agents and the README's "effort-based delegation" custom rule —
-// were removed by owner decision. No code picks an effort, so only the wording can be pinned here;
-// whether two loops agree on a level is a manual check (VERIFICATION.md).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -33,8 +28,6 @@ test('no LoopBoard agent definition ships with the repo', () => {
 test('template: every spawn passes model and effort, as general-purpose, on Claude Code 2.1.292+', () => {
   const r = subagentsRule();
   assert.match(r, /EVERY Agent-tool spawn MUST pass `model` and `effort`, NEVER picked or estimated by you/);
-  // t-0e99: every groom, implementation and review is a subagent on the TASK's own model and effort,
-  // else the configured default (owner decision 2026-10-14: nothing picks one on the user's behalf).
   assert.match(r, /You never edit code: EVERY groom, implementation and review is a `general-purpose` subagent/);
   assert.match(r, /`model` = the task's `groomer:`\/`model:`\/`reviewer:`, effort = its `groomer-effort:`\/`effort:`\/`reviewer-effort:`; an absent field = the default your bootstrap prompt names/);
   assert.match(r, /A model it lists as `<model> <min>-<max>` clamps that effort into the range/, 'the per-model floor and ceiling (FB7)');
@@ -105,8 +98,6 @@ test('template: the GROOM/WORK limits of the old agent bodies appear once, and e
   assert.match(all, /your own `--model`\/`--effort`, grooming cap, task models with effort ranges, defaults and model ids ride the spawn/);
 });
 
-// The removed "Optional: effort-based delegation" section and every loop-agent reference it held
-// must stay gone from both READMEs; the showcase page is the source of README.md's showcase region.
 for (const file of ['README.md', 'docs/showcase/README.md']) {
   test(`${file}: Claude Code 2.1.292 minimum, no loop-agent reference`, () => {
     const text = read(file);
@@ -131,8 +122,6 @@ test('package.json: the orchestrator effort sets the loop only; subagents get th
   assert.match(d, /over-split review work into many subagents/, 'the max-effort caveat is stated');
 });
 
-// t-716f review feedback: Rule 16 makes every subagent board-blind and the loop the board's only
-// writer, with a /tmp report the loop recovers from when a groom came back but was never written.
 function rule16() {
   const tpl = read('media/template-loop.md');
   const start = tpl.indexOf('\n16. ');
@@ -147,7 +136,6 @@ test('template Rule 16: subagents are board-blind, the loop is the ONLY writer',
   assert.match(r, /^ 16\. Subagents are board-blind; the loop is the board's ONLY writer\./);
   assert.match(r, /No subagent \(groomer, implementer, reviewer, helper\) reads or writes anything under `\.loopboard\/`/);
   assert.match(r, /concurrent groomers never race on `TODO\.md`/);
-  // A board-blind groomer still names overlapping tasks (Rule 14), so its brief lists the other titles.
   assert.match(r, /the loop puts what one needs \(story, Goals, answers, `feedback:`, other index titles with phase\) in its brief/);
   assert.match(r, /The loop then does every board write itself: the task file \(with the `<today>` Worklog line\), then the index entry \(title, `phase: new` on a DRAFT, `question:` with a blank `answer:`, its `suggestion:` lines\), and deleting folded `question:`\/`answer:` pairs and folded `feedback:`/);
 });
@@ -155,7 +143,7 @@ test('template Rule 16: subagents are board-blind, the loop is the ONLY writer',
 test('template Rule 16: the groom report lands in /tmp, and an unwritten one is recovered, not re-groomed', () => {
   const r = rule16();
   assert.match(r, /Before returning, it also writes that report to `\/tmp\/loopboard\/<workspace>\/<id>\/groom\.md`/);
-  assert.match(r, /Every pass, before spawning any groomer: a New task or DRAFT whose `groom\.md` is newer than its `tasks\/<id>\.md` \(or that has no task file\)/);
+  assert.match(r, /Every pass, before spawning any groomer: a New task, DRAFT or answered Feedback task \(fold\) whose `groom\.md` is newer than its `tasks\/<id>\.md` \(or that has no task file\)/);
   assert.match(r, /apply it as above, note "recovered" in its Worklog, and do not re-groom it/);
 });
 
@@ -175,7 +163,6 @@ test('template: Rule 14 and the Automation fence route grooming writes through t
   assert.match(fence, /review the PR against the ## Goals you put in its brief/);
 });
 
-// ---- t-24da: the groomer-owned ## Approach and the groomer effort request ----
 
 function rule14() {
   const tpl = read('media/template-loop.md');
@@ -204,7 +191,7 @@ test('template Rule 14: the GROOM report carries an Approach with five parts, pa
 test('template Rule 16: the GROOM report and the GROOM/WORK/REVIEW briefs carry the Approach (t-24da)', () => {
   const r = rule16();
   assert.match(r, /The report also carries `## Approach`, or `none` when no guide is needed\./);
-  assert.match(r, /A GROOM brief also carries the Approach rules \(Rule 14\) and the effort request \(Subagents\); a WORK brief the Approach; a REVIEW brief the Goals, the Approach and the deviations the implementer reported\./);
+  assert.match(r, /A GROOM brief also carries the Approach rules and the 96-character title limit \(Rule 14\) and the effort request \(Subagents\), a fold also the task's branch; a WORK brief the Approach; a REVIEW brief the Goals, the Approach and the deviations the implementer reported\./);
   assert.ok(r.indexOf('in its brief. A GROOM brief also') > 0, 'right after the pinned brief sentence');
   assert.ok(r.indexOf('reason for the recommendation. The report also carries') > 0, 'right after the pinned report sentence');
 });
@@ -214,22 +201,19 @@ test('template: the groomer may ask for a higher groomer effort; the human answe
   const start = r.indexOf('- Effort request');
   assert.ok(start > r.indexOf('Complexity is a RECORD, never routing'), 'a bullet after the Complexity bullet');
   const b = r.slice(start, r.indexOf('- Haiku helper'));
-  assert.match(b, /^- Effort request \(New\/DRAFT grooming only, never the GROOM step of Automation \(4\)\/\(5\)\)/);
+  assert.match(b, /^- Effort request \(New\/DRAFT grooming and the Feedback fold of Automation \(4\), never step \(5\)\)/);
   assert.match(b, /a GROOM subagent that finds the effort named in its brief too low for the story still returns the full story plus ONE extra human decision naming the effort it ran at, the higher level it asks for \(at most `xhigh`\) and the concrete thing it could not establish at this effort/);
   assert.match(b, /You write it as a single-line `question:` with two `suggestion:` lines: re-groom at the asked level \(its reason, cost one more groomer run\) first, keep the story as groomed second/);
   assert.match(b, /Write NO question when the asked level is not above the effort the groomer ran at or is above the groomer model's `<max>`; name the dropped request in your pass report/);
-  assert.match(b, /An answer accepting a level: set `groomer-effort:` to it on the index entry \(the human's level, not yours\), re-groom with a FRESH GROOM subagent at it \(never a SendMessage resume\) and delete the pair/);
-  assert.match(b, /A declining answer: delete the pair, no groomer run unless another answered question on the task needs folding/);
+  assert.match(b, /An answer accepting a level: set `groomer-effort:` to it on the index entry \(the human's level, not yours\), re-groom or fold with a FRESH GROOM subagent at it \(never a SendMessage resume\) and delete the pair/);
+  assert.match(b, /A declining answer: delete the pair, no groomer run unless another answered question on the task needs folding; in a fold the task moves to Backlog once no pair is left/);
   assert.match(b, /Nothing raises, lowers or questions a task's `effort:` or `reviewer-effort:`, and no WORK or REVIEW brief carries the request/);
-  // The pinned sentences around it stay word for word.
   assert.match(r, /EVERY Agent-tool spawn MUST pass `model` and `effort`, NEVER picked or estimated by you/);
   assert.match(r, /A model it lists as `<model> <min>-<max>` clamps that effort into the range/);
   assert.match(r, /Complexity is a RECORD, never routing/);
   assert.match(r, /a resume \(SendMessage\) keeps its spawn effort/);
 });
 
-// t-24da feedback 2: TODO.md was emptied by a write that truncated it before reading it, then
-// rebuilt from a cut transcript view. The loop is told how to write and rebuild a board file.
 test('template: the Storage block lists backup/ as read-only copies for the loop (t-24da)', () => {
   const tpl = read('media/template-loop.md');
   const storage = tpl.slice(tpl.indexOf('## Storage'), tpl.indexOf('## Workflow'));
@@ -260,7 +244,6 @@ test('template Rule 16: after a rebuild every line is checked against the copy, 
   for (const gone of ['typical cut width', '200, 220, 250', 'shares one long length']) assert.ok(!flat(tpl).includes(gone), gone);
 });
 
-// t-24da feedback 3: a loop runs unattended; it asks the human only through index questions.
 test('template Rule 6: NEVER ask the human through the session; a subagent reports an open decision (t-24da)', () => {
   const tpl = read('media/template-loop.md');
   const rule6 = flat(tpl.slice(tpl.indexOf('\n6. '), tpl.indexOf('\n7. ')));

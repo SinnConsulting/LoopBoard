@@ -1,10 +1,4 @@
 'use strict';
-// Question-status chip (t-4b75). media/board.js is a webview asset the Docker suite never loads as
-// a module, so the ONE counting rule — `summarizeQuestions`, shared by the Open questions panel
-// head and the chips-row chip — is lifted out of the SOURCE TEXT and evaluated in a bare vm
-// context (it is deliberately self-contained). That covers its disk-state behaviour against the
-// real function, not a copy; the webview wiring around it is pinned as source-text invariants
-// (the test/board-patch-echo.test.js technique). Visual check: VERIFICATION.md item 44.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,8 +7,6 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.resolve(__dirname, '..', 'media', 'board.js'), 'utf8');
 
-// Body of `function <name>(` up to its matching closing brace. The functions pinned here contain
-// no brace inside a string or comment, so plain depth counting is exact.
 function extractFunction(name) {
   const start = source.indexOf('function ' + name + '(');
   assert.ok(start >= 0, 'media/board.js must define ' + name);
@@ -27,7 +19,7 @@ function extractFunction(name) {
 }
 
 const summarizeQuestions = vm.runInNewContext('(' + extractFunction('summarizeQuestions') + ')');
-const plain = (s) => JSON.parse(JSON.stringify(s)); // vm-realm arrays vs deepEqual's prototype check
+const plain = (s) => JSON.parse(JSON.stringify(s));
 
 test('summarizeQuestions: blank answers keep a card waiting, with the panel-head wording', () => {
   const s = plain(summarizeQuestions(['yes', '', '   '], 'feedback'));
@@ -48,10 +40,10 @@ test('summarizeQuestions: a partly answered New story is waiting, not re-groom p
   assert.equal(s.label, '1 / 2 answered');
 });
 
-test('summarizeQuestions: a fully answered Feedback card owes nothing', () => {
+test('summarizeQuestions: a fully answered Feedback card owes a fold (re-groom pending)', () => {
   const s = plain(summarizeQuestions(['a'], 'feedback'));
   assert.equal(s.waiting, false);
-  assert.equal(s.regroomPending, false);
+  assert.equal(s.regroomPending, true);
   assert.equal(s.label, '1 / 1 answered');
 });
 

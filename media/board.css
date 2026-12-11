@@ -1,5 +1,3 @@
-/* LoopBoard — ported from the design mockup. All colors via var(--vscode-*).
-   Type scale: 15px titles/headers, 13px body, 11px meta/chips. 4px spacing grid. */
 
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; height: 100%; }
@@ -16,7 +14,6 @@ textarea { resize: vertical; }
 
 @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @keyframes refresh-flash { 0% { opacity: 1; } 100% { opacity: 0; } }
-/* Armed auto-promote (t-39e2): the Promote button's spinner, held still under reduced motion. */
 @keyframes spin { to { transform: rotate(360deg); } }
 .spin { animation: spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
@@ -25,15 +22,12 @@ textarea { resize: vertical; }
 
 #root { display: flex; flex-direction: column; height: 100vh; width: 100%; overflow: hidden; }
 
-/* ---- Top bar (title + phase tabs + New story) ---- */
 .topbar {
   display: flex; align-items: center; gap: 16px; flex-wrap: wrap; flex-shrink: 0;
   padding: 8px 24px; border-bottom: 1px solid var(--vscode-widget-border, #454545);
 }
 .tb-heading { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
 .rail-title { font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* t-c3b7: fixed-width slot at the right of the topbar — tabular figures plus a min-width sized to
-   the longest expected string keep the counter's digit growth inside the slot. */
 .rail-sync {
   font-size: 11px; line-height: 1.3; color: var(--vscode-descriptionForeground, #9d9d9d);
   min-width: 132px; text-align: right; white-space: nowrap; flex-shrink: 0;
@@ -95,11 +89,8 @@ textarea { resize: vertical; }
 .btn-sm.secondary { background: var(--vscode-button-secondaryBackground, #3a3d41); color: var(--vscode-button-secondaryForeground, #cccccc); }
 .btn-sm:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px; }
 .btn-sm[disabled] { opacity: 0.4; cursor: not-allowed; }
-/* `.off` = left-click inert but still right-clickable (a draft's arm-only Promote, t-39e2). */
 .btn-sm.off { opacity: 0.4; cursor: not-allowed; }
 
-/* Explicit-save fields: a Save/Send button sits beside or below the field; it stays disabled
-   until the draft differs from the last-committed value (Cmd/Ctrl+S triggers the same commit). */
 .field {
   width: 100%; font-size: 13px; line-height: 1.5; font-family: inherit;
   background: var(--vscode-input-background, #3c3c3c); color: var(--vscode-input-foreground, #cccccc);
@@ -110,13 +101,11 @@ textarea { resize: vertical; }
 .field-row { display: flex; align-items: center; gap: 8px; }
 .field-col { display: flex; flex-direction: column; gap: 6px; }
 
-/* ---- Content pane ---- */
 .pane { flex: 1; min-height: 0; overflow-y: auto; }
 .pane-inner { padding: 24px 32px; }
 .pane-title { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
 .pane-explainer { font-size: 11px; line-height: 1.3; color: var(--vscode-descriptionForeground, #9d9d9d); margin-bottom: 20px; }
 
-/* Local in-tab search bar */
 .search-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
 .search-input {
   flex: 1; min-width: 0; font-size: 13px; font-family: inherit;
@@ -141,7 +130,6 @@ textarea { resize: vertical; }
 .card.draft { border: 1px dashed var(--vscode-widget-border, #454545); border-left: 1px dashed var(--vscode-widget-border, #454545); }
 .card.drag-over { outline: 2px dashed var(--vscode-focusBorder, #007fd4); outline-offset: -1px; }
 .card.dragging { opacity: 0.5; }
-/* Reorder insertion line (t-81a0), drawn in the 12px gap between cards so it shifts no layout. */
 .card.drop-before::after, .card.drop-after::after {
   content: ''; position: absolute; left: 0; right: 0; height: 2px; pointer-events: none;
   background: var(--vscode-focusBorder, #007fd4);
@@ -150,9 +138,6 @@ textarea { resize: vertical; }
 .card.drop-after::after { bottom: -8px; }
 .drag-handle { cursor: grab; flex-shrink: 0; font-size: 14px; opacity: 0.6; }
 .drag-handle:hover { opacity: 1; }
-/* Gate-in-flight feedback (t-a9d5): instant, unmistakable "clicked" state for Approve/Accept/
-   Demote — greys the card and blocks further clicks on it until the confirming board refresh
-   arrives (see applyBoard's acting-flag clear). */
 .card.acting { opacity: 0.5; pointer-events: none; }
 .flash-overlay {
   position: absolute; inset: 0; border-radius: 6px; pointer-events: none;
@@ -161,8 +146,6 @@ textarea { resize: vertical; }
 
 .card-head { display: flex; align-items: flex-start; gap: 10px; }
 .card-type-icon { font-size: 14px; flex-shrink: 0; opacity: 0.85; }
-/* One 24px first line (the chevron button's height) for every leading head icon, the title and
-   the draft's badge row, so grip, chevron, type icon and chips share one vertical center (t-81a0). */
 .card-head > .drag-handle, .card-head > .card-type-icon, .card-head > .head-icon {
   height: 24px; display: inline-flex; align-items: center;
 }
@@ -221,20 +204,13 @@ textarea { resize: vertical; }
 .unparsed-help { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); margin-top: 6px; }
 
 .desc-wrap { margin-top: 12px; position: relative; }
-/* t-2191, t-24da: the story sections stack as up to four of these; consecutive sections need a
-   little more room than a lone one, or the next section's header crowds the previous one's text. */
 .desc-wrap + .desc-wrap { margin-top: 18px; }
-/* t-aee3: foldable read-only section (story sections, Delivered, Done rows). The header is always
-   rendered; only the body below it goes. min-width: 0 on both the row and the preview is what lets
-   the preview actually ellipsise instead of forcing the card wider. */
 .desc-head { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; }
 .desc-head .section-title { margin-bottom: 0; flex-shrink: 0; }
 .desc-preview {
   flex: 1; min-width: 0; font-size: 12px; color: var(--vscode-descriptionForeground, #9d9d9d);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-/* Block markdown (t-mkd1): headings + lists, shared by the two mdToHtml consumers
-   (.done-detail-text, .qa-q). Sized down for compact cards, tight rhythm. */
 .done-detail-text h1, .done-detail-text h2, .done-detail-text h3, .done-detail-text h4, .done-detail-text h5, .done-detail-text h6,
 .qa-q h1, .qa-q h2, .qa-q h3, .qa-q h4, .qa-q h5, .qa-q h6 {
   margin: 8px 0 4px; line-height: 1.3; font-weight: 600;
@@ -255,10 +231,6 @@ textarea { resize: vertical; }
 .working { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); }
 .working .loop-dot.on { animation: pulse-dot 1.6s ease-in-out infinite; }
 
-/* Q&A block ("answer rail" design, t-2394): bordered panel + header/meter + per-question left
-   status rail; answered rows collapse to a dim summary with an "edit" toggle. Colors map the
-   design concept's literal hexes onto the nearest var(--vscode-*) tokens (see t-2394 Description)
-   — no hex is hard-coded. */
 .qa-panel {
   margin-top: 14px; border: 1px solid var(--vscode-panel-border, #454545); border-radius: 6px;
   overflow: hidden; background: var(--vscode-editorWidget-background, #252526);
@@ -268,14 +240,10 @@ textarea { resize: vertical; }
   padding: 8px 12px; border-bottom: 1px solid var(--vscode-panel-border, #454545);
   background: var(--vscode-sideBar-background, #252526);
 }
-/* Folded (t-aee3): the head is the panel's only child, so its divider has nothing to divide. */
 .qa-head:last-child { border-bottom: none; }
 .qa-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .qa-title { font-size: 12px; font-weight: 600; }
 .qa-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground, #9d9d9d); }
-/* t-6936: New card whose answers are all filled but not yet folded into the description. Sits
-   beside .qa-count, never replaces it. `hidden` needs the !important because .qa-head-left's
-   flex children would otherwise still lay it out. */
 .qa-pending { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 3px; white-space: nowrap; color: var(--vscode-inputValidation-warningForeground, var(--vscode-editorWarning-foreground, #cca700)); background: var(--vscode-inputValidation-warningBackground, transparent); border: 1px solid var(--vscode-editorWarning-foreground, #cca700); }
 .qa-pending[hidden] { display: none !important; }
 .qa-head-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
@@ -307,15 +275,9 @@ textarea { resize: vertical; }
 .qa-answer { display: flex; align-items: flex-start; gap: 6px; }
 .qa-answer-check { line-height: 1.6; font-size: 12px; color: var(--vscode-charts-green, var(--vscode-testing-iconPassed, #73c991)); }
 .qa-answer-text { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; word-break: break-word; color: var(--vscode-descriptionForeground, #9d9d9d); }
-/* Held answers (t-5e6d): saved on the board but deliberately not written to the index until every
-   question on the story is answered. The row still reads as answered (green rail, collapsed
-   summary) — the amber rail and the `held` tag are what say "not on disk yet". */
 .qa-item.is-held.is-answered .qa-rail { background: var(--vscode-editorWarning-foreground, #cca700); }
 .qa-held-tag { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 0 5px; border-radius: 3px; white-space: nowrap; align-self: center; color: var(--vscode-editorWarning-foreground, #cca700); border: 1px solid var(--vscode-editorWarning-foreground, #cca700); }
 .qa-held-tag[hidden] { display: none !important; }
-/* Rescued answers (t-5831): held answers whose question a re-groom rewrote or removed. A block of
-   their own under the rows — dashed warning rail, the old question dimmed, then the text and one
-   "use on question N" link per current question. */
 .qa-rescued { display: flex; flex-direction: column; border-top: 1px solid var(--vscode-panel-border, #454545); }
 .qa-rescued-item { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-left: 3px dashed var(--vscode-editorWarning-foreground, #cca700); }
 .qa-rescued-item + .qa-rescued-item { border-top: 1px solid var(--vscode-panel-border, #454545); }
@@ -373,8 +335,6 @@ textarea { resize: vertical; }
 
 .feedback-wrap { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 
-/* Feedback (t-ae10): one amber row per `feedback:` item on every card, drafts included — the
-   amber look already marks a pending change request; ＋ Feedback (`.feedback-add`) sits under the list. */
 .feedback-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .feedback-tools { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .feedback-body { font-size: 13px; line-height: 1.5; word-break: break-word; }
@@ -416,29 +376,26 @@ textarea { resize: vertical; }
   border-radius: 4px; padding: 1px 6px;
 }
 .draft-head-row { margin-bottom: 8px; min-height: 24px; }
+.draft-head-main { min-width: 0; }
+.draft-headline { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .draft-text { font-size: 13px; line-height: 1.6; text-align: left; color: var(--vscode-foreground, #cccccc); }
-.draft-text-btn { display: block; width: 100%; background: none; border: none; padding: 0; cursor: text; font-family: inherit; }
+.draft-text-btn { display: block; width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; background: none; border: none; padding: 0; cursor: text; font-family: inherit; }
 .draft-text-btn:hover { color: var(--vscode-foreground, #cccccc); }
 .draft-text-btn:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px; }
 .muted { color: var(--vscode-descriptionForeground, #9d9d9d); }
 .muted-11 { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); }
 
-/* Done rows */
 .done-row-item { height: 32px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--vscode-widget-border, #454545); font-size: 13px; }
 .done-row-item.clickable { cursor: pointer; }
 .done-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .done-chevron svg { transition: transform 120ms ease; }
 .done-chevron.open svg { transform: rotate(180deg); }
 .done-detail { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 14px 26px; border-bottom: 1px solid var(--vscode-widget-border, #454545); }
-/* t-c7e3: Delivered (in .review-block) and an opened Done row's sections are read-only folds built
-   on .desc-wrap. Both parents already space their children (flex gap / own margin), so the fold's
-   own top margin would double it. */
 .review-block > .desc-wrap, .done-detail > .desc-wrap { margin-top: 0; }
 .done-detail-text { font-size: 13px; line-height: 1.5; overflow-wrap: break-word; }
 .done-detail-text code { font-family: var(--vscode-editor-font-family, ui-monospace, monospace); font-size: 12px; background: var(--vscode-textCodeBlock-background, #2c2c2c); border-radius: 3px; padding: 1px 4px; }
 .done-detail-text a { color: var(--vscode-textLink-foreground, #3794ff); }
 
-/* Composer */
 .composer-header { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
 .composer-area {
   width: 100%; font-size: 13px; line-height: 1.5; font-family: inherit;
@@ -446,9 +403,9 @@ textarea { resize: vertical; }
   border: 1px solid var(--vscode-input-border, #3c3c3c); border-radius: 4px; padding: 12px;
 }
 .composer-area:focus { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 1px; }
+.composer-title { padding: 8px 12px; margin-bottom: 8px; }
 .composer-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
 
-/* Toasts */
 .toasts { position: fixed; bottom: 16px; right: 16px; width: 320px; z-index: 3000; display: flex; flex-direction: column; gap: 8px; }
 .toast {
   display: flex; align-items: flex-start; gap: 8px; background: var(--vscode-editorWidget-background, #252526);
@@ -464,7 +421,6 @@ textarea { resize: vertical; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
 
-/* Tags (t-0b10). Colors are the VSCode charts.* theme palette; a tag with no color is neutral. */
 .tagc-red { --tc: var(--vscode-charts-red, #f14c4c); }
 .tagc-orange { --tc: var(--vscode-charts-orange, #d18616); }
 .tagc-yellow { --tc: var(--vscode-charts-yellow, #cca700); }
@@ -494,7 +450,6 @@ textarea { resize: vertical; }
   font: inherit; font-size: 11px; padding: 0 8px; width: 120px;
 }
 .draft-tags { margin-top: 6px; }
-/* Transparent to layout: the tag chips flow and wrap as ordinary chips of the row they sit in. */
 .tag-cluster { display: contents; }
 .tag-palette {
   position: absolute; top: 24px; left: 0; z-index: 20; display: flex; gap: 6px; padding: 8px; width: max-content;

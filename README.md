@@ -60,7 +60,7 @@ leaves that choice to you.
 you want built. Drag Backlog cards to set their order. Implementation runs one task at a time.
 
 **Questions stay with the task.** When work needs your input, the task moves to **Feedback**.
-Answer on the card and the loop can resume with that context.
+Answer on the card: its groomer folds the answers into the story and the task returns to Backlog.
 
 **Review has a place in the workflow.** Each delivery reports against the task's goals. An
 optional review agent checks the work before it reaches you. Your feedback sends it back for

@@ -1,7 +1,4 @@
 'use strict';
-// t-24da part 9: the New Story composer keeps the story until the host confirms the draft. The
-// webview (media/board.js) and the showcase mirror host never load in the Docker suite, so their
-// wiring is pinned as SOURCE TEXT; the live behaviour is a VERIFICATION.md item (unrun headless).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -28,22 +25,23 @@ const commit = block(composer, 'const commitDraft = () => {');
 
 test('commitDraft posts the draft, does not close the composer, and marks it as saving', () => {
   assert.ok(!commit.includes('closeComposer('), 'the composer closes on the host answer, not on the click');
-  assert.match(commit, /if \(!t \|\| composerSaving\) return;/, 'a second commit while saving posts nothing');
-  assert.match(commit, /composerSaving = true;\n\s*saveBtn\.disabled = true;\n\s*area\.readOnly = true;/);
+  assert.match(commit, /if \(!composerHasContent\(\) \|\| composerSaving\) return;/, 'a second commit while saving posts nothing');
+  assert.match(commit, /composerSaving = true;\n\s*saveBtn\.disabled = true;\n\s*area\.readOnly = true;\n\s*titleInput\.readOnly = true;/);
   assert.ok(commit.indexOf("post({ type: 'createDraft'") < commit.indexOf('composerSaving = true;'));
 });
 
 test('a repaint while saving rebuilds the composer in the saving state', () => {
   assert.match(composer, /area\.readOnly = composerSaving;/);
-  assert.match(composer, /disabled: composerSaving \|\| composerText\.trim\(\)\.length === 0/);
+  assert.match(composer, /disabled: composerSaving \|\| !composerHasContent\(\)/);
+  assert.match(composer, /titleInput\.readOnly = composerSaving;/);
   assert.match(composer, /const addPendingAttachment = \(file\) => \{\n\s*if \(composerSaving\) return;/, 'no file joins a draft already posted');
 });
 
 test('closeComposer lives at board scope and clears the saving mark; Cancel clears it too', () => {
-  assert.match(board, /\n  function closeComposer\(\) \{ composerOpen = false; composerSaving = false; composerText = ''; resetComposerRouting\(\); composerAttachments = \[\]; phase = 'new'; resetSearch\(\); saveState\(\); render\(\); \}/);
+  assert.match(board, /\n  function closeComposer\(\) \{ composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting\(\); composerAttachments = \[\]; phase = 'new'; resetSearch\(\); saveState\(\); render\(\); \}/);
   assert.ok(!composer.includes('const closeComposer'), 'no inner copy the listener cannot reach');
   assert.match(composer, /if \(e\.key === 'Escape'\) \{ e\.preventDefault\(\); closeComposer\(\); return; \}/, 'Escape as today');
-  assert.match(composer, /onclick: \(\) => \{ composerOpen = false; composerSaving = false; composerText = ''; resetComposerRouting\(\); composerAttachments = \[\]; saveState\(\); render\(\); \} \}, 'Cancel'\)/);
+  assert.match(composer, /onclick: \(\) => \{ composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting\(\); composerAttachments = \[\]; saveState\(\); render\(\); \} \}, 'Cancel'\)/);
 });
 
 test('the message listener handles draftResult and closes the composer only on applied', () => {

@@ -1,12 +1,3 @@
-/* A miniature extension host for the recordings.
- *
- * It owns an in-memory `.loopboard/` (TODO.md, DONE.md, tasks/<id>.md) and answers the webviews'
- * messages with the SAME pure modules the extension ships (compiled to out-test/): parser +
- * taskfile to load, merge to apply field patches, gates for promote/demote/accept, writer to
- * serialize, view.toWebviewBoard for the payload, settingsform/settingsgrid for the settings page.
- * So a click in a GIF really rewrites the markdown the way the extension would — only the disk and
- * the VS Code API are simulated.
- */
 'use strict';
 
 const fs = require('node:fs');
@@ -43,26 +34,22 @@ class Host {
     this.today = opts.today || '2026-09-25';
     this.files = new Map(Object.entries(opts.files || {}));
     this.todoMissing = !this.files.has('TODO.md');
-    // Scenes recorded before t-0e99 still draw one row per model; `orchestrator: true` draws the
-    // single Orchestrator row the extension ships today.
     this.orchestrator = !!opts.orchestrator;
     this.loops = {};
     for (const id of [...LOOP_ORDER, 'orchestrator']) this.loops[id] = { running: false, context: null, agents: [], restart: null };
-    this.settings = {}; // loopBoard.* user values (globalValue)
+    this.settings = {};
     this.frames = {};
     this.handlers = {};
     this.log = [];
     this.fileListeners = [];
-    this.stage = null; // async (fn, arg) => page.evaluate on the stage
+    this.stage = null;
     this.pending = new Set();
-    this.nudges = {}; // model -> last nudge line
+    this.nudges = {};
     this.lastTasks = undefined;
-    this.autoPromote = new Set(); // task ids armed by a right-click on Promote (session-only, t-39e2)
+    this.autoPromote = new Set();
     this.canonicalize();
   }
 
-  // Start from exactly what the writers would produce, so the first human edit only changes the
-  // lines it is about (the markdown pane highlights the diff).
   canonicalize() {
     const todo = this.read('TODO.md');
     if (todo === undefined) return;
@@ -86,7 +73,6 @@ class Host {
     while (this.pending.size) await Promise.all([...this.pending]);
   }
 
-  // ---------------------------------------------------------------- files
   read(p) { return this.files.get(p); }
   write(p, text) {
     const before = this.files.get(p);
@@ -96,7 +82,6 @@ class Host {
   }
   onWrite(fn) { this.fileListeners.push(fn); }
 
-  // ---------------------------------------------------------------- board
   load() {
     const doc = parseTodo(this.read('TODO.md') || '');
     const tasks = doc.entries.map((entry) => {
@@ -171,7 +156,6 @@ class Host {
     return web;
   }
 
-  // controller.buildWebBoard + terminals.status since t-0e99.
   orchestratorBoard() {
     const models = this.taskModels();
     const orch = this.orchestratorCfg();
@@ -205,11 +189,7 @@ class Host {
   }
 
   async refresh() {
-    // Steering nudges exactly as the controller computes them (computeNudges on the previous vs
-    // the fresh board, formatNudge for the pasted line); scenes print them into loop terminals.
     const tasks = this.load().tasks;
-    // One target since t-0e99. The recorded scenes still draw per-model terminals until they are
-    // re-recorded (a follow-up), so the line is offered under those ids too.
     const items = computeNudges(this.lastTasks, tasks);
     if (items.length) for (const id of ['orchestrator', ...LOOP_ORDER]) this.nudges[id] = formatNudge(items);
     this.lastTasks = tasks;
@@ -224,7 +204,6 @@ class Host {
     return this.post('board', { type: 'toast', level, text, icon, taskId });
   }
 
-  // ---------------------------------------------------------------- settings page
   settingsSections() {
     const c = MANIFEST.contributes.configuration;
     return Array.isArray(c) ? c : [c];
@@ -240,7 +219,6 @@ class Host {
     const grid = this.grid();
     await this.post('settings', { type: 'settings', form: buildSettingsForm(sections, values), grid, migrations: this.stalePlan().findings, extensionId: 'SinnConsulting.loopboard-todo' });
   }
-  // controller.stalePlan: the user values as settings.json holds them.
   stalePlan() {
     const values = {};
     for (const [k, v] of Object.entries(this.settings)) values[`loopBoard.${k}`] = v;
@@ -257,7 +235,6 @@ class Host {
     else this.settings[short] = patch.value;
   }
 
-  // ---------------------------------------------------------------- messages
   on(type, fn) { this.handlers[type] = fn; }
 
   async receive(page, msg) {
@@ -273,30 +250,25 @@ class Host {
         return this.onPatch(msg.patch);
       case 'gate':
         return this.onGate(msg.taskId, msg.action);
-      // Right-click Promote (controller.onArmPromote / disarmPromote): only the arm set changes;
-      // the auto-promote itself is fired by the scene, since its quiet period is scripted time.
       case 'armPromote':
         this.autoPromote.add(msg.taskId);
         return this.refresh();
       case 'disarmPromote':
         this.autoPromote.delete(msg.taskId);
         return this.refresh();
-      // Drag reorder (controller.onReorder → store.reorder): one moveEntry on the index, no toast.
       case 'reorder': {
         const doc = parseTodo(this.read('TODO.md') || '');
         if (gates.moveEntry(doc, msg.taskId, msg.phase, msg.beforeId) === 'applied') this.write('TODO.md', serializeTodo(doc));
         return this.refresh();
       }
-      // Tag color (controller.onTagColor -> store.setTagColor): one line of tags.md, no toast.
       case 'setTagColor': {
         const r = applyTagColor(parseRegistry(this.read('tags.md') || ''), msg.tag, msg.color, msg.base);
         if (r.status === 'applied') this.write('tags.md', serializeRegistry(r.registry));
         return this.refresh();
       }
       case 'createDraft':
-        this.createDraft(msg.text, msg.groomer || this.defaults().groomer, msg.model || this.defaults().worker);
+        this.createDraft(msg.text, msg.groomer || this.defaults().groomer, msg.model || this.defaults().worker, msg.title);
         await this.toast('info', 'Draft saved. The loop will groom it into a story.');
-        // The composer waits for this answer (controller.onCreateDraft) before it closes.
         await this.post('board', { type: 'draftResult', status: 'applied' });
         return this.refresh();
       case 'reveal':
@@ -379,10 +351,10 @@ class Host {
     return this.refresh();
   }
 
-  createDraft(text, groomer, model) {
+  createDraft(text, groomer, model, title) {
     const doc = parseTodo(this.read('TODO.md') || '');
     const draft = {
-      id: '', title: 'DRAFT: ' + text.trim().replace(/\s+/g, ' '), phase: 'new', checked: false, isDraft: true,
+      id: '', title: 'DRAFT: ' + (title && title.trim() ? title.trim().replace(/\s+/g, ' ') : text.trim().replace(/\s+/g, ' ')), phase: 'new', checked: false, isDraft: true,
       model: normalizeModel(model || ''), groomer: normalizeGroomer(groomer || ''),
       questions: [], notes: [], feedback: [], unknownLines: [], raw: '',
     };
@@ -394,9 +366,6 @@ class Host {
     return draft.id;
   }
 
-  // ---------------------------------------------------------------- what a LOOP would write
-  // Loops edit the markdown directly (they are Claude Code sessions following LOOP.md); these
-  // helpers make the same edits through the same parser/writer so the files stay canonical.
   editIndex(taskId, fn) {
     const doc = parseTodo(this.read('TODO.md') || '');
     const entry = doc.entries.find((e) => e.id === taskId);

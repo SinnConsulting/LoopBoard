@@ -1,11 +1,4 @@
 'use strict';
-// The board's single-line editors and canonical held answers (t-c4d1, items 2a/2b), plus the
-// draft card's composer copy (item 4). media/board.js is a webview asset the Docker suite never
-// loads, so — like test/board-review-feedback.test.js — its structure is pinned as source text, and
-// the self-contained pieces (the Enter branch of both keydown handlers, the paste fold, the hold
-// decision in stageRow) are lifted out of the SOURCE and run in a vm against fakes; the landed
-// compare (F3, F11) is run in test/refusal-rescue.test.js beside `splitHeldAnswers`, which holds it.
-// Live behaviour: VERIFICATION.md "Multi-line text safety (t-c4d1)".
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -16,8 +9,6 @@ const root = path.resolve(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'media', 'board.js'), 'utf8');
 const store = fs.readFileSync(path.join(root, 'src', 'store.ts'), 'utf8');
 
-// From `marker` to the brace that closes the first `{` at or after it. The blocks lifted here
-// contain no unbalanced brace inside a string or regex, so plain depth counting is exact.
 function extractBlock(text, marker) {
   const start = text.indexOf(marker);
   assert.ok(start >= 0, 'expected to find: ' + marker);
@@ -37,9 +28,8 @@ const draftKeydown = extractBlock(draft, "ta.addEventListener('keydown', (e) => 
 const answerKeydown = extractBlock(questions, "ta.addEventListener('keydown', (e) => {");
 const stageRow = extractBlock(questions, 'const stageRow = () => {');
 const flushAnswers = extractBlock(questions, 'const flushAnswers = (raw) => {');
-const split = fn('splitHeldAnswers'); // holds the landed test since t-5831 (PR #180)
+const split = fn('splitHeldAnswers');
 
-// Run a keydown's Enter branch against a fake event; `commit` is the editor's commit function.
 function enterBranch(keydown, commitName) {
   const branch = extractBlock(keydown, "if (e.key === 'Enter') {");
   return (ev) => {
@@ -69,7 +59,6 @@ test('[E3] both editors: an Enter during IME composition returns before any comm
   }
 });
 
-// A fake textarea + clipboard for wireSingleLinePaste, run for real in a vm.
 function paste({ text, files, value = 'ab', selectionStart = 1, selectionEnd = 1 }) {
   const ctx = { Array, Event: class { constructor(type) { this.type = type; } } };
   vm.runInNewContext(fn('wireSingleLinePaste'), ctx);
@@ -130,7 +119,6 @@ test('[E8] answer: the textarea folds text pastes and leaves file pastes to wire
   const c = code(questions);
   assert.match(c, /wireSingleLinePaste\(ta\);/);
   assert.match(c, /const stageAnswer = wireFieldAttach\(ta, t\.id, 'answer', i,/, 'file pastes still stage through wireFieldAttach');
-  // The fold itself is the shared wireSingleLinePaste, run for real in [E4]/[E5].
   const r = paste({ text: 'yes\nbut', value: '' , selectionStart: 0, selectionEnd: 0 });
   assert.equal(r.value, 'yes but');
 });
@@ -139,9 +127,6 @@ test('[E9] answer: the single-line hint sits beside the ⌘V hint', () => {
   assert.match(questions, /h\('span', \{ class: 'qa-hint' \}, '⌘V pastes screenshots · ⌘S saves'\),\s+h\('span', \{ class: 'qa-hint single-line-hint' \}, SINGLE_LINE_HINT\), saveBtn\)/);
 });
 
-// [F3] and [F11] — the landed/keep compare and the changed-question branch — moved to
-// test/refusal-rescue.test.js with the compare itself, which t-5831's PR #180 lifted out of
-// pruneHeldAnswers into `splitHeldAnswers`.
 
 test('[F4] stageRow holds, echoes and writes back ONE canonical value; flushAnswers and the landed test use canonAnswer', () => {
   const s = code(stageRow);
@@ -157,7 +142,6 @@ test('[F4] stageRow holds, echoes and writes back ONE canonical value; flushAnsw
   assert.match(code(split), /else if \(q\.answer === canonAnswer\(held\[i\]\.text\)\) out\.landed\.push\(i\);/);
 });
 
-// The hold decision in stageRow, run for real against spies.
 function stageDecision(val, diskAnswer) {
   const block = stageRow.slice(stageRow.indexOf('const isRetraction'), stageRow.indexOf('// Targeted in-place update'));
   const calls = [];
@@ -180,12 +164,18 @@ test('[F6] a canonical empty value on an answered row is a retraction patching `
 
 test('[G9] createDraft writes the composer copy into the skeleton before serializing; renderDraft paints t.description', () => {
   const create = extractBlock(store, 'async createDraft(');
-  const copy = create.indexOf('skeleton.description = draftDescription(text);');
+  const copy = create.indexOf('skeleton.description = parts.description;');
   assert.ok(copy > 0, 'the copy is written into the skeleton');
   assert.ok(copy < create.indexOf('serializeTaskFile(skeleton, draft.title, draft.id)'), 'before serializeTaskFile');
-  assert.match(store, /import \{ parseTaskFile, serializeTaskFile, draftDescription \} from '\.\/taskfile';/);
+  assert.match(store, /import \{ parseTaskFile, serializeTaskFile, draftIndexParts \} from '\.\/taskfile';/);
   const c = code(draft);
   assert.match(c, /if \(\(t\.description \|\| ''\)\.trim\(\)\) \{/);
   assert.match(c, /html: mdToHtml\(desc\)/);
   assert.match(c, /isCollapsedCard \? null : descEl,/, 'painted on the expanded draft card');
+});
+
+test('composer focus restore targets the description textarea, not the Title input', () => {
+  const focus = extractBlock(source, 'if (composerOpen && composerNeedsFocus) {');
+  assert.match(focus, /document\.querySelector\('textarea\.composer-area'\)/);
+  assert.doesNotMatch(focus, /querySelector\('\.composer-area'\)/);
 });
