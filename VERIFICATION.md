@@ -2185,3 +2185,33 @@ and likewise cannot be verified headless.
       board width: the head-row headline is one line clipped with an ellipsis (full text in its
       tooltip), the body title text wraps inside the card, and the description and selects do not
       stretch past the right edge.
+85. **Role loops from `.loopboard/LOOP.json` (t-2362): UNTESTED in the F5 host (headless session).**
+    Unit-tested in Docker (`test/roleloops.test.js`): parse, field checks, labels, reserved and
+    duplicate labels, `terminalNameOf`, `pickLoopTerminal` (rename, swap, reload, empty ownership
+    map), the launch line, the name never reaching the shell line, the diff, the schema against the
+    host checks and the schema's packaging. Everything below needs an F5 host:
+    - With an entry `{ "id": "steward", "name": "Steward billing", "command": "/steward x" }` the
+      Loops section shows `Orchestrator` then `Steward billing`, hint `<model> · <effort>`. Start opens
+      the terminal `Claude Steward billing` in the workspace root, the line reads
+      `claude --permission-mode <mode> --model '<model>' --effort <effort> --name
+      loopboard-<project>-steward-<4 hex> '/steward x'` and the command is submitted by the lone Enter
+      after the boot delay (whether a skill command needs that same timing is unverified).
+    - Reveal, restart (respawns with the current name, command, model and effort) and stop act at once;
+      the context bar shows the loop's own usage with no restart zone; nothing automatic (context
+      limit, `/clear`, idle stop, nudge) touches it.
+    - A long name is cut with an ellipsis on one line, the buttons stay in the row, and hovering the
+      label shows the full name and `id: steward`.
+    - Right-click scheduling: a scheduled start behaves as today; restart and stop show the force box
+      checked and locked, and arming takes the role-loop consent modal (named by id).
+    - Rename the entry while it runs: the row label changes on save, the terminal keeps its old tab
+      name and stays the row's (dot, reveal, restart, stop, bar); a restart opens it under the new
+      name. Swap two entries' names: neither row takes the other's terminal.
+    - Reload the window with the role terminal open: it is found by `Claude <name>` and the
+      `loop-adopt` line is logged; a terminal whose entry was renamed before the reload is no row's.
+    - An entry named `Orchestrator` with `Claude Orchestrator` open: its row is flagged, reads stopped
+      before and after a reload, and no control of it reaches the Orchestrator's terminal.
+    - Break the JSON: one `LOOP.json` error row replaces the role rows, running role terminals and
+      armed schedules stay; fix it and the rows come back without a reload. Remove an entry whose
+      terminal runs: the terminal stays open, the row and its schedule go (`loops-change`).
+    - An entry with `state` shows a State file link that opens the file. Typing in `LOOP.json`
+      offers completion for the keys, `model` and `effort`, and marks a bad id or name while typing.

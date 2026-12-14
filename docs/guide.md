@@ -448,6 +448,9 @@ in `docs/showcase/studio/scenes/`.
 - Set `loopBoard.permissionMode` no higher than you'd run unattended.
 - **Repos can't raise it.** Every `loopBoard.*` key is `"scope": "application"`: user settings
   only. A repo's `.vscode/settings.json` or `.devcontainer/devcontainer.json` cannot set them.
+- A `.loopboard/LOOP.json` command runs with your `loopBoard.permissionMode` too: **read
+  `LOOP.json` before pressing ▶ on a role loop** in a repo you didn't author. The file has no
+  permission key, so it can never raise that mode.
 - VS Code Workspace Trust gates activation - but trusting a repo is not vetting its `LOOP.md`.
 
 ## Usage volume

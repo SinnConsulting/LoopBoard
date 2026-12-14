@@ -8,7 +8,7 @@ to markdown, spawns model-specific Claude Code loop terminals. Decisions: `decis
 `DECISIONS.md`); verification status: `VERIFICATION.md`.
 
 Storage: everything under `.loopboard/` — `TODO.md` (slim task index, grammar v5), `DONE.md`
-(accepted, lazy), `LOOP.md` (rules + loop worker instructions), `tasks/<id>.md` (per-task detail).
+(accepted, lazy), `LOOP.md` (rules + loop worker instructions), `tasks/<id>.md` (per-task detail), `LOOP.json` (role loops, read-only JSON config).
 
 ## Non-negotiable
 
@@ -17,11 +17,11 @@ Storage: everything under `.loopboard/` — `TODO.md` (slim task index, grammar 
    a container runtime, `make`, git, VSCode. Tool missing from node:22 gets its own image.
 2. Zero runtime dependencies. devDependencies = exactly `typescript` + `@types/vscode`. No
    `@types/node`, no bundler, no frameworks; webview = vanilla HTML/CSS/JS.
-3. `.loopboard/` markdown = source of truth. Index (`TODO.md`, grammar v5) carries only
+3. `.loopboard/` markdown = source of truth (only non-markdown: read-only config `LOOP.json`, t-2362). Index (`TODO.md`, grammar v5) carries only
    id/phase/model/effort/groomer/groomer-effort/reviewer/reviewer-effort/questions/feedback per entry; every other
    field lives in `tasks/<id>.md`. Parse tolerantly, write back canonical on every save, preserve
    unparseable lines verbatim (flagged in UI). Grammar + task-file format documented in `LOOP.md`.
-4. ALL markdown IO goes through `src/store.ts` — only module that knows `.loopboard/` paths; merge
+4. ALL `.loopboard/` IO (markdown, read-only `LOOP.json`) goes through `src/store.ts`: only module that knows `.loopboard/` paths; merge
    logic in exactly one place (`merge.ts`, `patchTarget` routes index vs detail). Saves are
    field-level patches on ONE file: re-read disk, re-parse, apply one field, serialize whole file,
    atomic write (temp + rename). Same-field conflict → disk wins + toast. Every `TODO.md` write
@@ -85,8 +85,8 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   select normalizes `default (opus)` → `''` before patching so an unchanged default never trips a false same-field conflict.
 - Index `## Tasks` heading + HTML-comment extras round-trip verbatim via `getTasksHeading` /
   `getTasksExtras`.
-- Terminals: plain VSCode terminals (`createTerminal`/`sendText`/`dispose`), one per loop id (only
-  `orchestrator` ships), named `Claude Orchestrator`; output can never be read. Loop launches as ONE
+- Terminals: plain VSCode terminals (`createTerminal`/`sendText`/`dispose`), one per loop id (
+  `orchestrator` = `Claude Orchestrator`; `LOOP.json` role loop = `Claude <name>`, owned per id); output can never be read. Loop launches as ONE
   line: `claude --permission-mode <mode> --model <model> '/loop ...'`; ~200-char bootstrap prompt
   (from `buildLoopCommand(store.loopText, …)`, points at `.loopboard/LOOP.md`'s `## Automation`;
   slices that section out first since LOOP.md has several earlier fences) rides as single-quoted
@@ -116,7 +116,7 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   is a board refresh, but a finishing subagent writes no `.loopboard/`, so the context poll
   re-runs the flushes too. A forced restart leaves the task `phase: inprogress` with no worker
   (Rule 2 block until the next pass's step (0) resumes it) and kills live subagents, hence the modal.
-- One Orchestrator loop (t-0e99): `LoopId` (`orchestrator`) keys terminal, `--name` and every
+- One Orchestrator loop (t-0e99) plus `LOOP.json` role loops (t-2362): `LoopId` (string) keys terminal, `--name` and every
   controller map; `Model` (`opus|sonnet|fable|haiku`) is only the task value. It never edits code:
   every groom/implementation/review is a subagent on the task's routing keys, else the five defaults
   (bootstrap prompt, plus narrowed per-model effort ranges). NO `auto`: nothing picks a model or
