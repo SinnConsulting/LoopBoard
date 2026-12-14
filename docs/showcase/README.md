@@ -315,6 +315,7 @@ all state lives in `.loopboard/`.
   TODO.md          task index: one entry per active task (id, phase, model/effort/groomer/reviewer, Q&A)
   DONE.md          approved tasks, newest first (created on the first approval)
   LOOP.md          workflow rules + the loop instructions, re-read every pass
+  LOOP.json        optional role loops for the sidebar (JSON config, you write it)
   tasks/<id>.md    per task: meta, problem, description, goals, worklog, delivered
   cache/<id>/      attached images (created on the first attach)
   backup/          copies of TODO.md, kept by LoopBoard (created on the first copy)
@@ -361,6 +362,68 @@ section.
   Exception: a `LOOP.md` with no `loopboard:sync:` markers at all is replaced whole, after a backup
   to `.loopboard/LOOP.md.bkp`.
 - **Custom wins.** Where a custom rule contradicts a built-in Rule, loops follow yours.
+
+---
+
+## Role loops
+
+Run your own long-lived Claude Code sessions next to the Orchestrator, each started by a slash
+command or skill of this repo (a steward, a watcher). Describe them in `.loopboard/LOOP.json`, a
+JSON file you (or a skill of yours) write by hand. It is not `.loopboard/LOOP.md`: that markdown
+file holds the loop rules, while `LOOP.json` only lists role loops. LoopBoard reads `LOOP.json`,
+never writes it, and the Orchestrator never loads it.
+
+```json
+{
+  "loops": [
+    {
+      "id": "steward",
+      "name": "Steward billing",
+      "command": "/steward billing-migration",
+      "model": "opus",
+      "effort": "medium",
+      "state": ".loopboard/loops/steward-billing-migration.md"
+    }
+  ]
+}
+```
+
+- **Keys.** `id` and `command` are required. `id`: 1 to 24 lowercase letters and digits, starting
+  with a letter, unique, never `orchestrator`. `command`: one line starting with `/`, at most 300
+  characters. `model`: `opus`, `sonnet`, `fable` or `haiku`; `effort`: `low` to `max`; without them
+  the loop takes `loopBoard.orchestrator.model` and `.effort`. `state`: a workspace-relative path
+  without `..`; the row shows a **State file** link that opens it (LoopBoard never reads it).
+  Unknown keys are ignored. A bundled JSON schema completes keys and values and marks mistakes
+  while you type.
+- **`name`.** The row label in the sidebar's Loops section; the loop's terminal tab is
+  `Claude <name>`, behind the same `Claude ` prefix as `Claude Orchestrator`. Without it the row
+  and tab use the id. At most 40 characters, no control characters, no leading or trailing
+  whitespace; a label equal to `Orchestrator`, `Opus`, `Sonnet` or `Fable`, or to an earlier
+  entry's label (ignoring case), is flagged. The Orchestrator's own name cannot be changed.
+- **Rows.** The Orchestrator row comes first, then one row per entry in file order, each with
+  start, reveal, restart, stop, right-click scheduling and its own context usage bar (no restart
+  zone). One terminal per id: start on a running loop reveals it. Restart respawns with the entry's
+  current name, command, model and effort. Nothing automatic touches a role loop yet: no
+  context-limit restart, no `/clear`, no idle stop, no nudge. A scheduled restart or stop of a role
+  loop is always forced and asks for consent when you arm it.
+- **Identity is the id.** The terminal belongs to the id and the Claude session is
+  `--name loopboard-<project>-<id>-<suffix>`; the name never enters the command line. Rename an
+  entry while it runs and the row label changes at once; the terminal keeps the tab name it was
+  started with and stays that row's terminal until the next restart or start opens it under the
+  new name.
+- **After a window reload** a role terminal is found by the `Claude <name>` its entry has at that
+  moment. A terminal whose entry was renamed before the reload belongs to no row any more: close
+  it by hand.
+- **Errors.** A file that is not valid JSON, or has no `loops` array, shows one `LOOP.json` error
+  row instead of the role rows; running role terminals and armed schedules stay, and the rows come
+  back once the file parses. An invalid entry shows as a flagged row with the reason: it cannot be
+  started or restarted, the others keep working. Removing an entry never closes its running
+  terminal; its row and schedule go.
+- **Live.** Saving `LOOP.json` updates the rows without a reload; a running loop keeps what it was
+  started with until its next start or restart. A state file under `.loopboard/` reloads the board
+  on every update the loop writes (debounced).
+- **Versioning it.** If you gitignore `.loopboard/` as recommended, `LOOP.json` stays local. To
+  share it, ignore `.loopboard/*` instead and add `!.loopboard/LOOP.json`.
 
 ---
 
