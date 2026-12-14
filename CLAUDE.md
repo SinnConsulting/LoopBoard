@@ -7,8 +7,8 @@ VSCode extension: renders workspace `.loopboard/` tracker as interactive board, 
 to markdown, spawns model-specific Claude Code loop terminals. Decisions: `decisions/` (index
 `DECISIONS.md`); verification status: `VERIFICATION.md`.
 
-Storage: everything under `.loopboard/` — `TODO.md` (slim task index, grammar v5), `DONE.md`
-(accepted, lazy), `LOOP.md` (rules + loop worker instructions), `tasks/<id>.md` (per-task detail), `LOOP.json` (role loops, read-only JSON config).
+Storage under `.loopboard/`: `TODO.md` (slim task index, grammar v5), `DONE.md` (accepted, lazy),
+`LOOP.md` (rules + worker instructions), `tasks/<id>.md` (per-task detail), `LOOP.json` (read-only).
 
 ## Non-negotiable
 
@@ -17,17 +17,17 @@ Storage: everything under `.loopboard/` — `TODO.md` (slim task index, grammar 
    a container runtime, `make`, git, VSCode. Tool missing from node:22 gets its own image.
 2. Zero runtime dependencies. devDependencies = exactly `typescript` + `@types/vscode`. No
    `@types/node`, no bundler, no frameworks; webview = vanilla HTML/CSS/JS.
-3. `.loopboard/` markdown = source of truth (only non-markdown: read-only config `LOOP.json`, t-2362). Index (`TODO.md`, grammar v5) carries only
+3. `.loopboard/` markdown = source of truth. Index (`TODO.md`, grammar v5) carries only
    id/phase/model/effort/groomer/groomer-effort/reviewer/reviewer-effort/questions/feedback per entry; every other
    field lives in `tasks/<id>.md`. Parse tolerantly, write back canonical on every save, preserve
    unparseable lines verbatim (flagged in UI). Grammar + task-file format documented in `LOOP.md`.
-4. ALL `.loopboard/` IO (markdown, read-only `LOOP.json`) goes through `src/store.ts`: only module that knows `.loopboard/` paths; merge
-   logic in exactly one place (`merge.ts`, `patchTarget` routes index vs detail). Saves are
+4. ALL `.loopboard/` IO goes through `src/store.ts`: only module that knows `.loopboard/` paths;
+   merge logic in exactly one place (`merge.ts`, `patchTarget` routes index vs detail). Saves are
    field-level patches on ONE file: re-read disk, re-parse, apply one field, serialize whole file,
-   atomic write (temp + rename). Same-field conflict → disk wins + toast. Every `TODO.md` write
-   goes through ONE guarded `writeIndex` (refuses, as `conflict`, a write that loses ids, t-24da);
-   loads and writes keep copies in `.loopboard/backup/` (`loopBoard.backup.days`, default 7, never
-   fewer than the 20 newest; 5 kept; pure `indexguard.ts`).
+   atomic write (temp + rename). Same-field conflict → disk wins + toast. Every `TODO.md` write goes
+   through ONE guarded `writeIndex` (refuses, as `conflict`, a write that loses ids, t-24da); loads
+   and writes keep copies in `.loopboard/backup/` (`loopBoard.backup.days`, default 7, never fewer
+   than the 20 newest; 5 kept; pure `indexguard.ts`).
 5. Board performs ONLY four human actions: promote (New→Backlog on tick), accept (Review→DONE.md on
    tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag a New or
    Backlog card's handle: `store.reorder` moves the entry within `TODO.md`, immediate, reversible,
@@ -85,16 +85,16 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   select normalizes `default (opus)` → `''` before patching so an unchanged default never trips a false same-field conflict.
 - Index `## Tasks` heading + HTML-comment extras round-trip verbatim via `getTasksHeading` /
   `getTasksExtras`.
-- Terminals: plain VSCode terminals (`createTerminal`/`sendText`/`dispose`), one per loop id (
-  `orchestrator` = `Claude Orchestrator`; `LOOP.json` role loop = `Claude <name>`, owned per id); output can never be read. Loop launches as ONE
+- Terminals: plain VSCode terminals (`createTerminal`/`sendText`/`dispose`), one per loop id
+  (`Claude Orchestrator`, role loop `Claude <name>`); output can never be read. Loop launches as ONE
   line: `claude --permission-mode <mode> --model <model> '/loop ...'`; ~200-char bootstrap prompt
   (from `buildLoopCommand(store.loopText, …)`, points at `.loopboard/LOOP.md`'s `## Automation`;
   slices that section out first since LOOP.md has several earlier fences) rides as single-quoted
   argv. CLI seeds it into REPL input but does NOT auto-submit → lone Enter after `BOOT_DELAY_MS`
   (post-TUI-boot, past bracketed-paste detection). Pasting into running REPL (e.g. `/clear`):
-  paste + Enter after `SUBMIT_DELAY_MS`. Short line is apostrophe-free (still `'\''`-escaped).
-  Context reader matches the spawn name (`TerminalManager.spawnName` → `pickPointer`, t-24da):
-  another spawn's session of the slot is never measured; unknown name → newest prefix match.
+  paste+Enter after `SUBMIT_DELAY_MS`. Short line is apostrophe-free (still `'\''`-escaped). Context
+  reader matches the spawn name (`TerminalManager.spawnName` → `pickPointer`, t-24da): another
+  spawn's session of the slot is never measured; unknown name → newest prefix match.
 - Scheduled loop actions (t-77d1): all three sidebar row buttons keep their immediate left-click
   meaning (▶ `spawnLoop`, ♻ `recycleLoop`, ■ `stopLoop`); RIGHT-click (`contextmenu`, host menu
   suppressed) opens a popover scheduling that same action (preset minutes + `Custom…`, always
@@ -116,12 +116,12 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   is a board refresh, but a finishing subagent writes no `.loopboard/`, so the context poll
   re-runs the flushes too. A forced restart leaves the task `phase: inprogress` with no worker
   (Rule 2 block until the next pass's step (0) resumes it) and kills live subagents, hence the modal.
-- One Orchestrator loop (t-0e99) plus `LOOP.json` role loops (t-2362): `LoopId` (string) keys terminal, `--name` and every
-  controller map; `Model` (`opus|sonnet|fable|haiku`) is only the task value. It never edits code:
-  every groom/implementation/review is a subagent on the task's routing keys, else the five defaults
-  (bootstrap prompt, plus narrowed per-model effort ranges). NO `auto`: nothing picks a model or
-  effort (a groomer may ASK the human for a higher `groomer-effort:`, t-24da); complexity is a Meta
-  record. Id override = `ANTHROPIC_DEFAULT_<MODEL>_MODEL` env; old keys read-both.
+- One Orchestrator loop (t-0e99) + `LOOP.json` role loops (t-2362): `LoopId` (string) keys terminal,
+  `--name` and every controller map; `Model` (`opus|sonnet|fable|haiku`) is only the task value. It
+  never edits code: every groom/implementation/review is a subagent on the task's routing keys, else
+  the five defaults (bootstrap prompt, plus narrowed per-model effort ranges). NO `auto`: nothing picks
+  a model or effort (a groomer may ASK the human for a higher `groomer-effort:`, t-24da); complexity is
+  a Meta record. Id override = `ANTHROPIC_DEFAULT_<MODEL>_MODEL` env; old keys read-both.
 - Workspace custom rules (t-4a04): a hand-owned `<!-- loopboard:custom:begin/end -->` free-text
   section in `.loopboard/LOOP.md` — NO setting, NO reconciler, NO config listener (the earlier
   `loopBoard.customRules` + per-line-marker machinery was removed after human rejection; do not
