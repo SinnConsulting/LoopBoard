@@ -64,6 +64,10 @@ export type RoleLoopsParse = { ok: true; entries: RoleLoopEntry[] } | { ok: fals
 
 export const NO_ROLE_LOOPS: RoleLoopsParse = { ok: true, entries: [] };
 
+export function oneLine(s: string): string {
+  return s.replace(/\r\n|\r|\n/g, '\\n');
+}
+
 export function quoteForLog(s: string, max = 60): string {
   const q = JSON.stringify(s);
   return q.length > max ? q.slice(0, max - 1) + '…' : q;

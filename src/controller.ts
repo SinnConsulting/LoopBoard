@@ -28,7 +28,7 @@ import {
 } from './idle';
 import { computeNudges, formatNudge, mergeNudgeItems, NudgeItem } from './nudge';
 import { legacyLoopTerminals } from './loop';
-import { RoleLoopEntry, configuredRoleIds, diffRoleLoops, isStartable, resolveRoleLoop, roleEntry, roleLoopEntries } from './roleloops';
+import { RoleLoopEntry, configuredRoleIds, diffRoleLoops, isStartable, resolveRoleLoop, roleEntry, roleLoopEntries, oneLine } from './roleloops';
 import { ContextReader, ContextReading } from './contextreader';
 import { AgentEdges, AgentRow, describeAgent, foldAgentEdges, describeAgentEdge, describeAgentSide, rowsForEdges } from './subagents';
 import { autoSyncPopup, decideAutoSync, describeSyncChanges } from './sync';
@@ -453,7 +453,7 @@ export class Controller {
   private observeRoleLoops(): void {
     const parse = this.store.roleLoops;
     if (!parse.ok) {
-      if (this.roleLoopsOk !== false) this.store.debugLog('info', 'loops-error', `LOOP.json does not parse, role rows hidden, terminals and schedules kept: ${parse.error}`);
+      if (this.roleLoopsOk !== false) this.store.debugLog('info', 'loops-error', `LOOP.json does not parse, role rows hidden, terminals and schedules kept: ${oneLine(parse.error)}`);
       this.roleLoopsOk = false;
       return;
     }

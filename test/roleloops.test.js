@@ -229,6 +229,7 @@ test('diffRoleLoops names added, removed, renamed and changed ids, and what a ru
 });
 
 test('quoteForLog never lets a newline through and caps the length', () => {
+  assert.equal(R.oneLine('bad\r\nJSON at\nline 2'), 'bad\\nJSON at\\nline 2');
   assert.equal(R.quoteForLog('a\nb'), '"a\\nb"');
   assert.ok(R.quoteForLog('x'.repeat(200)).length <= 60);
 });

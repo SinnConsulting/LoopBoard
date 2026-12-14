@@ -7,7 +7,7 @@ import { FieldPatch, applyPatch, applyDetailPatch, patchTarget, normalizeModel, 
 import { promoteIndex, promoteIndexIfReady, promoteDetail, demoteIndex, demoteDetail, acceptDetail, acceptDoneEntry, moveEntry, MoveOutcome } from './gates';
 import { isEmptyOrMissing, planSync, SyncPlan } from './sync';
 import { Mutex } from './serialize';
-import { NO_ROLE_LOOPS, RoleLoopsParse, parseRoleLoops } from './roleloops';
+import { NO_ROLE_LOOPS, RoleLoopsParse, parseRoleLoops, oneLine } from './roleloops';
 import { attachRoute, stripAttachmentLink, unreferencedAttachments } from './attachments';
 import { parseRegistry, serializeRegistry, registryEntries, registryUnparsedCount, applyTagColor } from './tags';
 import {
@@ -213,7 +213,7 @@ export class Store {
     const parse = parseRoleLoops(text);
     this.debugLog('verbose', 'loops-read', parse.ok
       ? `${parse.entries.length} entr${parse.entries.length === 1 ? 'y' : 'ies'}, ${parse.entries.filter((e) => e.problems.length).length} flagged`
-      : `file-level error: ${parse.error}`);
+      : `file-level error: ${oneLine(parse.error)}`);
     return parse;
   }
 
