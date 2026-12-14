@@ -39,7 +39,13 @@ body {
   color: var(--vscode-descriptionForeground, #9d9d9d);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
 }
-.sb-row.loop .label { flex: initial; }
+.sb-row.loop .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-row.loop .icon-btn { flex-shrink: 0; }
+.loop-flag { color: var(--vscode-editorWarning-foreground, #cca700); flex-shrink: 0; }
+.loop-problem { padding: 0 8px 4px 24px; font-size: 11px; color: var(--vscode-editorWarning-foreground, #cca700); overflow-wrap: anywhere; }
+.loop-state { display: flex; align-items: center; gap: 4px; margin: 0 8px 4px 24px; padding: 0; background: none; border: none; cursor: pointer; font-size: 11px; color: var(--vscode-textLink-foreground, #3794ff); }
+.loop-state:hover { text-decoration: underline; }
+.loop-state:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 1px; }
 .loop-body { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border-radius: 4px; }
 .loop-body.click { cursor: pointer; user-select: none; -webkit-user-select: none; }
 .loop-body.click:hover { background: var(--vscode-list-hoverBackground, #2a2d2e); }
@@ -52,16 +58,10 @@ body {
 }
 .loop-marquee.scrolling .loop-marquee-inner { animation: loop-marquee var(--marquee-dur, 8s) linear infinite alternate; }
 @keyframes loop-marquee { from { transform: translateX(0); } to { transform: translateX(var(--marquee-shift, 0)); } }
-/* A hovered scrolling row pauses so it can be read, and resumes when the pointer leaves (t-9a29). */
 .sb-row:hover .loop-marquee.scrolling .loop-marquee-inner { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .loop-marquee.scrolling .loop-marquee-inner { animation: none; } }
-/* `loopBoard.sidebarMarquee` off (the default, t-9a29): the text holds still and truncates. The
-   inner becomes a flex row so the text shrinks with `…`; the row's grey `Opus Medium` head sits
-   outside the marquee and is never cut (t-0e99). */
 .loop-marquee.truncate .loop-marquee-inner { display: flex; }
 .loop-marquee.truncate .marquee-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Live subagents (t-sbag). A compact row under its loop slot's name; the label itself reuses the
-   .loop-marquee rules above rather than adding a second marquee. */
 .sb-row.agent { height: 22px; gap: 6px; padding: 0 8px 0 16px; }
 .agent-model {
   font-size: 11px; flex-shrink: 0;
@@ -77,8 +77,6 @@ body {
 }
 .icon-btn:hover { background: var(--vscode-list-hoverBackground, #2a2d2e); }
 .icon-btn:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 1px; }
-/* `.off` is the loop-row buttons' inapplicable state (t-77d1): it must LOOK disabled but still
-   receive contextmenu, since scheduling stays available whatever the loop is doing right now. */
 .icon-btn[disabled], .icon-btn.off { cursor: not-allowed; opacity: 0.4; }
 .icon-btn[disabled]:hover, .icon-btn.off:hover { background: transparent; }
 .ico-svg { display: inline-flex; }
@@ -92,10 +90,6 @@ body {
 .setup-wrap { padding: 12px 16px; border-bottom: 1px solid var(--vscode-widget-border, #454545); }
 .setup-text { font-size: 13px; color: var(--vscode-descriptionForeground, #9d9d9d); margin-bottom: 8px; }
 .open-wrap { padding: 12px 16px; border-top: 1px solid var(--vscode-widget-border, #454545); display: flex; flex-direction: column; gap: 6px; }
-/* What's new? | Settings | Help on one line (t-f070 review). The three need ~215 px of sidebar, so
-   below 240 px Help and the bar before it are hidden and the other two keep the line. The line is
-   centred; `safe` falls back to start alignment if it ever overflows, so "What's new?" never clips.
-   Below 200 px (VS Code's minimum is 170 px) padding and gaps shrink so "Settings" still fits. */
 .sb-links { display: flex; align-items: center; justify-content: safe center; gap: 8px; min-height: 28px; white-space: nowrap; overflow: hidden; font-size: 13px; }
 .sb-link { background: none; border: none; padding: 2px 0; font: inherit; color: var(--vscode-foreground, #cccccc); cursor: pointer; }
 .sb-link:hover { color: var(--vscode-textLink-activeForeground, #3794ff); text-decoration: underline; }
@@ -111,8 +105,6 @@ body {
 .btn-primary:hover { filter: brightness(1.08); }
 .btn-primary:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px; }
 
-/* ---- scheduled loop restart (t-77d1) ---- */
-/* The popover is anchored to its own loop row, so the wrapper is the positioning context. */
 .loop-wrap { position: relative; }
 .icon-btn.armed { color: var(--vscode-inputValidation-warningBorder, #cca700); }
 .restart-indicator {
@@ -120,25 +112,16 @@ body {
   color: var(--vscode-descriptionForeground, #9d9d9d);
 }
 .restart-indicator.pending { color: var(--vscode-inputValidation-warningBorder, #cca700); }
-/* Context usage (t-2b89) — same 40px left inset as the restart indicator so both line up under
-   the loop row's label. */
 .ctx-wrap { display: flex; align-items: center; gap: 6px; padding: 0 16px 4px 40px; }
-/* The track is the widget border colour (a theme-neutral "empty" tone); only the fill carries the
-   progress colour, so the bar reads correctly in light and dark themes alike. */
 .ctx-bar {
   position: relative;
   flex: 1; height: 3px; border-radius: 2px; overflow: hidden;
   background: var(--vscode-widget-border, #454545);
 }
-/* The restart zone: from loopBoard.contextLimit.percent to the end of the track. Left inset is set
-   inline from the configured threshold. Semi-transparent so it reads as a region of the track
-   rather than a second bar, and so the fill stays legible where the two overlap. */
 .ctx-zone {
   position: absolute; top: 0; right: 0; bottom: 0;
   background: var(--vscode-charts-orange, #d18616); opacity: 0.5;
 }
-/* Positioned so it paints over the zone: once the fill reaches the threshold the overlap is the
-   fill's own colour, which is what "it is about to restart" looks like. */
 .ctx-fill { position: relative; height: 100%; background: var(--vscode-progressBar-background, #0e70c0); }
 .ctx-bar.pending .ctx-fill { background: var(--vscode-inputValidation-warningBorder, #cca700); }
 .ctx-label {
@@ -180,8 +163,6 @@ body {
 .btn-sm:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px; }
 
 /* ---- show some love (t-b6fa) ---- */
-/* The thank-you card above the links block. Its three links stack in ONE column and their labels
-   may wrap, so none clips at VS Code's 170 px minimum sidebar width. Theme variables only. */
 .love-card {
   margin: 0 8px 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px;
   background: var(--vscode-editorWidget-background, #252526);
@@ -205,7 +186,6 @@ body {
 .love-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; font-size: 12px; }
 .love-foot-btn { color: var(--vscode-descriptionForeground, #9d9d9d); }
 @media (max-width: 200px) { .love-card { margin-left: 4px; margin-right: 4px; padding: 8px; } .love-link { padding: 4px 6px; } }
-/* The one-shot burst: appended to <body>, outside #root, at the card's heart (sidebar.js). */
 .love-burst { position: fixed; width: 0; height: 0; pointer-events: none; z-index: 20; }
 .love-bit {
   position: absolute; left: -7px; top: -7px; font-size: 14px; opacity: 0;

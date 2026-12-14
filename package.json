@@ -34,6 +34,12 @@
     "workspaceContains:.loopboard/TODO.md"
   ],
   "contributes": {
+    "jsonValidation": [
+      {
+        "fileMatch": ".loopboard/LOOP.json",
+        "url": "./media/loop.schema.json"
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {

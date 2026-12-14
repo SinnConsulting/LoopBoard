@@ -6,7 +6,7 @@ import { SettingsPanel } from './settingspanel';
 import { SidebarProvider } from './sidebar';
 import { toWebviewBoard, WebBoard } from './view';
 import {
-  Board, LoopId, LOOP_IDS, isLoopId, resolveModels, readModelsConfig, SetLookup, resolveOrchestrator,
+  Board, LoopId, LOOP_IDS, isLoopId as isBuiltinLoop, resolveModels, readModelsConfig, SetLookup, resolveOrchestrator,
   resolveTaskDefaults, draftRoutingFor,
 } from './model';
 import {
@@ -28,6 +28,7 @@ import {
 } from './idle';
 import { computeNudges, formatNudge, mergeNudgeItems, NudgeItem } from './nudge';
 import { legacyLoopTerminals } from './loop';
+import { RoleLoopEntry, configuredRoleIds, diffRoleLoops, isStartable, resolveRoleLoop, roleEntry, roleLoopEntries } from './roleloops';
 import { ContextReader, ContextReading } from './contextreader';
 import { AgentEdges, AgentRow, describeAgent, foldAgentEdges, describeAgentEdge, describeAgentSide, rowsForEdges } from './subagents';
 import { autoSyncPopup, decideAutoSync, describeSyncChanges } from './sync';
@@ -96,6 +97,8 @@ export class Controller {
   private autoPromoteFiring = new Set<string>();
   private whatsNew: { previous?: string; current?: string; url: string } | undefined;
   private loveOnDemand = false;
+  private roleLoopsOk: boolean | undefined;
+  private lastRoleEntries: RoleLoopEntry[] = [];
 
   constructor(
     private extensionUri: vscode.Uri,
@@ -199,8 +202,8 @@ export class Controller {
         : null;
       const u = l.running ? this.contextUsage.get(l.id) : undefined;
       const pending = this.contextPending.has(l.id);
-      const threshold = cfg.contextPercent;
-      const thresholdLabel = describeThreshold(threshold, cfg.contextAction);
+      const threshold = l.role ? 0 : cfg.contextPercent;
+      const thresholdLabel = l.role ? '' : describeThreshold(threshold, cfg.contextAction);
       l.context = u
         ? { used: u.used, window: u.window, percent: u.percent, pending, label: describeContext(u.used, u.window, pending), threshold, thresholdLabel }
         : pending && l.running
@@ -234,6 +237,7 @@ export class Controller {
       this.store.debugLog('info', 'popup', `warning - ${message}`);
       void vscode.window.showWarningMessage(message);
     }
+    this.observeRoleLoops();
     this.maybeNudge(this.lastBoard, board);
     this.lastBoard = board;
     this.flushPendingRestarts(board);
@@ -294,7 +298,8 @@ export class Controller {
     const cfg = this.config();
     let changed = false;
     let busyChanged = false;
-    for (const loop of LOOP_IDS) {
+    const entries = roleLoopEntries(this.store.roleLoops);
+    for (const loop of this.loopIds()) {
       if (!this.terminals.status().some((l) => l.id === loop && l.running)) {
         changed = this.contextUsage.has(loop) || changed;
         this.rememberEndedSession(loop);
@@ -310,7 +315,8 @@ export class Controller {
         changed = true;
         busyChanged = true;
       }
-      const reading = await this.contextReader.read(loop, cfg.orchestrator.model);
+      const entry = roleEntry(loop, entries);
+      const reading = await this.contextReader.read(loop, entry ? resolveRoleLoop(entry, cfg.orchestrator).model : cfg.orchestrator.model);
       if (!reading) {
         continue;
       }
@@ -322,6 +328,7 @@ export class Controller {
       const before = this.contextUsage.get(loop);
       this.contextUsage.set(loop, reading);
       if (!before || before.used !== reading.used || before.sessionId !== reading.sessionId) changed = true;
+      if (!isBuiltinLoop(loop)) continue;
       if (shouldClearTrip(reading.percent, cfg.contextPercent) && this.contextTripped.delete(loop)) {
         this.store.debugLog('info', 'context-rearm', `${loop} back to ${reading.percent}%, trip re-armed`);
       }
@@ -431,6 +438,52 @@ export class Controller {
   }
 
 
+  private loopIds(): LoopId[] {
+    return [...LOOP_IDS, ...configuredRoleIds(this.store.roleLoops)];
+  }
+
+  private isLoopId(x: unknown): x is LoopId {
+    return typeof x === 'string' && this.loopIds().includes(x);
+  }
+
+  private isRunning(loop: LoopId): boolean {
+    return this.terminals.status().some((l) => l.id === loop && l.running);
+  }
+
+  private observeRoleLoops(): void {
+    const parse = this.store.roleLoops;
+    if (!parse.ok) {
+      if (this.roleLoopsOk !== false) this.store.debugLog('info', 'loops-error', `LOOP.json does not parse, role rows hidden, terminals and schedules kept: ${parse.error}`);
+      this.roleLoopsOk = false;
+      return;
+    }
+    if (this.roleLoopsOk === false) this.store.debugLog('info', 'loops-error', 'LOOP.json parses again, role rows restored');
+    this.roleLoopsOk = true;
+    const diff = diffRoleLoops(this.lastRoleEntries, parse.entries, (loop) => this.isRunning(loop));
+    this.lastRoleEntries = parse.entries;
+    if (diff.detail) this.store.debugLog('info', 'loops-change', diff.detail);
+    for (const loop of diff.removed) this.forgetLoop(loop);
+  }
+
+  private forgetLoop(loop: LoopId): void {
+    this.cancelRestart(loop, 'removed from LOOP.json');
+    this.forgetAgents(loop);
+    this.contextUsage.delete(loop);
+    this.contextEnded.delete(loop);
+    this.contextTripped.delete(loop);
+    this.contextPending.delete(loop);
+  }
+
+  private openLoopState(loop: LoopId): void {
+    const state = roleEntry(loop, roleLoopEntries(this.store.roleLoops))?.state;
+    if (state === undefined) {
+      this.store.debugLog('verbose', 'loop-state', `${loop}: no state path configured`);
+      return;
+    }
+    this.store.debugLog('verbose', 'loop-state', `${loop} -> open ${state}`);
+    void vscode.commands.executeCommand('vscode.open', this.store.resolveWorkspacePath(state));
+  }
+
   private busyLoops(board: Board): LoopId[] {
     return busyLoops(board.tasks, this.agentBusy);
   }
@@ -497,7 +550,9 @@ export class Controller {
     const loop = schedule.loop;
     this.clearRestartTimer(loop);
     const running = this.terminals.status().some((l) => l.id === loop && l.running);
-    if (!appliesTo(schedule.action, running)) {
+    if (!isBuiltinLoop(loop) && !isStartable(roleEntry(loop, roleLoopEntries(this.store.roleLoops)))) {
+      this.store.debugLog('info', 'restart-skip', `${loop} ${schedule.action}: not a valid LOOP.json entry right now, nothing to do; ${this.describeAgents(loop, false)}`);
+    } else if (!appliesTo(schedule.action, running)) {
       this.store.debugLog('info', 'restart-skip', `${loop} ${schedule.action}: loop is ${running ? 'already running' : 'not running'}, nothing to do; ${this.describeAgents(loop, false)}`);
     } else {
       this.store.debugLog('info', 'restart-fire', `${loop} ${schedule.action}${schedule.force ? ' (forced: a task may be mid-flight)' : ''}; ${this.describeAgents(loop, schedule.action !== 'start')}`);
@@ -708,7 +763,7 @@ export class Controller {
   }
 
   private async onArmRestart(msg: any): Promise<void> {
-    if (!isLoopId(msg.loop)) return;
+    if (!this.isLoopId(msg.loop)) return;
     const loop: LoopId = msg.loop;
     const action: LoopAction = isLoopAction(msg.action) ? msg.action : 'restart';
     const minutes = parseMinutes(String(msg.minutes ?? ''));
@@ -717,7 +772,7 @@ export class Controller {
       return;
     }
     const repeat = !!msg.repeat;
-    const force = supportsForce(action) && !!msg.force;
+    const force = supportsForce(action) && (!isBuiltinLoop(loop) || !!msg.force);
     if (force && !(await this.confirmForcedRestart(loop, action))) {
       this.store.debugLog('info', 'gate-cancelled', `restart-force ${loop} ${action}`);
       return this.refresh('restart-arm');
@@ -730,14 +785,19 @@ export class Controller {
 
   private async confirmForcedRestart(loop: LoopId, action: LoopAction): Promise<boolean> {
     const verb = action === 'stop' ? 'stop' : 'restart';
-    const message = `Force-${verb} the ${loop} loop even while it is working on a task?`;
+    const role = !isBuiltinLoop(loop);
+    const message = role
+      ? `Force-${verb} the ${loop} role loop at whatever point it has reached?`
+      : `Force-${verb} the ${loop} loop even while it is working on a task?`;
     const confirmLabel = `Arm forced ${verb}`;
-    this.store.debugLog('info', 'popup', `confirm — ${message}`);
+    this.store.debugLog('info', 'popup', `confirm: ${message}`);
     const choice = await vscode.window.showWarningMessage(
       message,
       {
         modal: true,
-        detail: `A forced ${verb} kills the session mid-task. The task stays \`phase: inprogress\` with no worker attached, so under LOOP.md Rule 2 no loop claims new work until the next loop pass resumes it. Any subagents the session still has running are killed with it, mid-edit. Confirming now also covers the ${verb} itself: it fires later without asking again.`,
+        detail: role
+          ? `A scheduled ${verb} of a role loop is always forced: LoopBoard cannot yet tell whether the session is between two units, so it may cut the session mid-turn. Any subagents the session still has running are killed with it. The loop resumes from its own state file on its next start. Confirming now also covers the ${verb} itself: it fires later without asking again.`
+          : `A forced ${verb} kills the session mid-task. The task stays \`phase: inprogress\` with no worker attached, so under LOOP.md Rule 2 no loop claims new work until the next loop pass resumes it. Any subagents the session still has running are killed with it, mid-edit. Confirming now also covers the ${verb} itself: it fires later without asking again.`,
       },
       confirmLabel
     );
@@ -783,28 +843,31 @@ export class Controller {
       case 'createDraftWithAttach':
         return this.onCreateDraft(msg);
       case 'spawnLoop':
-        if (isLoopId(msg.loop)) {
+        if (this.isLoopId(msg.loop)) {
           if (!this.terminals.status().some((l) => l.id === msg.loop && l.running)) this.resetIdleClock(msg.loop, 'loop started');
           this.terminals.spawn(msg.loop);
         }
         return;
       case 'revealTerminal':
-        if (isLoopId(msg.loop)) this.terminals.reveal(msg.loop);
+        if (this.isLoopId(msg.loop)) this.terminals.reveal(msg.loop);
         return;
       case 'recycleLoop':
-        if (isLoopId(msg.loop)) {
+        if (this.isLoopId(msg.loop)) {
           this.clearContextTrip(msg.loop, 'manual restart');
           this.resetIdleClock(msg.loop, 'manual restart');
           this.terminals.recycle(msg.loop, false, this.describeAgents(msg.loop, true));
         }
         return;
       case 'stopLoop':
-        if (isLoopId(msg.loop)) this.stopLoop(msg.loop, 'loop stopped', this.describeAgents(msg.loop, true));
+        if (this.isLoopId(msg.loop)) this.stopLoop(msg.loop, 'loop stopped', this.describeAgents(msg.loop, true));
         return;
       case 'armRestart':
         return this.onArmRestart(msg);
+      case 'openLoopState':
+        if (this.isLoopId(msg.loop)) this.openLoopState(msg.loop);
+        return;
       case 'clearRestart':
-        if (isLoopId(msg.loop)) {
+        if (this.isLoopId(msg.loop)) {
           this.cancelRestart(msg.loop, 'cleared from the popover');
           return this.refresh('restart-clear');
         }
