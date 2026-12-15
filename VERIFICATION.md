@@ -2215,3 +2215,29 @@ and likewise cannot be verified headless.
       terminal runs: the terminal stays open, the row and its schedule go (`loops-change`).
     - An entry with `state` shows a State file link that opens the file. Typing in `LOOP.json`
       offers completion for the keys, `model` and `effort`, and marks a bad id or name while typing.
+86. **Role loops section on the Settings page (t-2362 review feedback): UNTESTED in the F5 host
+    (headless session).** Unit-tested in Docker (`test/roleloopsform.test.js`): rows from the raw
+    file, every edit kind, preservation of unknown keys and other entries, the canonical fixpoint,
+    one refusal per rule a page edit or add can break, both conflicts and the noop, the refusal of a
+    file that does not parse, the message shapes, the section model and the page texts;
+    `test/roleloops.test.js` pins `Store.writeRoleLoop` as the single `LOOP.json` write site.
+    Everything below needs an F5 host:
+    - The section "Role loops" sits directly below Orchestrator & Models and the Sections list
+      links to it; its note names this window's folder and `.loopboard/LOOP.json`; the table fits
+      the page width.
+    - The header line and the footer sentence name Role loops in `.loopboard/LOOP.json` as the one
+      per-project exception.
+    - Edit name, command, model, effort and state: each change writes the file on its own, the
+      sidebar row follows without a reload. Clearing name, model, effort or state removes the key;
+      the default option of model and effort shows the Orchestrator's value. The id is read-only.
+    - A refused change (bad command, reserved or duplicate name) shows the reason under the row and
+      the stored value again; a same-field change on disk wins and the reason shows above the table.
+    - Add with id and command appends the entry; a refused add keeps what was typed. With
+      `.loopboard/` but no `LOOP.json`, the first add creates the file.
+    - Remove asks a native modal named by id (mentioning the running terminal when it runs); only
+      Remove writes, the terminal stays open, the last removal leaves `"loops": []`.
+    - Break the JSON: the section shows the sidebar's error text and Open LOOP.json (opens the file),
+      no rows, no add row; a write attempted against a file broken after painting is refused.
+    - Without `.loopboard/`: only the initialize hint, no add row, nothing created.
+    - A hand edit of `LOOP.json` repaints the open page, held while a field has focus.
+    - A second window on another folder shows that folder's file, or the add row alone.

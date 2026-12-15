@@ -8,7 +8,7 @@ to markdown, spawns model-specific Claude Code loop terminals. Decisions: `decis
 `DECISIONS.md`); verification status: `VERIFICATION.md`.
 
 Storage under `.loopboard/`: `TODO.md` (slim task index, grammar v5), `DONE.md` (accepted, lazy),
-`LOOP.md` (rules + worker instructions), `tasks/<id>.md` (per-task detail), `LOOP.json` (read-only).
+`LOOP.md` (rules + worker instructions), `tasks/<id>.md` (per-task detail), `LOOP.json` (Settings page writes).
 
 ## Non-negotiable
 
@@ -131,7 +131,7 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   marker: fresh workspaces scaffold it, Sync never adds it to existing files. Caveat: a LOOP.md with NO sync markers at all is legacy-replaced wholesale
   on Sync, activation auto-sync included, no modal (backed up to `LOOP.md.bkp`). The gear opens LoopBoard's OWN settings page (t-sgrp),
   drawn from `contributes.configuration` (every key `scope: application`, so writes are always
-  Global); its `loopBoard.*` config listener lives and dies with that panel — `src/` has none
+  Global; its Role loops section alone writes this project's `LOOP.json` via `store.writeRoleLoop`); its `loopBoard.*` config listener lives and dies with that panel; `src/` has none
   otherwise, and configuration is still read on demand. `loopBoard.autoMigrateSettings` (default on) applies Migrate Config's bulk writes per activation; conflicts/sweeps stay manual.
 - Packaging: `.vscodeignore` keeps the `.vsix` to `out/` + `media/` + manifest/README;
   `vsce package` needs `--no-dependencies` (zero runtime deps).

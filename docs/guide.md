@@ -317,7 +317,7 @@ all state lives in `.loopboard/`.
   TODO.md          task index: one entry per active task (id, phase, model/effort/groomer/reviewer, Q&A)
   DONE.md          approved tasks, newest first (created on the first approval)
   LOOP.md          workflow rules + the loop instructions, re-read every pass
-  LOOP.json        optional role loops for the sidebar (JSON config, you write it)
+  LOOP.json        optional role loops for the sidebar (JSON config, Settings page or by hand)
   tasks/<id>.md    per task: meta, problem, description, goals, worklog, delivered
   cache/<id>/      attached images (created on the first attach)
   backup/          copies of TODO.md, kept by LoopBoard (created on the first copy)
@@ -371,9 +371,9 @@ section.
 
 Run your own long-lived Claude Code sessions next to the Orchestrator, each started by a slash
 command or skill of this repo (a steward, a watcher). Describe them in `.loopboard/LOOP.json`, a
-JSON file you (or a skill of yours) write by hand. It is not `.loopboard/LOOP.md`: that markdown
-file holds the loop rules, while `LOOP.json` only lists role loops. LoopBoard reads `LOOP.json`,
-never writes it, and the Orchestrator never loads it.
+per-project JSON file you edit in the **Role loops** section of the Settings page, or by hand (or
+with a skill of yours). It is not `.loopboard/LOOP.md`: that markdown file holds the loop rules,
+while `LOOP.json` only lists role loops. The Orchestrator never loads it.
 
 ```json
 {
@@ -424,6 +424,15 @@ never writes it, and the Orchestrator never loads it.
 - **Live.** Saving `LOOP.json` updates the rows without a reload; a running loop keeps what it was
   started with until its next start or restart. A state file under `.loopboard/` reloads the board
   on every update the loop writes (debounced).
+- **Settings page.** The **Role loops** section, below Orchestrator & Models, edits this window's
+  project's `LOOP.json` only. Each field change is saved on its own; clearing name, model, effort
+  or state removes the key. A change the checks above reject is refused with the reason and nothing
+  is written; when the file changed on disk in the same field, the disk wins and the page repaints.
+  The id of a row is fixed once added: another id is a remove plus an add. Add appends an entry
+  (creating the file if `.loopboard/` exists); Remove asks first and never closes a running
+  terminal. Every write is a canonical rewrite (two-space JSON, unknown keys and other entries
+  kept, your own formatting not). A file that does not parse is never written: the section shows
+  the error and **Open LOOP.json**.
 - **Versioning it.** If you gitignore `.loopboard/` as recommended, `LOOP.json` stays local. To
   share it, ignore `.loopboard/*` instead and add `!.loopboard/LOOP.json`.
 
@@ -553,7 +562,9 @@ either is stale.
 The sidebar's **Settings** link opens LoopBoard's settings page: the Orchestrator and the task
 models as one block, a reset per setting, **Synchronise Templates**, and **Open in VSCode Settings**
 (`@ext:SinnConsulting.loopboard-todo`) for search and JSON. They're ordinary user settings; see
-[Security model](#security-model) for why they're user-only. Questions like "can tasks run on
+[Security model](#security-model) for why they're user-only. The one exception is the **Role
+loops** section: it edits this project's `.loopboard/LOOP.json` (see [Role loops](#role-loops)),
+never a setting, with a canonical rewrite of the file. Questions like "can tasks run on
 Haiku?" are answered in [FAQ.md](https://github.com/SinnConsulting/LoopBoard/blob/main/FAQ.md).
 
 ### Orchestrator and models
