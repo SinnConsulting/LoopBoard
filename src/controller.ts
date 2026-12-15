@@ -14,6 +14,7 @@ import {
   ConfigPatch, MODEL_GRID_KEYS, SETTINGS_PREFIX,
 } from './settingsform';
 import { buildModelGrid, gridPatch } from './settingsgrid';
+import { RoleLoopEdit, SETTINGS_FOOTER_TEXT, SETTINGS_SCOPE_TEXT, buildRoleLoopsSection, logId, toRoleLoopEdit } from './roleloopsform';
 import { MigrationPlan, SettingValues, actionWrites, buildMigrationPlan, decideAutoMigrate, scanKeys } from './settingsmigrate';
 import { BoardAction, FieldPatch, actionRefusalToast, canonicalLine, refusalToast } from './merge';
 import { tagColorToast } from './tags';
@@ -249,6 +250,7 @@ export class Controller {
     BoardPanel.current?.post({ type: 'board', board: web });
     this.sidebar.post({ type: 'board', board: web });
     this.sidebar.setBadge(web.badge);
+    if (SettingsPanel.current) void this.postRoleLoops();
   }
 
   openBoard(): RevealTiming {
@@ -940,6 +942,12 @@ export class Controller {
         return this.onSettingsReset(String(msg.key ?? ''));
       case 'gridPatch':
         return this.onGridPatch(msg.slot, msg.field, msg.value);
+      case 'roleLoopEdit':
+        return this.onRoleLoopEdit(msg);
+      case 'roleLoopOpen':
+        this.store.debugLog('verbose', 'loops-open', 'LOOP.json');
+        void vscode.commands.executeCommand('vscode.open', this.store.roleLoopsFile);
+        return;
       case 'settingsScanStale':
         return this.onScanStale();
       case 'settingsMigrate':
@@ -1014,6 +1022,9 @@ export class Controller {
       type: 'settings',
       form: buildSettingsForm(sections, values),
       grid,
+      roleLoops: await this.roleLoopsSection(),
+      scopeText: SETTINGS_SCOPE_TEXT,
+      footerText: SETTINGS_FOOTER_TEXT,
       migrations,
       extensionId: EXTENSION_ID,
       problem: sections.length === 0
@@ -1082,6 +1093,46 @@ export class Controller {
     for (const patch of result.patches) await this.writeConfig(patch);
   }
 
+
+  private async roleLoopsSection() {
+    const section = buildRoleLoopsSection(this.store.roleLoopsText, await this.store.hasLoopboardDir(), this.store.workspaceName, this.config().orchestrator);
+    this.store.debugLog('verbose', 'loops-form', section.state === 'rows'
+      ? `${section.rows.length} row(s), ${section.rows.filter((r) => r.problems.length).length} flagged`
+      : section.state === 'nodir' ? 'no .loopboard/ directory' : `file-level error: ${oneLine(section.error)}`);
+    return section;
+  }
+
+  private async postRoleLoops(result?: { key: string; reason?: string; added?: boolean }): Promise<void> {
+    const roleLoops = await this.roleLoopsSection();
+    SettingsPanel.current?.post({ type: 'roleLoops', roleLoops, result });
+  }
+
+  private async onRoleLoopEdit(msg: any): Promise<void> {
+    const request = toRoleLoopEdit(msg?.kind, msg ?? {});
+    if (!request.ok) {
+      this.store.debugLog('info', 'settings-reject', `LOOP.json: ${request.reason}`);
+      return this.postRoleLoops({ key: 'section', reason: request.reason });
+    }
+    const edit = request.edit;
+    const key = edit.kind === 'add' ? 'add' : edit.kind === 'set' ? `${edit.index}/${edit.field}` : `${edit.index}/remove`;
+    if (edit.kind === 'remove' && !(await this.confirmRoleLoopRemove(edit))) return;
+    const outcome = await this.store.writeRoleLoop(edit);
+    await this.refresh('loops-write');
+    const reason = outcome.status === 'applied' || outcome.status === 'noop' ? undefined : outcome.reason;
+    return this.postRoleLoops({ key: outcome.status === 'conflict' ? 'section' : key, reason, added: edit.kind === 'add' && outcome.status === 'applied' });
+  }
+
+  private async confirmRoleLoopRemove(edit: Extract<RoleLoopEdit, { kind: 'remove' }>): Promise<boolean> {
+    const name = edit.id ? logId(edit.id) : `entry ${edit.index + 1}`;
+    const detail = edit.id && this.isRunning(edit.id)
+      ? `Its terminal is running and stays open; its sidebar row and its schedule go. The entry is removed from this project's LOOP.json.`
+      : `The entry is removed from this project's LOOP.json.`;
+    this.store.debugLog('info', 'popup', `confirm - Remove role loop ${name}?`);
+    const choice = await vscode.window.showWarningMessage(`Remove role loop ${name}?`, { modal: true, detail }, 'Remove');
+    const accepted = choice === 'Remove';
+    this.store.debugLog('info', 'popup-choice', `confirm-remove-role-loop ${name} -> ${accepted ? 'accepted' : 'cancelled'}`);
+    return accepted;
+  }
 
   private collectSettingValues(declared: string[]): SettingValues {
     const root = vscode.workspace.getConfiguration();

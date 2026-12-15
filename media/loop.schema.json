@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "LoopBoard role loops (.loopboard/LOOP.json)",
-  "description": "Role loops shown in the LoopBoard sidebar next to the Orchestrator. LoopBoard only reads this file; it never writes it.",
+  "description": "Role loops shown in the LoopBoard sidebar next to the Orchestrator. Per project. The Role loops section of the LoopBoard Settings page is the only writer and rewrites the whole file in canonical form.",
   "type": "object",
   "required": [
     "loops"

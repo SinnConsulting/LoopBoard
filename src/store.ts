@@ -8,6 +8,7 @@ import { promoteIndex, promoteIndexIfReady, promoteDetail, demoteIndex, demoteDe
 import { isEmptyOrMissing, planSync, SyncPlan } from './sync';
 import { Mutex } from './serialize';
 import { NO_ROLE_LOOPS, RoleLoopsParse, parseRoleLoops, oneLine } from './roleloops';
+import { RoleLoopEdit, RoleLoopEditResult, editRoleLoops } from './roleloopsform';
 import { attachRoute, stripAttachmentLink, unreferencedAttachments } from './attachments';
 import { parseRegistry, serializeRegistry, registryEntries, registryUnparsedCount, applyTagColor } from './tags';
 import {
@@ -27,6 +28,7 @@ export interface DraftRouting {
   reviewer?: string;
   reviewerEffort?: string;
 }
+export type RoleLoopWriteOutcome = RoleLoopEditResult | { status: 'failed' | 'nodir'; reason: string };
 export type ReorderOutcome = { status: MoveOutcome; message?: string };
 
 export type DebugLevel = 'off' | 'info' | 'verbose';
@@ -78,6 +80,7 @@ export class Store {
   private listeners: (() => void)[] = [];
   private _loopText = '';
   private _roleLoops: RoleLoopsParse = NO_ROLE_LOOPS;
+  private _roleLoopsText: string | undefined;
   private writeLock = new Mutex();
   private tmpSeq = 0;
   todoMissing = false;
@@ -163,6 +166,46 @@ export class Store {
     return this._roleLoops;
   }
 
+  get roleLoopsText(): string | undefined {
+    return this._roleLoopsText;
+  }
+
+  get roleLoopsFile(): vscode.Uri {
+    return this.roleLoopsUri;
+  }
+
+  async hasLoopboardDir(): Promise<boolean> {
+    return this.fileExists(this.loopboardUri);
+  }
+
+  async writeRoleLoop(edit: RoleLoopEdit): Promise<RoleLoopWriteOutcome> {
+    return this.writeLock.run(async (): Promise<RoleLoopWriteOutcome> => {
+      if (!(await this.fileExists(this.loopboardUri))) {
+        const reason = 'this workspace has no .loopboard/ directory; initialize the workspace first';
+        this.debugLog('info', 'settings-reject', `LOOP.json ${edit.kind}: ${reason}`);
+        return { status: 'nodir', reason };
+      }
+      const result = editRoleLoops(await this.readFile(this.roleLoopsUri), edit);
+      if (result.status === 'noop') {
+        this.debugLog('verbose', 'loops-write', `${result.detail}, nothing written`);
+        return result;
+      }
+      if (result.status !== 'applied') {
+        this.debugLog('info', result.status === 'conflict' ? 'conflict' : 'settings-reject', `LOOP.json ${edit.kind}: ${oneLine(result.reason)}`);
+        return result;
+      }
+      try {
+        await this.atomicWrite(this.roleLoopsUri, result.text);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        this.debugLog('info', 'loops-write-failed', `${result.detail}: ${oneLine(reason)}`);
+        return { status: 'failed', reason };
+      }
+      this.debugLog('info', 'loops-write', result.detail);
+      return result;
+    });
+  }
+
   dispose(): void {
     for (const w of this.watchers) w.dispose();
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
@@ -206,6 +249,7 @@ export class Store {
 
   private async readRoleLoops(): Promise<RoleLoopsParse> {
     const text = await this.readFile(this.roleLoopsUri);
+    this._roleLoopsText = text;
     if (text === undefined) {
       this.debugLog('verbose', 'loops-read', 'no LOOP.json');
       return NO_ROLE_LOOPS;

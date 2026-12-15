@@ -282,9 +282,12 @@ test('the schema patterns agree with the host on sample values', () => {
   }
 });
 
-test('the extension never writes LOOP.json and the template does not mention it', () => {
+test('exactly one store method writes LOOP.json, through atomicWrite, and the template does not mention it', () => {
   const store = fs.readFileSync(path.join(root, 'src', 'store.ts'), 'utf8');
   const uses = [...store.matchAll(/this\.roleLoopsUri\b.{0,2}/g)].map((m) => m[0]);
-  assert.deepEqual(uses, ['this.roleLoopsUri =', 'this.roleLoopsUri);'], 'assigned once, then only read');
+  assert.deepEqual(uses, ['this.roleLoopsUri =', 'this.roleLoopsUri;', 'this.roleLoopsUri),', 'this.roleLoopsUri, ', 'this.roleLoopsUri);']);
+  assert.equal(store.split('atomicWrite(this.roleLoopsUri').length - 1, 1);
+  const writer = store.match(/\n  async writeRoleLoop\([\s\S]*?\n  \}\n/);
+  assert.ok(writer && writer[0].includes('await this.atomicWrite(this.roleLoopsUri, result.text);'), 'the one write sits in writeRoleLoop');
   assert.ok(!fs.readFileSync(path.join(root, 'media', 'template-loop.md'), 'utf8').includes('LOOP.json'));
 });
