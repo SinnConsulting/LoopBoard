@@ -403,11 +403,20 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
   whitespace; a label equal to `Orchestrator`, `Opus`, `Sonnet` or `Fable`, or to an earlier
   entry's label (ignoring case), is flagged. The Orchestrator's own name cannot be changed.
 - **Rows.** The Orchestrator row comes first, then one row per entry in file order, each with
-  start, reveal, restart, stop, right-click scheduling and its own context usage bar (no restart
-  zone). One terminal per id: start on a running loop reveals it. Restart respawns with the entry's
-  current name, command, model and effort. Nothing automatic touches a role loop yet: no
-  context-limit restart, no `/clear`, no idle stop, no nudge. A scheduled restart or stop of a role
-  loop is always forced and asks for consent when you arm it.
+  start, reveal, restart, stop, right-click scheduling and its own context usage bar, measured
+  against the entry's own model, with the restart zone at `loopBoard.contextLimit.percent`. One
+  terminal per id: start on a running loop reveals it. Restart respawns with the entry's current
+  name, command, model and effort. The context limit is the one automatic action on a role loop:
+  once its own reading reaches the percent it is restarted like the restart button does, with the
+  entry's current command. It is always a restart, also with `loopBoard.contextLimit.action` set to
+  `clear` (the zone tooltip says `restart at <N>%`). It waits only while that loop's own session
+  has a live subagent (the label ends with "restart waiting for subagent"), never for a board task
+  In Progress. A flagged entry, or a `LOOP.json` that does not parse, is not restarted: its terminal
+  stays open, and the next poll restarts it once the entry is valid again. A launch command that
+  loads more than the limit at once trips again in every new session, as the Orchestrator would;
+  raise the percent or set it to `0` (both apply to every loop). No `/clear`, no idle stop and no
+  nudge reaches a role loop. A scheduled restart or stop of a role loop is always forced and asks
+  for consent when you arm it.
 - **Identity is the id.** The terminal belongs to the id and the Claude session is
   `--name loopboard-<project>-<id>-<suffix>`; the name never enters the command line. Rename an
   entry while it runs and the row label changes at once; the terminal keeps the tab name it was
@@ -522,7 +531,9 @@ in `docs/showcase/studio/scenes/`.
   only. A repo's `.vscode/settings.json` or `.devcontainer/devcontainer.json` cannot set them.
 - A `.loopboard/LOOP.json` command runs with your `loopBoard.permissionMode` too: **read
   `LOOP.json` before pressing ▶ on a role loop** in a repo you didn't author. The file has no
-  permission key, so it can never raise that mode.
+  permission key, so it can never raise that mode. A scheduled restart and the automatic
+  context-limit restart run whatever command the entry holds at that moment, not the one you
+  started.
 - VS Code Workspace Trust gates activation - but trusting a repo is not vetting its `LOOP.md`.
 
 ## Usage volume
@@ -673,8 +684,8 @@ show them.
 |---|---|---|
 | `loopBoard.permissionMode` | `auto` | `--permission-mode` passed to the `claude` CLI when spawning a loop terminal. This setting is deliberately **user-scoped only** - a cloned repository must never be able to decide how much authority your agent runs with. Applies on the next loop start (▶) or restart (♻): a running loop keeps what it was spawned with. |
 | `loopBoard.loopInterval` | `5` | Minutes between the loop's passes, passed to `/loop`; `5` (default). An invalid value falls back to 1. Applies on the next loop start (▶) or restart (♻): a running loop keeps what it was spawned with. |
-| `loopBoard.contextLimit.percent` | `35` | Automatically restart the loop once its Claude session fills this percentage of its context window. `35` (default) restarts it at 35%; `0` turns the feature off, so the loop is never restarted for its context size; the usage bar under the running loop row still shows either way. The window is taken from the model that actually ran, as recorded in the session transcript (the 5-series models are 1,000,000 tokens natively; a `[1m]` suffix also means 1,000,000; anything unrecognised falls back to 200,000), so `35` on a 1M window is the 350k mark and on a 200k fallback window the 70k mark. A loop with a task In Progress or a live subagent is **never** interrupted: the restart waits for it to go idle. |
-| `loopBoard.contextLimit.action` | `recycle` | What to do with a loop terminal when `loopBoard.contextLimit.percent` trips. |
+| `loopBoard.contextLimit.percent` | `35` | Automatically restart the loop once its Claude session fills this percentage of its context window. `35` (default) restarts it at 35%; `0` turns the feature off, so the loop is never restarted for its context size; the usage bar under the running loop row still shows either way. The window is taken from the model that actually ran, as recorded in the session transcript (the 5-series models are 1,000,000 tokens natively; a `[1m]` suffix also means 1,000,000; anything unrecognised falls back to 200,000), so `35` on a 1M window is the 350k mark and on a 200k fallback window the 70k mark. This covers role loops too, each against its own reading and its own model's window. The Orchestrator with a task In Progress or a live subagent is **never** interrupted: the restart waits for it to go idle; a role loop waits only for its own live subagents. |
+| `loopBoard.contextLimit.action` | `recycle` | What to do with the Orchestrator's terminal when `loopBoard.contextLimit.percent` trips. A role loop from `.loopboard/LOOP.json` is always restarted with its entry's current command, whatever this says: `/clear` is never sent to it. |
 | `loopBoard.nudgeLoops` | `true` | When a board change gives the loop something to do (feedback on any card, a story whose questions are now FULLY answered, a task promoted to Backlog), paste a line naming that task into the Orchestrator's running loop terminal, so it acts on the change now instead of on its next scheduled pass. The text only seeds the REPL input, so it never interrupts work in flight, and it only ever supplements the loop's own board re-read. No running terminal: the nudge is held for its next start. Off disables the nudges entirely; loops keep working exactly as before. |
 | `loopBoard.idleStop.enabled` | `false` | Off (default): a loop runs until you stop it. On: stop a loop that has been idle for `loopBoard.idleStop.minutes` - idle meaning it owns no In Progress task and its session has no live subagent, the same busy test the context-limit restart waits on. A warning counts down the 30 seconds before the stop; its **Cancel** button keeps the loop running (restarts the idle clock), and with no click the stop goes ahead. The warning closes itself once the loop stops, turns busy or is stopped or restarted by hand. The stop is exactly the ■ button: the terminal closes and any scheduled start/restart/stop for that loop is cancelled. A busy loop is never stopped, and a loop that turns busy during the 30 seconds keeps running. Start it again with ▶. |
 | `loopBoard.idleStop.minutes` | `60` | Only applies while `loopBoard.idleStop.enabled` is on. How many minutes a loop must be idle before it is stopped; `60` (default). The warning appears 30 seconds before that mark, and the stop behaves exactly like the ■ button. An invalid value falls back to 60. |

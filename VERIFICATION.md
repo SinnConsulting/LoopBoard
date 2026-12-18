@@ -2197,8 +2197,22 @@ and likewise cannot be verified headless.
       loopboard-<project>-steward-<4 hex> '/steward x'` and the command is submitted by the lone Enter
       after the boot delay (whether a skill command needs that same timing is unverified).
     - Reveal, restart (respawns with the current name, command, model and effort) and stop act at once;
-      the context bar shows the loop's own usage with no restart zone; nothing automatic (context
-      limit, `/clear`, idle stop, nudge) touches it.
+      the context bar shows the loop's own usage with the restart zone at
+      `loopBoard.contextLimit.percent`, same position and colour as the Orchestrator's, tooltip
+      `restart at <N>%` also with `loopBoard.contextLimit.action: clear`; at `0` no row has a zone.
+      No `/clear`, idle stop or nudge touches it.
+    - Context trip (pure rules unit-tested in `test/roleloops.test.js`): with the percent below the
+      loop's reading, the role terminal is closed and reopened with a new `--name` suffix and the
+      entry's current command (`context-trip`, `context-fire <id> recycle`, with the `clear` setting
+      the line says it does not apply to a role loop); `/clear` never reaches it; another loop is
+      not restarted.
+    - Wait: with a live subagent in the role session the bar turns to the pending colour and the
+      label ends with "restart waiting for subagent" (`context-defer` names the subagent, never a
+      task); a board task In Progress does not hold it; it fires on the first poll or refresh after
+      the subagent is gone.
+    - Skipped: flag the entry (or break the JSON) while its reading is over the limit: the terminal
+      stays open, the bar stays, one `context-skip` line per session says the terminal is left as
+      is; fix the entry and the next poll restarts it.
     - A long name is cut with an ellipsis on one line, the buttons stay in the row, and hovering the
       label shows the full name and `id: steward`.
     - Right-click scheduling: a scheduled start behaves as today; restart and stop show the force box

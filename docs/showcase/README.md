@@ -401,11 +401,20 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
   whitespace; a label equal to `Orchestrator`, `Opus`, `Sonnet` or `Fable`, or to an earlier
   entry's label (ignoring case), is flagged. The Orchestrator's own name cannot be changed.
 - **Rows.** The Orchestrator row comes first, then one row per entry in file order, each with
-  start, reveal, restart, stop, right-click scheduling and its own context usage bar (no restart
-  zone). One terminal per id: start on a running loop reveals it. Restart respawns with the entry's
-  current name, command, model and effort. Nothing automatic touches a role loop yet: no
-  context-limit restart, no `/clear`, no idle stop, no nudge. A scheduled restart or stop of a role
-  loop is always forced and asks for consent when you arm it.
+  start, reveal, restart, stop, right-click scheduling and its own context usage bar, measured
+  against the entry's own model, with the restart zone at `loopBoard.contextLimit.percent`. One
+  terminal per id: start on a running loop reveals it. Restart respawns with the entry's current
+  name, command, model and effort. The context limit is the one automatic action on a role loop:
+  once its own reading reaches the percent it is restarted like the restart button does, with the
+  entry's current command. It is always a restart, also with `loopBoard.contextLimit.action` set to
+  `clear` (the zone tooltip says `restart at <N>%`). It waits only while that loop's own session
+  has a live subagent (the label ends with "restart waiting for subagent"), never for a board task
+  In Progress. A flagged entry, or a `LOOP.json` that does not parse, is not restarted: its terminal
+  stays open, and the next poll restarts it once the entry is valid again. A launch command that
+  loads more than the limit at once trips again in every new session, as the Orchestrator would;
+  raise the percent or set it to `0` (both apply to every loop). No `/clear`, no idle stop and no
+  nudge reaches a role loop. A scheduled restart or stop of a role loop is always forced and asks
+  for consent when you arm it.
 - **Identity is the id.** The terminal belongs to the id and the Claude session is
   `--name loopboard-<project>-<id>-<suffix>`; the name never enters the command line. Rename an
   entry while it runs and the row label changes at once; the terminal keeps the tab name it was
