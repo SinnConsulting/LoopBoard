@@ -2153,7 +2153,14 @@ and likewise cannot be verified headless.
 80. **Feedback card selects and fold copy (t-9ddd): UNTESTED in the F5 host (headless session).**
     Source text is pinned in `test/board-feedback-draft.test.js` and `test/question-status.test.js`.
     - A Feedback card shows Groom with and Groom effort before Work with, On hold last; a pick
-      writes `groomer:` / `groomer-effort:`. Backlog, In Progress and Review cards show none.
+      writes `groomer:` / `groomer-effort:`.
+    - Routing row on every card (t-2362 second review feedback, also UNTESTED in the F5 host): an
+      expanded card in each of New, Backlog, In Progress, Feedback and Review shows one row with
+      Groom with, Groom effort, Work with, Work effort, Review with, Review effort, each pair behind
+      its label; a collapsed card and the Done rows show none. On a Backlog, In Progress and Review
+      card a Groom with pick writes `groomer:` and a Groom effort pick `groomer-effort:` to that
+      entry only (the default option removes the key); the hold badge stays off those cards. At a
+      narrow panel width the row wraps onto a second line inside the card.
     - `groomer: none` on a Feedback card shows the "on hold" badge.
     - The wait tooltip and the answer placeholder say the groomer folds the answers and the task
       returns to Backlog; no copy says the worker resumes. A fully answered card shows the amber

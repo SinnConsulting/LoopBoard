@@ -1660,22 +1660,19 @@
       workSel.append(o);
     }
     workSel.addEventListener('change', (e) => commitSelect(t, 'model', normModelValue(e.target.value, workDefOpt)));
-    let groomSel = null;
-    if (t.phase === 'new' || t.phase === 'feedback') {
-      const groomDefOpt = groomerDefaultOpt();
-      const groomVal = groomerSelectValue(t.groomer, groomDefOpt);
-      groomSel = h('select', { class: 'model-select', 'aria-label': 'Groom with', 'data-field': 'groomer' });
-      for (const opt of groomerOptions(groomDefOpt, groomVal)) {
-        const o = h('option', { value: opt }, opt);
-        if (opt === groomVal) o.selected = true;
-        groomSel.append(o);
-      }
-      groomSel.addEventListener('change', (e) => commitSelect(t, 'groomer', normGroomerValue(e.target.value, groomDefOpt)));
+    const groomDefOpt = groomerDefaultOpt();
+    const groomVal = groomerSelectValue(t.groomer, groomDefOpt);
+    const groomSel = h('select', { class: 'model-select', 'aria-label': 'Groom with', 'data-field': 'groomer' });
+    for (const opt of groomerOptions(groomDefOpt, groomVal)) {
+      const o = h('option', { value: opt }, opt);
+      if (opt === groomVal) o.selected = true;
+      groomSel.append(o);
     }
+    groomSel.addEventListener('change', (e) => commitSelect(t, 'groomer', normGroomerValue(e.target.value, groomDefOpt)));
     const selectsRow = h('div', { class: 'card-selects', style: { display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', flexWrap: 'wrap' } },
-      groomSel ? h('span', { class: 'muted-11' }, 'Groom with') : null,
+      h('span', { class: 'muted-11' }, 'Groom with'),
       groomSel,
-      groomSel ? groomEffortSelect(t) : null,
+      groomEffortSelect(t),
       h('span', { class: 'muted-11' }, 'Work with'),
       workSel,
       workEffortSelect(t),

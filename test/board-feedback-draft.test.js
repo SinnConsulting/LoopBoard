@@ -19,11 +19,14 @@ function block(text, marker) {
   throw new Error('unbalanced braces after ' + marker);
 }
 
-test('the Groom with select is built for New and Feedback cards only, by the one existing block', () => {
+test('the Groom with select is built for cards in every phase, by the one existing block', () => {
   const card = block(board, 'function renderCard(');
-  assert.match(card, /if \(t\.phase === 'new' \|\| t\.phase === 'feedback'\) \{\s*const groomDefOpt = groomerDefaultOpt\(\);/);
+  const groomBlock = card.slice(0, card.indexOf('const groomDefOpt = groomerDefaultOpt();'));
+  assert.ok(groomBlock.length < card.length, 'renderCard builds the Groom with select');
+  assert.doesNotMatch(groomBlock, /t\.phase === 'new' \|\| t\.phase === 'feedback'/, 'no phase condition before the Groom with block');
   assert.equal((card.match(/'Groom with'/g) || []).length, 2, 'one select and one label: no second copy of the block');
-  assert.match(card, /groomSel \? groomEffortSelect\(t\) : null/);
+  assert.match(card, /groomSel,\s*groomEffortSelect\(t\),/);
+  assert.doesNotMatch(card, /groomSel \?/);
 });
 
 test('a Feedback card with groomer none shows the hold badge', () => {
