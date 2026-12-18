@@ -29,11 +29,14 @@ import {
 } from './idle';
 import { computeNudges, formatNudge, mergeNudgeItems, NudgeItem } from './nudge';
 import { legacyLoopTerminals } from './loop';
-import { RoleLoopEntry, configuredRoleIds, diffRoleLoops, isStartable, resolveRoleLoop, roleEntry, roleLoopEntries, oneLine } from './roleloops';
+import {
+  RoleLoopEntry, configuredRoleIds, contextActionFor, contextStep, contextWaitNote, describeContextFire, describeLoopContext, diffRoleLoops, isStartable,
+  resolveRoleLoop, roleEntry, roleLoopEntries, oneLine,
+} from './roleloops';
 import { ContextReader, ContextReading } from './contextreader';
 import { AgentEdges, AgentRow, describeAgent, foldAgentEdges, describeAgentEdge, describeAgentSide, rowsForEdges } from './subagents';
 import { autoSyncPopup, decideAutoSync, describeSyncChanges } from './sync';
-import { ContextAction, describeContext, describeThreshold, isStaleSession, sanitizeContextAction, sanitizeContextPercent, shouldClearTrip, shouldTrip } from './context';
+import { ContextAction, describeThreshold, isStaleSession, sanitizeContextAction, sanitizeContextPercent, shouldClearTrip, shouldTrip } from './context';
 import { AutoPromoteArm, createArm, evaluateArm } from './autopromote';
 import { currentReleaseUrl, decideWhatsNew, describeWhatsNew, describeWhatsNewOnDemand, RELEASES_URL, WhatsNewSource } from './whatsnew';
 import { WhatsNewPanel } from './whatsnewpanel';
@@ -80,6 +83,7 @@ export class Controller {
   private contextUsage = new Map<LoopId, ContextReading>();
   private contextTripped = new Map<LoopId, string>();
   private contextPending = new Set<LoopId>();
+  private contextSkipped = new Map<LoopId, string>();
   private contextEnded = new Map<LoopId, string>();
   private agentBusy = new Set<LoopId>();
   private agentRows = new Map<LoopId, AgentRow[]>();
@@ -203,12 +207,12 @@ export class Controller {
         : null;
       const u = l.running ? this.contextUsage.get(l.id) : undefined;
       const pending = this.contextPending.has(l.id);
-      const threshold = l.role ? 0 : cfg.contextPercent;
-      const thresholdLabel = l.role ? '' : describeThreshold(threshold, cfg.contextAction);
+      const threshold = cfg.contextPercent;
+      const thresholdLabel = describeThreshold(threshold, contextActionFor(l.id, cfg.contextAction));
       l.context = u
-        ? { used: u.used, window: u.window, percent: u.percent, pending, label: describeContext(u.used, u.window, pending), threshold, thresholdLabel }
+        ? { used: u.used, window: u.window, percent: u.percent, pending, label: describeLoopContext(l.id, u.used, u.window, pending), threshold, thresholdLabel }
         : pending && l.running
-          ? { used: 0, window: 0, percent: 0, pending, label: 'restart waiting for task', threshold, thresholdLabel }
+          ? { used: 0, window: 0, percent: 0, pending, label: contextWaitNote(l.id), threshold, thresholdLabel }
           : null;
       l.agents = (l.running ? this.agentRows.get(l.id) ?? [] : []).map((r) => describeAgent(r, now, titleOf));
       const idle = cfg.idleStopEnabled && l.running ? this.idleStates.get(l.id) : undefined;
@@ -307,6 +311,7 @@ export class Controller {
         this.rememberEndedSession(loop);
         this.contextTripped.delete(loop);
         this.contextPending.delete(loop);
+        this.contextSkipped.delete(loop);
         if (this.forgetAgents(loop)) {
           changed = true;
           busyChanged = true;
@@ -330,14 +335,20 @@ export class Controller {
       const before = this.contextUsage.get(loop);
       this.contextUsage.set(loop, reading);
       if (!before || before.used !== reading.used || before.sessionId !== reading.sessionId) changed = true;
-      if (!isBuiltinLoop(loop)) continue;
       if (shouldClearTrip(reading.percent, cfg.contextPercent) && this.contextTripped.delete(loop)) {
         this.store.debugLog('info', 'context-rearm', `${loop} back to ${reading.percent}%, trip re-armed`);
       }
-      if (!shouldTrip(reading.percent, cfg.contextPercent, reading.sessionId, this.contextTripped.get(loop))) continue;
+      const over = shouldTrip(reading.percent, cfg.contextPercent, reading.sessionId, this.contextTripped.get(loop));
+      const busy = !this.lastBoard || this.busyLoops(this.lastBoard).includes(loop);
+      const step = contextStep(over, this.terminals.canSpawn(loop), busy);
+      if (step === 'none') continue;
+      if (step === 'skip') {
+        this.skipContextRestart(loop, `${reading.percent}% >= ${cfg.contextPercent}%`);
+        continue;
+      }
       this.contextTripped.set(loop, reading.sessionId);
       this.store.debugLog('info', 'context-trip', `${loop} ${reading.percent}% >= ${cfg.contextPercent}% (${reading.used}/${reading.window})`);
-      if (!this.lastBoard || this.busyLoops(this.lastBoard).includes(loop)) {
+      if (step === 'defer') {
         this.contextPending.add(loop);
         const why = this.lastBoard ? this.describeBusy(loop, this.lastBoard) : 'board not loaded yet';
         this.store.debugLog('info', 'context-defer', `${loop}: ${why}, waiting for idle`);
@@ -397,10 +408,16 @@ export class Controller {
     for (const row of edges.started) this.store.debugLog('info', 'agents-start', `${loop} ${describeAgentEdge('start', row, now)}`);
   }
 
-  private fireContextRestart(loop: LoopId, action: ContextAction): void {
+  private fireContextRestart(loop: LoopId, configured: ContextAction): void {
     this.contextPending.delete(loop);
+    if (!this.terminals.canSpawn(loop)) {
+      this.skipContextRestart(loop, 'pending restart came due');
+      return;
+    }
+    this.contextSkipped.delete(loop);
+    const action = contextActionFor(loop, configured);
     const ended = this.rememberEndedSession(loop);
-    this.store.debugLog('info', 'context-fire', `${loop} ${action}${ended ? `, ended session ${ended}` : ''}; ${this.describeAgents(loop, true)}`);
+    this.store.debugLog('info', 'context-fire', `${loop} ${describeContextFire(loop, configured)}${ended ? `, ended session ${ended}` : ''}; ${this.describeAgents(loop, true)}`);
     if (action === 'clear') this.terminals.clearSession(loop);
     else {
       this.resetIdleClock(loop, 'context recycle');
@@ -408,17 +425,27 @@ export class Controller {
     }
   }
 
+  private skipContextRestart(loop: LoopId, why: string): void {
+    this.contextPending.delete(loop);
+    this.contextTripped.delete(loop);
+    const sessionId = this.contextUsage.get(loop)?.sessionId ?? '';
+    if (this.contextSkipped.get(loop) === sessionId) return;
+    this.contextSkipped.set(loop, sessionId);
+    this.store.debugLog('info', 'context-skip', `${loop} ${why}: not a valid LOOP.json entry right now, its terminal is left as is, retried while the reading stays over the limit; ${this.describeAgents(loop, false)}`);
+  }
+
   private flushPendingContext(board: Board): void {
     if (this.contextPending.size === 0) return;
     const busy = this.busyLoops(board);
-    const action = this.config().contextAction;
+    const configured = this.config().contextAction;
     for (const loop of [...this.contextPending]) {
-      if (!busy.includes(loop)) this.fireContextRestart(loop, action);
+      if (!busy.includes(loop)) this.fireContextRestart(loop, configured);
     }
   }
 
   private clearContextTrip(loop: LoopId, reason: string): void {
     const ended = this.rememberEndedSession(loop);
+    this.contextSkipped.delete(loop);
     if (!this.contextPending.has(loop) && !this.contextTripped.has(loop)) return;
     this.contextPending.delete(loop);
     this.contextTripped.delete(loop);
@@ -474,6 +501,7 @@ export class Controller {
     this.contextEnded.delete(loop);
     this.contextTripped.delete(loop);
     this.contextPending.delete(loop);
+    this.contextSkipped.delete(loop);
   }
 
   private openLoopState(loop: LoopId): void {
@@ -492,7 +520,7 @@ export class Controller {
 
   private describeBusy(loop: LoopId, board: Board): string {
     const reasons: string[] = [];
-    if (board.tasks.some((t) => t.phase === 'inprogress')) reasons.push('task in progress');
+    if (isBuiltinLoop(loop) && board.tasks.some((t) => t.phase === 'inprogress')) reasons.push('task in progress');
     const rows = this.agentRows.get(loop) ?? [];
     if (rows.length) {
       const now = Date.now();

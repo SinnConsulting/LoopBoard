@@ -291,3 +291,81 @@ test('exactly one store method writes LOOP.json, through atomicWrite, and the te
   assert.ok(writer && writer[0].includes('await this.atomicWrite(this.roleLoopsUri, result.text);'), 'the one write sits in writeRoleLoop');
   assert.ok(!fs.readFileSync(path.join(root, 'media', 'template-loop.md'), 'utf8').includes('LOOP.json'));
 });
+
+const { busyLoops } = require('../out-test/schedule');
+const controllerSrc = fs.readFileSync(path.join(root, 'src', 'controller.ts'), 'utf8');
+function methodBody(name) {
+  const start = Math.max(controllerSrc.indexOf(`  private ${name}(`), controllerSrc.indexOf(`  private async ${name}(`));
+  assert.ok(start >= 0, `src/controller.ts must define ${name}`);
+  let depth = 0;
+  for (let i = controllerSrc.indexOf('{', controllerSrc.indexOf(')', start)); i < controllerSrc.length; i++) {
+    if (controllerSrc[i] === '{') depth++;
+    else if (controllerSrc[i] === '}' && --depth === 0) return controllerSrc.slice(start, i + 1);
+  }
+  throw new Error('unbalanced ' + name);
+}
+
+test('context action and zone tooltip: the Orchestrator follows the setting, a role loop is always restarted', () => {
+  const { describeThreshold } = require('../out-test/context');
+  for (const configured of ['clear', 'recycle']) {
+    assert.equal(R.contextActionFor('orchestrator', configured), configured);
+    assert.equal(R.contextActionFor('scout', configured), 'recycle');
+    assert.equal(describeThreshold(35, R.contextActionFor('scout', configured)), 'restart at 35%');
+    assert.equal(R.describeContextFire('orchestrator', configured), configured);
+  }
+  assert.equal(describeThreshold(35, R.contextActionFor('orchestrator', 'clear')), '/clear at 35%');
+  assert.equal(describeThreshold(35, R.contextActionFor('orchestrator', 'recycle')), 'restart at 35%');
+  assert.equal(describeThreshold(0, R.contextActionFor('scout', 'recycle')), '');
+  assert.equal(R.describeContextFire('scout', 'recycle'), 'recycle');
+  assert.equal(R.describeContextFire('scout', 'clear'), 'recycle (contextLimit.action clear does not apply to a role loop)');
+});
+
+test('context label: a role loop waits for a subagent, the Orchestrator keeps its text', () => {
+  const { describeContext } = require('../out-test/context');
+  for (const pending of [false, true]) {
+    assert.equal(R.describeLoopContext('orchestrator', 70000, 200000, pending), describeContext(70000, 200000, pending));
+  }
+  assert.equal(R.describeLoopContext('scout', 70000, 200000, false), describeContext(70000, 200000));
+  assert.equal(R.describeLoopContext('scout', 70000, 200000, true), 'ctx 70k / 200k · 35% · restart waiting for subagent');
+  assert.equal(R.contextWaitNote('orchestrator'), 'restart waiting for task');
+  assert.equal(R.contextWaitNote('scout'), 'restart waiting for subagent');
+});
+
+test('contextStep: under the limit nothing, not startable skip, busy defer, else fire', () => {
+  for (const s of [false, true]) for (const b of [false, true]) assert.equal(R.contextStep(false, s, b), 'none');
+  assert.equal(R.contextStep(true, false, false), 'skip');
+  assert.equal(R.contextStep(true, false, true), 'skip');
+  assert.equal(R.contextStep(true, true, true), 'defer');
+  assert.equal(R.contextStep(true, true, false), 'fire');
+});
+
+test('busyLoops holds a role loop only for its own live subagents', () => {
+  assert.ok(!busyLoops([{ phase: 'inprogress' }], []).includes('scout'), 'a task In Progress does not hold a role loop');
+  assert.deepEqual(busyLoops([], ['scout']), ['scout'], 'a role subagent does not hold the Orchestrator');
+  assert.deepEqual(busyLoops([{ phase: 'inprogress' }], ['scout']).sort(), ['orchestrator', 'scout']);
+  assert.ok(!busyLoops([], ['other']).includes('scout'));
+});
+
+test('controller: role rows get the zone, the trip covers every loop, the fire is guarded by canSpawn', () => {
+  const build = methodBody('buildWebBoard');
+  assert.ok(!build.includes('l.role ? 0'), 'a role row has a restart zone');
+  assert.match(build, /describeThreshold\(threshold, contextActionFor\(l\.id, cfg\.contextAction\)\)/);
+  assert.ok(!build.includes("'restart waiting for task'"));
+  const poll = methodBody('pollContextOnce');
+  assert.ok(!poll.includes('if (!isBuiltinLoop(loop)) continue;'), 'the trip is evaluated for role loops too');
+  const step = poll.indexOf('contextStep(');
+  assert.ok(step > 0 && step < poll.indexOf('this.contextTripped.set('), 'startable is decided before the trip marker is set');
+  assert.match(poll, /this\.terminals\.canSpawn\(loop\)/);
+  const fire = methodBody('fireContextRestart');
+  assert.ok(fire.indexOf('this.terminals.canSpawn(loop)') > 0);
+  assert.ok(fire.indexOf('this.terminals.canSpawn(loop)') < fire.indexOf('this.rememberEndedSession('), 'canSpawn is tested before the session is marked ended');
+  assert.match(fire, /const action = contextActionFor\(loop, configured\);/);
+  assert.match(fire, /if \(action === 'clear'\) this\.terminals\.clearSession\(loop\);/);
+  assert.equal([...controllerSrc.matchAll(/this\.terminals\.clearSession\(/g)].length, 1);
+  const skip = methodBody('skipContextRestart');
+  assert.match(skip, /this\.contextTripped\.delete\(loop\)/);
+  assert.match(skip, /'context-skip'/);
+  assert.match(skip, /terminal is left as is/);
+  assert.match(methodBody('describeBusy'), /isBuiltinLoop\(loop\) && board\.tasks\.some/);
+  for (const name of ['clearContextTrip', 'forgetLoop']) assert.match(methodBody(name), /this\.contextSkipped\.delete\(loop\)/, name);
+});

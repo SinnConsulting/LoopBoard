@@ -1,5 +1,6 @@
 import { LOOPS, LoopId, Model, Effort, BUILTIN_MODEL_IDS, EFFORT_LEVELS, isLoopId, isModel, isValidEffort, isValidModelString } from './model';
 import { buildClaudeBase, loopTerminalName, LEGACY_LOOP_TERMINALS } from './loop';
+import { ContextAction, describeContext } from './context';
 
 export const ROLE_ID_MAX = 24;
 export const ROLE_ID_PATTERN = '^[a-z][a-z0-9]{0,23}$';
@@ -262,4 +263,30 @@ export function diffRoleLoops(before: readonly RoleLoopEntry[], after: readonly 
     parts.push(`removed ${id}${running(id) ? ' (its terminal stays open, its schedule is cancelled)' : ''}`);
   }
   return { detail: parts.join('; '), removed };
+}
+
+export function contextActionFor(loop: LoopId, configured: ContextAction): ContextAction {
+  return isLoopId(loop) ? configured : 'recycle';
+}
+
+export function contextWaitNote(loop: LoopId): string {
+  return isLoopId(loop) ? 'restart waiting for task' : 'restart waiting for subagent';
+}
+
+export function describeLoopContext(loop: LoopId, used: number, window: number, pending: boolean): string {
+  if (isLoopId(loop)) return describeContext(used, window, pending);
+  return `${describeContext(used, window)}${pending ? ` · ${contextWaitNote(loop)}` : ''}`;
+}
+
+export function describeContextFire(loop: LoopId, configured: ContextAction): string {
+  const action = contextActionFor(loop, configured);
+  return action === configured ? action : `${action} (contextLimit.action ${configured} does not apply to a role loop)`;
+}
+
+export type ContextStep = 'none' | 'skip' | 'defer' | 'fire';
+
+export function contextStep(over: boolean, startable: boolean, busy: boolean): ContextStep {
+  if (!over) return 'none';
+  if (!startable) return 'skip';
+  return busy ? 'defer' : 'fire';
 }
