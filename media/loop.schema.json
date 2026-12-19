@@ -63,6 +63,11 @@
             "type": "string",
             "description": "Workspace-relative path of the loop's state file, without ..; the row shows a link that opens it. LoopBoard never reads it.",
             "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*\\.\\.)[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+          },
+          "contextLimit": {
+            "type": "string",
+            "description": "Context limit of this loop: a percentage of its model's window from 1% to 100% (for example \"40%\") or a token count from 1k to 9999k (for example \"120k\"). The loop is restarted with its own command once its context reaches the limit, between two units. Without it the loop uses loopBoard.contextLimit.percent.",
+            "pattern": "^(?:(?:100|[1-9][0-9]?)%|[1-9][0-9]{0,3}k)$"
           }
         }
       }

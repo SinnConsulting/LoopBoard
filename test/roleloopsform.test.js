@@ -187,3 +187,27 @@ test('page texts name the section and the file, without an em dash', () => {
   assert.ok(F.ROLE_LOOPS_APPLIES_TEXT.includes(APPLIES_RESTART_TAIL));
   for (const t of [F.SETTINGS_SCOPE_TEXT, F.SETTINGS_FOOTER_TEXT, note, F.ROLE_LOOPS_APPLIES_TEXT]) assert.ok(!/[\u2013\u2014\u2015]/.test(t));
 });
+
+test('contextLimit on the page: set, clear, refusal with the host reason, add writes it last, placeholder shows the global value', () => {
+  const t = text(base());
+  const setIt = F.editRoleLoops(t, set(1, 'bill', 'contextLimit', ' 40% ', ''));
+  assert.equal(setIt.status, 'applied');
+  assert.equal(JSON.parse(setIt.text).loops[1].contextLimit, '40%');
+  const cleared = F.editRoleLoops(setIt.text, set(1, 'bill', 'contextLimit', '', '40%'));
+  assert.equal(cleared.status, 'applied');
+  assert.ok(!('contextLimit' in JSON.parse(cleared.text).loops[1]));
+  for (const bad of ['40', '0%', '101%', '120K', '1.5k']) {
+    const r = F.editRoleLoops(t, set(1, 'bill', 'contextLimit', bad, ''));
+    assert.equal(r.status, 'refused', bad);
+    assert.equal(r.reason, R.CONTEXT_LIMIT_PROBLEM, bad);
+  }
+  const added = F.editRoleLoops(t, { kind: 'add', entry: { contextLimit: '120k', id: 'next', command: '/n', state: 'a.md' } });
+  assert.equal(added.status, 'applied');
+  assert.deepEqual(Object.keys(JSON.parse(added.text).loops[2]), ['id', 'command', 'state', 'contextLimit']);
+  assert.equal(F.editRoleLoops(t, { kind: 'add', entry: { id: 'next', command: '/n', contextLimit: '40' } }).status, 'refused');
+  const rows = F.roleLoopRows(setIt.text);
+  assert.equal(rows.rows[1].contextLimit, '40%');
+  assert.equal(F.buildRoleLoopsSection(t, true, 'p', { model: 'opus', effort: 'low' }, 35).contextLimitPlaceholder, '35% (global)');
+  assert.ok(F.ROLE_LOOP_FIELDS.includes('contextLimit'));
+  assert.equal(F.toRoleLoopEdit('set', { index: 0, id: 'steward', field: 'contextLimit', value: '40%', base: '' }).ok, true);
+});

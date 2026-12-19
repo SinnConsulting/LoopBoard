@@ -35,7 +35,7 @@
   let roleLoopErrors = {};
   let addDraft = emptyDraft();
 
-  function emptyDraft() { return { id: '', name: '', command: '', model: '', effort: '', state: '' }; }
+  function emptyDraft() { return { id: '', name: '', command: '', model: '', effort: '', state: '', contextLimit: '' }; }
 
   function hasFocus() {
     const el = document.activeElement;
@@ -262,7 +262,7 @@
   }
 
   const ROLE_LOOPS_ID = 'section-role-loops';
-  const ROLE_LOOP_COLUMNS = ['name', 'command', 'model', 'effort', 'state'];
+  const ROLE_LOOP_COLUMNS = ['name', 'command', 'model', 'effort', 'state', 'contextLimit'];
 
   function roleLoopEdit(payload) { vscode.postMessage(Object.assign({ type: 'roleLoopEdit' }, payload)); }
 
@@ -285,14 +285,14 @@
   function roleLoopField(sec, field, value, label, onchange, oninput) {
     if (field === 'model') return roleLoopSelect(sec.models, value, sec.defaultModel, label, onchange || oninput);
     if (field === 'effort') return roleLoopSelect(sec.efforts, value, sec.defaultEffort, label, onchange || oninput);
-    const hint = field === 'command' ? '/command args' : field === 'state' ? 'path/in/workspace.md' : '';
+    const hint = field === 'command' ? '/command args' : field === 'state' ? 'path/in/workspace.md' : field === 'contextLimit' ? sec.contextLimitPlaceholder : '';
     return roleLoopText(value, label, hint, onchange, oninput);
   }
 
   function roleLoopNotes(lines) {
     const shown = lines.filter(Boolean);
     if (!shown.length) return null;
-    return h('tr', { class: 'role-loop-notes' }, h('td', { class: 'left', colspan: '7' }, shown.map((t) => h('div', { class: 'err' }, t))));
+    return h('tr', { class: 'role-loop-notes' }, h('td', { class: 'left', colspan: '8' }, shown.map((t) => h('div', { class: 'err' }, t))));
   }
 
   function roleLoopRows(sec, r) {
@@ -307,7 +307,7 @@
       class: 'slot role-loop-id', title: 'The id is fixed: another id is a remove plus an add',
     }, label));
     if (!r.isObject) {
-      return [h('tr', { class: 'flagged' }, idCell, h('td', { colspan: '5' }), h('td', {}, remove)), roleLoopNotes([problem].concat(errs))];
+      return [h('tr', { class: 'flagged' }, idCell, h('td', { colspan: '6' }), h('td', {}, remove)), roleLoopNotes([problem].concat(errs))];
     }
     const cells = ROLE_LOOP_COLUMNS.map((field) => h('td', { class: field === 'command' || field === 'state' || field === 'name' ? 'left' : '' },
       roleLoopField(sec, field, r[field], label + ' ' + field,
@@ -355,7 +355,7 @@
     out.push(h('table', { class: 'grid role-loops' },
       h('thead', {}, h('tr', {},
         h('th', { class: 'left' }, 'id'), h('th', { class: 'left' }, 'name'), h('th', { class: 'left' }, 'command'),
-        h('th', {}, 'model'), h('th', {}, 'effort'), h('th', { class: 'left' }, 'state'), h('th', {}))),
+        h('th', {}, 'model'), h('th', {}, 'effort'), h('th', { class: 'left' }, 'state'), h('th', { class: 'left' }, 'context limit'), h('th', {}))),
       body));
     return out;
   }

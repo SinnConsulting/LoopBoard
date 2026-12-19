@@ -1,14 +1,14 @@
 import { isModel, isValidEffort } from './model';
 import {
-  ROLE_MODELS, ROLE_EFFORTS, isRoleLoopId, isValidRoleCommand, isValidRoleName, isValidStatePath, parseRoleLoops, quoteForLog,
+  ROLE_MODELS, ROLE_EFFORTS, isRoleLoopId, isValidRoleCommand, isValidRoleName, isValidStatePath, isValidContextLimit, parseRoleLoops, quoteForLog,
 } from './roleloops';
 import { APPLIES_RESTART_TAIL } from './settingsform';
 
-export const ROLE_LOOP_FIELDS = ['name', 'command', 'model', 'effort', 'state'] as const;
+export const ROLE_LOOP_FIELDS = ['name', 'command', 'model', 'effort', 'state', 'contextLimit'] as const;
 export type RoleLoopField = (typeof ROLE_LOOP_FIELDS)[number];
-const KEY_ORDER = ['id', 'name', 'command', 'model', 'effort', 'state'] as const;
+const KEY_ORDER = ['id', 'name', 'command', 'model', 'effort', 'state', 'contextLimit'] as const;
 type RoleLoopKey = (typeof KEY_ORDER)[number];
-const TRIMMED: readonly RoleLoopKey[] = ['id', 'name', 'command', 'state'];
+const TRIMMED: readonly RoleLoopKey[] = ['id', 'name', 'command', 'state', 'contextLimit'];
 
 export const ROLE_LOOPS_FILE = '.loopboard/LOOP.json';
 export const SETTINGS_SCOPE_TEXT =
@@ -33,6 +33,7 @@ export interface RoleLoopRow {
   model: string;
   effort: string;
   state: string;
+  contextLimit: string;
   problems: string[];
 }
 
@@ -74,6 +75,7 @@ export function roleLoopRows(text: string | undefined): RoleLoopRows {
       model: str(el, 'model'),
       effort: str(el, 'effort'),
       state: str(el, 'state'),
+      contextLimit: str(el, 'contextLimit'),
       problems: parse.entries[index].problems,
     })),
   };
@@ -86,6 +88,7 @@ const CHECKS: Record<RoleLoopKey, (v: string) => boolean> = {
   model: isModel,
   effort: isValidEffort,
   state: isValidStatePath,
+  contextLimit: isValidContextLimit,
 };
 
 function fieldReason(key: RoleLoopKey, value: string): string {
@@ -225,13 +228,15 @@ export interface RoleLoopsSection {
   efforts: readonly string[];
   defaultModel: string;
   defaultEffort: string;
+  contextLimitPlaceholder: string;
 }
 
 export function buildRoleLoopsSection(
   text: string | undefined,
   hasDir: boolean,
   folder: string,
-  orchestrator: { model: string; effort: string }
+  orchestrator: { model: string; effort: string },
+  globalPercent = 0
 ): RoleLoopsSection {
   const parsed = hasDir ? roleLoopRows(text) : { ok: true as const, rows: [] };
   return {
@@ -244,5 +249,6 @@ export function buildRoleLoopsSection(
     efforts: ROLE_EFFORTS,
     defaultModel: orchestrator.model,
     defaultEffort: orchestrator.effort,
+    contextLimitPlaceholder: globalPercent > 0 ? `${globalPercent}% (global)` : 'none (global limit off)',
   };
 }

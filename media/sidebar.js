@@ -63,8 +63,7 @@
       minutes: armed ? armed.minutes : PRESET_MINUTES[0],
       custom: armed && PRESET_MINUTES.indexOf(armed.minutes) === -1 ? String(armed.minutes) : '',
       repeat: !!(armed && armed.repeat),
-      force: !!(armed && armed.force) || !!loop.role,
-      locked: !!loop.role,
+      force: !!(armed && armed.force),
       error: '',
     };
     render();
@@ -111,7 +110,7 @@
     pop.append(custom);
 
     pop.append(checkRow('Repeat', d.repeat, (v) => { d.repeat = v; }));
-    if (copy.force) pop.append(checkRow(d.locked ? copy.force + ' (always for a role loop)' : copy.force, d.force || d.locked, (v) => { d.force = v; }, d.locked));
+    if (copy.force) pop.append(checkRow(loop.role ? copy.force.replace('mid-task', 'mid-unit') : copy.force, d.force, (v) => { d.force = v; }));
     if (d.error) pop.append(h('div', { class: 'restart-error' }, d.error));
 
     const actions = h('div', { class: 'restart-actions' });
@@ -124,7 +123,7 @@
           render();
           return;
         }
-        vscode.postMessage({ type: 'armRestart', loop: d.loop, action: d.action, minutes: String(minutes), repeat: d.repeat, force: copy.force ? (d.force || d.locked) : false });
+        vscode.postMessage({ type: 'armRestart', loop: d.loop, action: d.action, minutes: String(minutes), repeat: d.repeat, force: copy.force ? d.force : false });
         closeRestartPopover();
       },
     }, loop.restart && loop.restart.action === d.action ? 'Update' : copy.arm));
@@ -139,8 +138,8 @@
     return pop;
   }
 
-  function checkRow(label, checked, onChange, locked) {
-    const box = h('input', { type: 'checkbox', disabled: !!locked });
+  function checkRow(label, checked, onChange) {
+    const box = h('input', { type: 'checkbox' });
     box.checked = checked;
     on(box, 'change', (e) => onChange(e.target.checked));
     return h('label', { class: 'restart-check' }, box, h('span', {}, label));
@@ -151,6 +150,15 @@
       class: 'loop-state', type: 'button', title: 'Open the state file of ' + l.name,
       onclick: () => vscode.postMessage({ type: 'openLoopState', loop: l.id }),
     }, h('span', { class: 'codicon codicon-go-to-file' }), 'State file');
+  }
+
+  function loopMark(l) {
+    const waiting = l.mark.kind === 'waiting';
+    return h('button', {
+      class: 'loop-mark', type: 'button',
+      title: waiting ? 'Reveal the ' + l.name + ' terminal' : 'Open the cards with unanswered questions on the board',
+      onclick: () => vscode.postMessage(waiting ? { type: 'revealTerminal', loop: l.id } : { type: 'reveal', phase: board.badge.feedbackUnanswered > 0 ? 'feedback' : 'new', search: 'is:unanswered' }),
+    }, h('span', { class: 'codicon codicon-' + (waiting ? 'comment-unresolved' : 'comment-discussion') }), l.mark.label);
   }
 
   function renderFlaggedLoop(l) {
@@ -314,9 +322,13 @@
         if (l.restart) {
           wrap.append(h('div', { class: 'restart-indicator' + (l.restart.pending ? ' pending' : '') }, l.restart.label));
         }
+        if (l.waitingClick) {
+          wrap.append(h('div', { class: 'restart-indicator pending' }, l.waitingClick.label));
+        }
         if (l.idle) {
           wrap.append(h('div', { class: 'restart-indicator idle-indicator' + (l.idle.stopping ? ' pending' : '') }, l.idle.label));
         }
+        if (l.mark) wrap.append(loopMark(l));
         if (l.hasState) wrap.append(stateLink(l));
         if (restartDraft && restartDraft.loop === l.id) wrap.append(renderRestartPopover(l));
         loops.append(wrap);

@@ -408,3 +408,12 @@ test('the In Progress effort is clamped into the worker model range, as the orch
   const web = toWebviewBoard(board, 'ws', { ...D, worker: 'sonnet', workerEffort: 'low' }, [], [], new Set(), resolved);
   assert.deepEqual(web.concurrency.inProgress.map((t) => [t.model, t.effort]), [['sonnet', 'high'], ['haiku', 'high']]);
 });
+
+test('Orchestrator attention mark: the badge counts, singular and plural, nothing at zero', () => {
+  const { describeQuestionsMark } = require('../out-test/view.js');
+  const badge = (feedbackUnanswered, newUnanswered) => ({ count: 0, newCount: 0, draftCount: 0, reviewCount: 0, feedbackUnanswered, newUnanswered });
+  assert.equal(describeQuestionsMark(badge(0, 0)), '');
+  assert.equal(describeQuestionsMark(badge(1, 0)), '1 task waits on your answers');
+  assert.equal(describeQuestionsMark(badge(0, 1)), '1 task waits on your answers');
+  assert.equal(describeQuestionsMark(badge(2, 1)), '3 tasks wait on your answers');
+});

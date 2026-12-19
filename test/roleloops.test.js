@@ -247,7 +247,7 @@ test('the schema equals the host field checks', () => {
   assert.deepEqual(item.required, ['id', 'command']);
   assert.equal(item.additionalProperties, false);
   const p = item.properties;
-  assert.deepEqual(Object.keys(p).sort(), ['command', 'effort', 'id', 'model', 'name', 'state']);
+  assert.deepEqual(Object.keys(p).sort(), ['command', 'contextLimit', 'effort', 'id', 'model', 'name', 'state']);
   for (const k of Object.keys(p)) {
     assert.equal(p[k].type, 'string', k);
     assert.ok(p[k].description, k);
@@ -368,4 +368,225 @@ test('controller: role rows get the zone, the trip covers every loop, the fire i
   assert.match(skip, /terminal is left as is/);
   assert.match(methodBody('describeBusy'), /isBuiltinLoop\(loop\) && board\.tasks\.some/);
   for (const name of ['clearContextTrip', 'forgetLoop']) assert.match(methodBody(name), /this\.contextSkipped\.delete\(loop\)/, name);
+});
+
+test('contextLimit: a percent or a token count string; anything else flags only that entry', () => {
+  const ok = parse([
+    { id: 'a', command: '/a', contextLimit: '40%' },
+    { id: 'b', command: '/b', contextLimit: '120k' },
+    { id: 'c', command: '/c', contextLimit: '100%' },
+    { id: 'd', command: '/d', contextLimit: '9999k' },
+    { id: 'e', command: '/e', contextLimit: '1%' },
+  ]);
+  assert.deepEqual(ok.entries.map((e) => e.contextLimit), [{ percent: 40 }, { tokens: 120000 }, { percent: 100 }, { tokens: 9999000 }, { percent: 1 }]);
+  assert.ok(ok.entries.every((e) => R.isStartable(e)));
+  for (const bad of [40, '40', '0%', '101%', '120K', '1.5k', ' 40%', '40% ', '0k', '10000k', '']) {
+    const p = parse([{ id: 'a', command: '/a', contextLimit: bad }, { id: 'b', command: '/b' }]);
+    assert.equal(R.isStartable(p.entries[0]), false, JSON.stringify(bad));
+    assert.equal(p.entries[0].contextLimit, undefined);
+    assert.ok(R.isStartable(p.entries[1]), 'the other entry keeps working');
+    assert.ok(p.entries[0].problems.length === 1, JSON.stringify(bad));
+  }
+  assert.equal(R.isValidContextLimit('40%'), true);
+  assert.equal(R.isValidContextLimit(40), false);
+  assert.deepEqual(R.parseContextLimit('120k'), { tokens: 120000 });
+  assert.equal(R.parseContextLimit('x'), undefined);
+});
+
+test('the schema contextLimit pattern equals the host check on sample values', () => {
+  const p = schema.properties.loops.items.properties.contextLimit;
+  assert.equal(p.pattern, R.ROLE_CONTEXT_LIMIT_PATTERN);
+  assert.match(p.description, /loopBoard\.contextLimit\.percent/);
+  const re = new RegExp(p.pattern, 'u');
+  for (const v of ['40%', '120k', '100%', '9999k', '0%', '101%', '120K', '1.5k', '40', ' 40%', '']) assert.equal(re.test(v), R.isValidContextLimit(v), JSON.stringify(v));
+});
+
+test('unitHold: only status idle without a live subagent is between two units (fail closed)', () => {
+  assert.equal(R.unitHold('idle', false), 'none');
+  assert.equal(R.unitHold('busy', false), 'turn');
+  assert.equal(R.unitHold('shell', false), 'turn');
+  assert.equal(R.unitHold('waiting', false), 'answer');
+  assert.equal(R.unitHold('compacting', false), 'unknown');
+  assert.equal(R.unitHold(undefined, false), 'unknown');
+  for (const s of ['idle', 'busy', 'shell', 'waiting', 'compacting', undefined]) assert.equal(R.unitHold(s, true), 'subagent', String(s));
+});
+
+test('the role idle input: idle, busy, waiting, shell, unknown and unreadable, with and without a live subagent', () => {
+  const { observeIdle, resetIdle } = require('../out-test/idle');
+  for (const status of ['idle', 'busy', 'waiting', 'shell', 'other', undefined]) {
+    for (const live of [false, true]) {
+      const holds = new Map([['scout', R.unitHold(status, live)]]);
+      const busy = busyLoops([], live ? ['scout'] : []).concat(R.heldRoleLoops(['orchestrator', 'scout'], holds));
+      const after = observeIdle(resetIdle(), 'scout', busy, 1000);
+      assert.equal(after.idleSince !== undefined, status === 'idle' && !live, `${status} live=${live}`);
+    }
+  }
+  assert.deepEqual(R.heldRoleLoops(['orchestrator', 'scout', 'bill'], new Map([['scout', 'none']])), ['bill'], 'a running role loop with no status read yet is held; the Orchestrator never');
+  const holds = new Map([['scout', 'turn']]);
+  assert.ok(!busyLoops([], R.heldRoleLoops(['orchestrator', 'scout'], holds)).includes('orchestrator'), 'a role loop never holds the Orchestrator');
+  assert.ok(!busyLoops([{ phase: 'inprogress' }], R.heldRoleLoops(['scout'], new Map([['scout', 'none']]))).includes('scout'), 'a task In Progress never holds a role loop');
+});
+
+test('the role wait notes per cause; the Orchestrator and the subagent text are unchanged', () => {
+  assert.equal(R.contextWaitNote('scout', 'subagent'), 'restart waiting for subagent');
+  assert.equal(R.contextWaitNote('scout', 'turn'), 'restart waiting for this unit');
+  assert.equal(R.contextWaitNote('scout', 'answer'), 'restart waiting for your answer');
+  assert.equal(R.contextWaitNote('scout', 'unknown'), 'restart waiting: session status unknown');
+  for (const hold of ['subagent', 'turn', 'answer', 'unknown']) assert.equal(R.contextWaitNote('orchestrator', hold), 'restart waiting for task');
+  assert.equal(R.describeLoopContext('scout', 70000, 200000, true, 'answer'), 'ctx 70k / 200k · 35% · restart waiting for your answer');
+  for (const hold of ['turn', 'answer', 'unknown']) assert.ok(!R.contextWaitNote('scout', hold).includes('task'));
+});
+
+test('unit and busy wording names the session status, never a task', () => {
+  assert.equal(R.describeUnit('idle', 'none', 'no live subagents'), 'between two units (session status "idle", no live subagents)');
+  assert.equal(R.describeUnit(undefined, 'unknown', 'no live subagents'), 'not between two units: session status unreadable, no automatic action');
+  assert.match(R.describeUnit('waiting', 'answer', 'x'), /waits for your answer/);
+  assert.equal(R.roleBusyReason('busy', 'turn'), 'session status "busy"');
+  assert.equal(R.roleBusyReason(undefined, 'unknown'), 'session status unreadable');
+  assert.equal(R.roleBusyReason('idle', 'subagent'), '');
+  assert.equal(R.roleBusyReason('idle', 'none'), '');
+  assert.equal(R.describeRoleIdleBasis('idle', false), 'session status "idle", no live subagents seen');
+  assert.match(R.describeRoleIdleBasis('idle', true), /subagents unreadable.*fail-open/);
+  const line = R.describeRoleIdleStop({ idleSince: 0, warnedAt: 1 }, 5 * 60000, 'idle', false);
+  assert.equal(line, 'idle 5m, session status "idle", no live subagents seen');
+  for (const s of [line, R.describeRoleIdleBasis('idle', true), R.describeUnit('x', 'unknown', 'y')]) {
+    assert.ok(!s.includes('no task in progress'));
+    assert.ok(!s.includes('\u2014'));
+  }
+});
+
+test('a deferred role schedule waits for this unit; the Orchestrator line is unchanged', () => {
+  const { armSchedule, deferSchedule, describeSchedule } = require('../out-test/schedule');
+  const role = deferSchedule(armSchedule('scout', 'restart', 15, true, false, 0));
+  assert.equal(R.describeLoopSchedule(role, 0), 'restart waiting for this unit · every 15m');
+  const orch = deferSchedule(armSchedule('orchestrator', 'stop', 15, false, false, 0));
+  assert.equal(R.describeLoopSchedule(orch, 0), describeSchedule(orch, 0));
+  assert.equal(R.describeLoopSchedule(orch, 0), 'stop waiting for task');
+  const armed = armSchedule('scout', 'stop', 15, false, true, 0);
+  assert.equal(R.describeLoopSchedule(armed, 0), 'stop in 15m · force');
+});
+
+test('clickStep: act, wait, replace or act at once', () => {
+  for (const between of [false, true]) for (const w of [undefined, 'restart', 'stop']) assert.equal(R.clickStep('orchestrator', between, w, 'stop'), 'act');
+  assert.equal(R.clickStep('scout', true, undefined, 'restart'), 'act');
+  assert.equal(R.clickStep('scout', false, undefined, 'restart'), 'wait');
+  assert.equal(R.clickStep('scout', false, 'restart', 'restart'), 'act-now');
+  assert.equal(R.clickStep('scout', true, 'stop', 'stop'), 'act-now');
+  assert.equal(R.clickStep('scout', false, 'restart', 'stop'), 'replace');
+  assert.equal(R.clickStep('scout', false, 'stop', 'restart'), 'replace');
+  assert.equal(R.describeWaitingClick('restart'), 'restart follows this unit');
+  assert.equal(R.describeWaitingClick('stop'), 'stop follows this unit');
+});
+
+test('per-loop limit: entry value first, the global percent else, both forms trip, re-arm and draw their zone', () => {
+  assert.deepEqual(R.effectiveContextLimit(undefined, 35), { percent: 35 });
+  assert.equal(R.effectiveContextLimit(undefined, 0), undefined);
+  assert.deepEqual(R.effectiveContextLimit({ percent: 40 }, 0), { percent: 40 }, 'the entry applies with the global percent at 0');
+  assert.deepEqual(R.effectiveContextLimit({ tokens: 120000 }, 35), { tokens: 120000 });
+  const r = (used, window, sessionId = 's1') => ({ sessionId, used, window, percent: Math.round((used / window) * 100) });
+  const pct = { percent: 40 };
+  assert.equal(R.limitOver(pct, r(80000, 200000), undefined), true);
+  assert.equal(R.limitOver(pct, r(78000, 200000), undefined), false);
+  assert.equal(R.limitOver(pct, r(90000, 200000), 's1'), false, 'one trip per session');
+  assert.equal(R.limitOver(pct, r(90000, 200000, 's2'), 's1'), true);
+  assert.equal(R.limitRearmed(pct, r(70000, 200000)), true, '35% is 5 points below 40%');
+  assert.equal(R.limitRearmed(pct, r(72000, 200000)), false);
+  const tok = { tokens: 120000 };
+  assert.equal(R.limitOver(tok, r(120000, 1000000), undefined), true);
+  assert.equal(R.limitOver(tok, r(119999, 1000000), undefined), false);
+  assert.equal(R.limitOver(tok, r(130000, 1000000), 's1'), false);
+  assert.equal(R.limitRearmed(tok, r(70000, 1000000)), true, '120k minus 5 percent of 1M is 70k');
+  assert.equal(R.limitRearmed(tok, r(70001, 1000000)), false);
+  assert.equal(R.limitOver({ tokens: 200000 }, r(199000, 200000), undefined), false, 'a token limit at the window never trips');
+  assert.equal(R.limitOver({ tokens: 300000 }, r(199000, 200000), undefined), false, 'nor above it');
+  assert.equal(R.limitOver(undefined, r(199000, 200000), undefined), false);
+  assert.deepEqual(R.limitZone(pct, 200000, 'recycle'), { threshold: 40, label: 'restart at 40%' });
+  assert.deepEqual(R.limitZone(tok, 1000000, 'recycle'), { threshold: 12, label: 'restart at 120k' });
+  assert.deepEqual(R.limitZone(tok, 200000, 'recycle'), { threshold: 60, label: 'restart at 120k' });
+  assert.deepEqual(R.limitZone({ tokens: 200000 }, 200000, 'recycle'), { threshold: 0, label: '' });
+  assert.deepEqual(R.limitZone(undefined, 200000, 'recycle'), { threshold: 0, label: '' });
+  assert.equal(R.describeContextLimit(pct), '40%');
+  assert.equal(R.describeContextLimit(tok), '120k');
+});
+
+test('cold cache: due after the minutes between two units, over the floor, unless the idle stop comes first', () => {
+  assert.equal(R.COLD_CACHE_FLOOR, 20000);
+  assert.equal(R.overColdCacheFloor(39999, 20000), false);
+  assert.equal(R.overColdCacheFloor(40000, 20000), true, 'at the floor');
+  assert.equal(R.overColdCacheFloor(60000, 20000), true);
+  assert.equal(R.overColdCacheFloor(60000, undefined), false, 'a new session id has no first reading yet');
+  assert.equal(R.overColdCacheFloor(20000, 20000), false, 'a freshly restarted session never qualifies');
+  const off = { enabled: false, minutes: 60 };
+  const H = 3600000;
+  assert.equal(R.coldCacheStep(60, 0, H - 1, 90000, 20000, off), 'none');
+  assert.equal(R.coldCacheStep(60, 0, H, 90000, 20000, off), 'fire');
+  assert.equal(R.coldCacheStep(60, 0, H, 30000, 20000, off), 'under-floor');
+  assert.equal(R.coldCacheStep(60, undefined, H, 90000, 20000, off), 'none', 'not between two units');
+  assert.equal(R.coldCacheStep(0, 0, 10 * H, 90000, 20000, off), 'none', '0 turns it off');
+  assert.equal(R.idleStopFirst(false, 30, 60), false, 'idle stop off');
+  assert.equal(R.idleStopFirst(true, 30, 60), true, 'shorter idle minutes');
+  assert.equal(R.idleStopFirst(true, 60, 60), true, 'equal: the defaults let the idle stop act');
+  assert.equal(R.idleStopFirst(true, 90, 60), false, 'longer idle minutes');
+  assert.equal(R.coldCacheStep(60, 0, H, 90000, 20000, { enabled: true, minutes: 60 }), 'idle-first');
+  assert.equal(R.coldCacheStep(60, 0, H, 90000, 20000, { enabled: true, minutes: 90 }), 'fire');
+  assert.equal(R.sanitizeColdCacheMinutes(60), 60);
+  assert.equal(R.sanitizeColdCacheMinutes(0), 0);
+  for (const bad of [-1, 1.5, '60', undefined, NaN]) assert.equal(R.sanitizeColdCacheMinutes(bad), 60, String(bad));
+});
+
+test('controller: the role busy set, idle coverage, clicks, unlocked force and the cold-cache restart', () => {
+  assert.match(methodBody('busyLoops'), /busyLoops\(board\.tasks, \[\.\.\.this\.agentBusy, \.\.\.heldRoleLoops\(running, this\.roleHolds\)\]\)/);
+  const observe = methodBody('observeIdleClocks');
+  assert.ok(!observe.includes('for (const loop of LOOP_IDS)'), 'role loops have idle clocks');
+  assert.match(observe, /for \(const loop of covered\)/);
+  assert.match(methodBody('idleCoveredLoops'), /this\.terminals\.canSpawn\(loop\)/);
+  const forget = methodBody('forgetLoop');
+  assert.match(forget, /this\.resetIdleClock\(loop,/);
+  assert.match(forget, /this\.idleLabels\.delete\(loop\)/);
+  assert.match(forget, /this\.forgetUnit\(loop,/);
+  assert.match(methodBody('forgetUnit'), /this\.dropWaitingClick\(loop, reason\)/);
+  assert.match(methodBody('onIdleStopDue'), /this\.stopLoop\(loop, 'idle stop'/);
+  assert.ok(!methodBody('onArmRestart').includes('isBuiltinLoop'), 'a role schedule is forced only when the human ticks Force');
+  assert.match(methodBody('onArmRestart'), /const force = supportsForce\(action\) && !!msg\.force;/);
+  assert.ok(!methodBody('confirmForcedRestart').includes('cannot yet tell'));
+  const recycleCase = controllerSrc.slice(controllerSrc.indexOf("case 'recycleLoop':"), controllerSrc.indexOf("case 'stopLoop':"));
+  assert.match(recycleCase, /this\.isLoopId\(msg\.loop\) && !this\.deferClick\(msg\.loop, 'restart'\)/);
+  const stopCase = controllerSrc.slice(controllerSrc.indexOf("case 'stopLoop':"), controllerSrc.indexOf("case 'armRestart':"));
+  assert.match(stopCase, /this\.isLoopId\(msg\.loop\) && !this\.deferClick\(msg\.loop, 'stop'\)/);
+  assert.match(methodBody('deferClick'), /clickStep\(loop,/);
+  assert.match(methodBody('stopLoop'), /this\.dropWaitingClick\(loop, reason\)/);
+  const cold = methodBody('checkColdCache');
+  assert.match(cold, /this\.recycleForContext\(loop, 'cold-cache restart'\)/);
+  assert.ok(cold.indexOf('this.rememberEndedSession(loop)') < cold.indexOf('this.recycleForContext('), 'the old session is ended before the recycle');
+  assert.ok(!cold.includes('clearSession'));
+  assert.match(cold, /isBuiltinLoop\(loop\)/);
+  assert.match(cold, /this\.terminals\.canSpawn\(loop\)/);
+  assert.match(methodBody('recycleForContext'), /this\.terminals\.recycle\(loop, true\)/);
+  assert.match(methodBody('recycleForContext'), /this\.resetIdleClock\(loop, reason\)/);
+  assert.equal([...controllerSrc.matchAll(/this\.terminals\.clearSession\(/g)].length, 1);
+  const poll = methodBody('pollContextOnce');
+  assert.match(poll, /this\.contextReader\.readStatus\(loop\)/);
+  assert.match(poll, /if \(unit\.held\) busyChanged = true;/);
+  assert.match(poll, /limitOver\(limit, reading, this\.contextTripped\.get\(loop\)\)/);
+  const flush = poll.slice(poll.indexOf('if (busyChanged && this.lastBoard)'));
+  assert.match(flush, /this\.flushWaitingClicks\(this\.lastBoard\)/);
+  assert.match(methodBody('describeBusy'), /roleBusyReason\(/);
+});
+
+test('loopBoard.coldCacheRestart.minutes: one c.get with the manifest default, Agent Setup after the idle pair', () => {
+  const agent = manifest.contributes.configuration.find((s) => s.title === 'LoopBoard: Agent Setup');
+  const prop = agent.properties['loopBoard.coldCacheRestart.minutes'];
+  assert.equal(prop.type, 'integer');
+  assert.equal(prop.default, 60);
+  assert.equal(prop.minimum, 0);
+  assert.equal(prop.order, 110);
+  assert.equal(prop.scope, 'application');
+  assert.equal(prop.loopBoardApplies, 'live');
+  assert.match(prop.markdownDescription, /20,000/);
+  assert.match(prop.markdownDescription, /between two units/);
+  const keys = Object.keys(agent.properties);
+  assert.equal(keys[keys.indexOf('loopBoard.idleStop.minutes') + 1], 'loopBoard.coldCacheRestart.minutes');
+  const hits = [...controllerSrc.matchAll(/c\.get(?:<[^>]+>)?\('coldCacheRestart\.minutes',\s*([^)]+)\)/g)];
+  assert.equal(hits.length, 1);
+  assert.equal(JSON.parse(hits[0][1].trim()), prop.default);
 });

@@ -1,6 +1,8 @@
 import { LOOPS, LoopId, Model, Effort, BUILTIN_MODEL_IDS, EFFORT_LEVELS, isLoopId, isModel, isValidEffort, isValidModelString } from './model';
 import { buildClaudeBase, loopTerminalName, LEGACY_LOOP_TERMINALS } from './loop';
-import { ContextAction, describeContext } from './context';
+import { ContextAction, describeContext, describeThreshold, shouldClearTrip, shouldTrip, TRIP_RESET_BAND } from './context';
+import { RestartSchedule, describeSchedule, MAX_MINUTES } from './schedule';
+import { IdleState } from './idle';
 
 export const ROLE_ID_MAX = 24;
 export const ROLE_ID_PATTERN = '^[a-z][a-z0-9]{0,23}$';
@@ -9,6 +11,7 @@ export const ROLE_COMMAND_PATTERN = '^/[^\\u0000-\\u001f\\u007f-\\u009f]*$';
 export const ROLE_NAME_MAX = 40;
 export const ROLE_NAME_PATTERN = '^[^\\s\\u0000-\\u001f\\u007f-\\u009f](?:[^\\u0000-\\u001f\\u007f-\\u009f]*[^\\s\\u0000-\\u001f\\u007f-\\u009f])?$';
 export const ROLE_STATE_PATTERN = '^(?![/\\\\])(?![A-Za-z]:)(?!.*\\.\\.)[^\\u0000-\\u001f\\u007f-\\u009f]+$';
+export const ROLE_CONTEXT_LIMIT_PATTERN = '^(?:(?:100|[1-9][0-9]?)%|[1-9][0-9]{0,3}k)$';
 export const ROLE_MODELS: readonly Model[] = BUILTIN_MODEL_IDS;
 export const ROLE_EFFORTS: readonly Effort[] = EFFORT_LEVELS;
 export const ROLE_TERMINAL_PREFIX = 'Claude ';
@@ -17,6 +20,7 @@ const ID_RE = new RegExp(ROLE_ID_PATTERN, 'u');
 const COMMAND_RE = new RegExp(ROLE_COMMAND_PATTERN, 'u');
 const NAME_RE = new RegExp(ROLE_NAME_PATTERN, 'u');
 const STATE_RE = new RegExp(ROLE_STATE_PATTERN, 'u');
+const CONTEXT_LIMIT_RE = new RegExp(ROLE_CONTEXT_LIMIT_PATTERN, 'u');
 const SESSION_NAME_RE = /^[a-z0-9-]+$/;
 
 export const RESERVED_ROLE_LABELS: readonly string[] = [
@@ -42,6 +46,18 @@ export function isValidRoleName(s: unknown): s is string {
   return typeof s === 'string' && codePoints(s) >= 1 && codePoints(s) <= ROLE_NAME_MAX && NAME_RE.test(s);
 }
 
+export function isValidContextLimit(s: unknown): s is string {
+  return typeof s === 'string' && CONTEXT_LIMIT_RE.test(s);
+}
+
+export type ContextLimit = { percent: number } | { tokens: number };
+
+export function parseContextLimit(s: unknown): ContextLimit | undefined {
+  if (!isValidContextLimit(s)) return undefined;
+  const n = Number(s.slice(0, -1));
+  return s.endsWith('%') ? { percent: n } : { tokens: n * 1000 };
+}
+
 export function isReservedRoleLabel(label: string): boolean {
   const l = label.toLowerCase();
   return RESERVED_ROLE_LABELS.some((r) => r.toLowerCase() === l);
@@ -57,6 +73,7 @@ export interface RoleLoopEntry {
   model?: Model;
   effort?: Effort;
   state?: string;
+  contextLimit?: ContextLimit;
   problems: string[];
   matchByName: boolean;
 }
@@ -74,7 +91,9 @@ export function quoteForLog(s: string, max = 60): string {
   return q.length > max ? q.slice(0, max - 1) + '…' : q;
 }
 
-const STRING_KEYS = ['id', 'command', 'name', 'model', 'effort', 'state'] as const;
+const STRING_KEYS = ['id', 'command', 'name', 'model', 'effort', 'state', 'contextLimit'] as const;
+
+export const CONTEXT_LIMIT_PROBLEM = 'contextLimit must be a percentage from 1% to 100% or a token count from 1k to 9999k, for example "40%" or "120k"';
 
 function checkEntry(raw: unknown, index: number): RoleLoopEntry {
   const entry: RoleLoopEntry = { index, id: '', validId: false, label: `entry ${index + 1}`, command: '', problems: [], matchByName: false };
@@ -134,6 +153,12 @@ function checkEntry(raw: unknown, index: number): RoleLoopEntry {
   if (state !== undefined) {
     if (isValidStatePath(state)) entry.state = state;
     else entry.problems.push('state must be a workspace-relative path without ..');
+  }
+  const contextLimit = str('contextLimit');
+  if (contextLimit !== undefined) {
+    const limit = parseContextLimit(contextLimit);
+    if (limit) entry.contextLimit = limit;
+    else entry.problems.push(CONTEXT_LIMIT_PROBLEM);
   }
   entry.matchByName = entry.validId && nameOk;
   return entry;
@@ -254,7 +279,7 @@ export function diffRoleLoops(before: readonly RoleLoopEntry[], after: readonly 
     if (old.label !== e.label) {
       parts.push(`renamed ${id} ${quoteForLog(old.label)} -> ${quoteForLog(e.label)}${running(id) ? ' (running: its terminal keeps its tab name until the next restart)' : ''}`);
     }
-    const sig = (x: RoleLoopEntry) => JSON.stringify([x.command, x.model, x.effort, x.state, x.problems]);
+    const sig = (x: RoleLoopEntry) => JSON.stringify([x.command, x.model, x.effort, x.state, x.contextLimit, x.problems]);
     if (sig(old) !== sig(e)) parts.push(`changed ${id}${e.problems.length ? ' (flagged)' : ''}`);
   }
   for (const id of prev.keys()) {
@@ -269,13 +294,17 @@ export function contextActionFor(loop: LoopId, configured: ContextAction): Conte
   return isLoopId(loop) ? configured : 'recycle';
 }
 
-export function contextWaitNote(loop: LoopId): string {
-  return isLoopId(loop) ? 'restart waiting for task' : 'restart waiting for subagent';
+export function contextWaitNote(loop: LoopId, hold: UnitHold = 'subagent'): string {
+  if (isLoopId(loop)) return 'restart waiting for task';
+  if (hold === 'answer') return 'restart waiting for your answer';
+  if (hold === 'unknown') return 'restart waiting: session status unknown';
+  if (hold === 'turn' || hold === 'none') return 'restart waiting for this unit';
+  return 'restart waiting for subagent';
 }
 
-export function describeLoopContext(loop: LoopId, used: number, window: number, pending: boolean): string {
+export function describeLoopContext(loop: LoopId, used: number, window: number, pending: boolean, hold: UnitHold = 'subagent'): string {
   if (isLoopId(loop)) return describeContext(used, window, pending);
-  return `${describeContext(used, window)}${pending ? ` · ${contextWaitNote(loop)}` : ''}`;
+  return `${describeContext(used, window)}${pending ? ` · ${contextWaitNote(loop, hold)}` : ''}`;
 }
 
 export function describeContextFire(loop: LoopId, configured: ContextAction): string {
@@ -289,4 +318,130 @@ export function contextStep(over: boolean, startable: boolean, busy: boolean): C
   if (!over) return 'none';
   if (!startable) return 'skip';
   return busy ? 'defer' : 'fire';
+}
+
+export type UnitHold = 'none' | 'subagent' | 'turn' | 'answer' | 'unknown';
+
+export function unitHold(status: string | undefined, liveSubagent: boolean): UnitHold {
+  if (liveSubagent) return 'subagent';
+  if (status === 'idle') return 'none';
+  if (status === 'busy' || status === 'shell') return 'turn';
+  if (status === 'waiting') return 'answer';
+  return 'unknown';
+}
+
+export function heldRoleLoops(running: readonly LoopId[], holds: ReadonlyMap<LoopId, UnitHold>): LoopId[] {
+  return running.filter((loop) => !isLoopId(loop) && holds.get(loop) !== 'none');
+}
+
+function statusText(status: string | undefined): string {
+  return status === undefined ? 'session status unreadable' : `session status ${quoteForLog(status, 30)}`;
+}
+
+export function describeUnit(status: string | undefined, hold: UnitHold, subagents: string): string {
+  if (hold === 'none') return `between two units (${statusText(status)}, ${subagents})`;
+  if (hold === 'unknown') return `not between two units: ${statusText(status)}, no automatic action`;
+  if (hold === 'subagent') return `not between two units: ${subagents} (${statusText(status)})`;
+  return `not between two units: ${statusText(status)}${hold === 'answer' ? ' (waits for your answer)' : ''}`;
+}
+
+export function roleBusyReason(status: string | undefined, hold: UnitHold): string {
+  return hold === 'none' || (hold === 'subagent' && status === 'idle') ? '' : statusText(status);
+}
+
+export function describeRoleIdleBasis(status: string | undefined, subagentsUnreadable: boolean): string {
+  return `${statusText(status)}, ${subagentsUnreadable ? 'no live subagents seen (subagents unreadable, counted as none, fail-open)' : 'no live subagents seen'}`;
+}
+
+export function describeRoleIdleStop(state: IdleState, now: number, status: string | undefined, subagentsUnreadable: boolean): string {
+  const idle = state.idleSince === undefined ? 0 : Math.max(0, Math.floor((now - state.idleSince) / 60000));
+  return `idle ${idle}m, ${describeRoleIdleBasis(status, subagentsUnreadable)}`;
+}
+
+export function describeLoopSchedule(schedule: RestartSchedule, now: number): string {
+  const line = describeSchedule(schedule, now);
+  return isLoopId(schedule.loop) ? line : line.replace(' waiting for task', ' waiting for this unit');
+}
+
+export type ClickAction = 'restart' | 'stop';
+export type ClickStep = 'act' | 'wait' | 'replace' | 'act-now';
+
+export function clickStep(loop: LoopId, between: boolean, waiting: ClickAction | undefined, action: ClickAction): ClickStep {
+  if (isLoopId(loop)) return 'act';
+  if (waiting === action) return 'act-now';
+  if (between) return 'act';
+  return waiting ? 'replace' : 'wait';
+}
+
+export function describeWaitingClick(action: ClickAction): string {
+  return `${action} follows this unit`;
+}
+
+export const WAITING_FOR_YOU = 'waiting for you';
+
+export function effectiveContextLimit(entryLimit: ContextLimit | undefined, globalPercent: number): ContextLimit | undefined {
+  if (entryLimit) return entryLimit;
+  return globalPercent > 0 ? { percent: globalPercent } : undefined;
+}
+
+export function describeContextLimit(limit: ContextLimit): string {
+  return 'percent' in limit ? `${limit.percent}%` : `${limit.tokens / 1000}k`;
+}
+
+export interface LimitReading {
+  sessionId: string;
+  used: number;
+  window: number;
+  percent: number;
+}
+
+export function limitOver(limit: ContextLimit | undefined, reading: LimitReading, trippedSession: string | undefined): boolean {
+  if (!limit) return false;
+  if ('percent' in limit) return shouldTrip(reading.percent, limit.percent, reading.sessionId, trippedSession);
+  if (!(limit.tokens < reading.window)) return false;
+  return reading.used >= limit.tokens && trippedSession !== reading.sessionId;
+}
+
+export function limitRearmed(limit: ContextLimit | undefined, reading: LimitReading): boolean {
+  if (!limit) return false;
+  if ('percent' in limit) return shouldClearTrip(reading.percent, limit.percent);
+  return reading.used <= Math.max(0, limit.tokens - (TRIP_RESET_BAND / 100) * reading.window);
+}
+
+export function limitZone(limit: ContextLimit | undefined, window: number, action: ContextAction): { threshold: number; label: string } {
+  if (!limit) return { threshold: 0, label: '' };
+  if ('percent' in limit) return { threshold: limit.percent, label: describeThreshold(limit.percent, action) };
+  if (!(window > 0) || limit.tokens >= window) return { threshold: 0, label: '' };
+  return { threshold: (limit.tokens / window) * 100, label: `restart at ${describeContextLimit(limit)}` };
+}
+
+export const COLD_CACHE_FLOOR = 20000;
+export const DEFAULT_COLD_CACHE_MINUTES = 60;
+
+export function sanitizeColdCacheMinutes(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > MAX_MINUTES) return DEFAULT_COLD_CACHE_MINUTES;
+  return value;
+}
+
+export function overColdCacheFloor(used: number, firstUsed: number | undefined): boolean {
+  return firstUsed !== undefined && used - firstUsed >= COLD_CACHE_FLOOR;
+}
+
+export function idleStopFirst(idleEnabled: boolean, idleMinutes: number, coldMinutes: number): boolean {
+  return idleEnabled && idleMinutes <= coldMinutes;
+}
+
+export type ColdCacheStep = 'none' | 'idle-first' | 'under-floor' | 'fire';
+
+export function coldCacheStep(
+  minutes: number,
+  betweenSince: number | undefined,
+  now: number,
+  used: number,
+  firstUsed: number | undefined,
+  idle: { enabled: boolean; minutes: number }
+): ColdCacheStep {
+  if (minutes <= 0 || betweenSince === undefined || now - betweenSince < minutes * 60000) return 'none';
+  if (idleStopFirst(idle.enabled, idle.minutes, minutes)) return 'idle-first';
+  return overColdCacheFloor(used, firstUsed) ? 'fire' : 'under-floor';
 }

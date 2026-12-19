@@ -62,6 +62,8 @@ export interface LoopStatus {
   } | null;
   agents?: { id: string; label: string; head: string; title: string; model: string; duration: string }[];
   idle?: { label: string; stopping: boolean } | null;
+  waitingClick?: { action: 'restart' | 'stop'; label: string } | null;
+  mark?: { kind: 'waiting' | 'questions'; label: string } | null;
 }
 
 export interface WebTag {
@@ -248,6 +250,12 @@ function overviewRows(board: Board, tag: string, defaultModel: Model): WebTagOve
     }
   }
   return { total: o.total, done: o.done, phases: rows };
+}
+
+export function describeQuestionsMark(badge: BadgeInfo): string {
+  const n = badge.feedbackUnanswered + badge.newUnanswered;
+  if (n < 1) return '';
+  return n === 1 ? '1 task waits on your answers' : `${n} tasks wait on your answers`;
 }
 
 export function computeBadge(board: Board): BadgeInfo {

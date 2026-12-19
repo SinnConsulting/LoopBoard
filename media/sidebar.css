@@ -46,6 +46,9 @@ body {
 .loop-state { display: flex; align-items: center; gap: 4px; margin: 0 8px 4px 24px; padding: 0; background: none; border: none; cursor: pointer; font-size: 11px; color: var(--vscode-textLink-foreground, #3794ff); }
 .loop-state:hover { text-decoration: underline; }
 .loop-state:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 1px; }
+.loop-mark { display: flex; align-items: center; gap: 4px; margin: 0 8px 4px 24px; padding: 0; background: none; border: none; cursor: pointer; font-size: 11px; color: var(--vscode-notificationsWarningIcon-foreground, #cca700); text-align: left; }
+.loop-mark:hover { text-decoration: underline; }
+.loop-mark:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 1px; }
 .loop-body { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border-radius: 4px; }
 .loop-body.click { cursor: pointer; user-select: none; -webkit-user-select: none; }
 .loop-body.click:hover { background: var(--vscode-list-hoverBackground, #2a2d2e); }
