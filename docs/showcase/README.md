@@ -382,7 +382,8 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
       "command": "/steward billing-migration",
       "model": "opus",
       "effort": "medium",
-      "state": ".loopboard/loops/steward-billing-migration.md"
+      "state": ".loopboard/loops/steward-billing-migration.md",
+      "contextLimit": "120k"
     }
   ]
 }
@@ -393,7 +394,9 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
   characters. `model`: `opus`, `sonnet`, `fable` or `haiku`; `effort`: `low` to `max`; without them
   the loop takes `loopBoard.orchestrator.model` and `.effort`. `state`: a workspace-relative path
   without `..`; the row shows a **State file** link that opens it (LoopBoard never reads it).
-  Unknown keys are ignored. A bundled JSON schema completes keys and values and marks mistakes
+  `contextLimit`: this loop's own context limit, a percentage from `"1%"` to `"100%"` or a token
+  count from `"1k"` to `"9999k"` (`"120k"` is 120,000 tokens, the same cost on a 200K and on a 1M
+  model); without it `loopBoard.contextLimit.percent` applies. Unknown keys are ignored. A bundled JSON schema completes keys and values and marks mistakes
   while you type.
 - **`name`.** The row label in the sidebar's Loops section; the loop's terminal tab is
   `Claude <name>`, behind the same `Claude ` prefix as `Claude Orchestrator`. Without it the row
@@ -402,19 +405,43 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
   entry's label (ignoring case), is flagged. The Orchestrator's own name cannot be changed.
 - **Rows.** The Orchestrator row comes first, then one row per entry in file order, each with
   start, reveal, restart, stop, right-click scheduling and its own context usage bar, measured
-  against the entry's own model, with the restart zone at `loopBoard.contextLimit.percent`. One
-  terminal per id: start on a running loop reveals it. Restart respawns with the entry's current
-  name, command, model and effort. The context limit is the one automatic action on a role loop:
-  once its own reading reaches the percent it is restarted like the restart button does, with the
-  entry's current command. It is always a restart, also with `loopBoard.contextLimit.action` set to
-  `clear` (the zone tooltip says `restart at <N>%`). It waits only while that loop's own session
-  has a live subagent (the label ends with "restart waiting for subagent"), never for a board task
-  In Progress. A flagged entry, or a `LOOP.json` that does not parse, is not restarted: its terminal
-  stays open, and the next poll restarts it once the entry is valid again. A launch command that
-  loads more than the limit at once trips again in every new session, as the Orchestrator would;
-  raise the percent or set it to `0` (both apply to every loop). No `/clear`, no idle stop and no
-  nudge reaches a role loop. A scheduled restart or stop of a role loop is always forced and asks
-  for consent when you arm it.
+  against the entry's own model, with the restart zone at the entry's `contextLimit`, else at
+  `loopBoard.contextLimit.percent` (tooltip `restart at 40%` or `restart at 120k`; a token limit
+  at or above the window draws no zone). One terminal per id: start on a running loop reveals it.
+  Restart respawns with the entry's current name, command, model and effort. A row whose session
+  waits on your answer shows **waiting for you**; a click reveals its terminal.
+- **Between two units.** LoopBoard reads each running role loop's session status from the same
+  Claude session file its context bar measures. A role loop is between two units when that status
+  is `idle` and its session has no live subagent. Every automatic action on a role loop waits for
+  that moment, and a busy, waiting or shell status, any other value, or no readable status holds
+  them all (fail closed): a loop whose session file is not found, or that stays in `busy` or
+  `shell`, is never restarted or stopped on its own; the stop button and a forced schedule still
+  work. A board task In Progress never holds a role loop, and a role loop never holds the
+  Orchestrator. The status is at most one poll (30 s) old, so a unit that starts right after that
+  poll can still be cut.
+- **Automatic actions.** Three reach a role loop, each only between two units. The context limit:
+  once its own reading reaches its limit it is restarted like the restart button does, with the
+  entry's current command, always a restart, also with `loopBoard.contextLimit.action` set to
+  `clear`; while it waits the bar turns to the pending colour and its label says what it waits for
+  ("restart waiting for subagent", "for this unit", "for your answer", or "session status
+  unknown"). The idle stop: with `loopBoard.idleStop.enabled` on, a loop between two units for
+  `loopBoard.idleStop.minutes` gets the Orchestrator's row line, 30-second warning and Cancel, then
+  the stop button's stop; ▶ starts it again and it resumes from its state file. The cold-cache
+  restart: a loop between two units for `loopBoard.coldCacheRestart.minutes` (default 60, longer
+  than the prompt cache lives) whose context grew at least 20,000 tokens since the first reading
+  of that session is restarted with its launch command and resumes from its state file; when the
+  idle stop is on and its minutes are not longer, the idle stop acts instead. A flagged entry, or a
+  `LOOP.json` that does not parse, gets none of them: its terminal stays open. A launch command
+  that loads more than the limit at once trips again in every new session; raise the limit. No
+  `/clear` and no nudge reaches a role loop.
+- **Clicks and schedules.** Restart or stop on a role loop that is not between two units waits:
+  the row shows `restart follows this unit` or `stop follows this unit`, and the action runs at
+  the first poll that finds the loop between two units. A second click on the same button acts at
+  once; the other button replaces the waiting action. A scheduled restart or stop without Force
+  waits the same way (`restart waiting for this unit`); tick Force to have it act at its time,
+  after a consent prompt when you arm it.
+- **Orchestrator mark.** While the Orchestrator runs and board questions wait on you, its row
+  shows `<N> tasks wait on your answers`; a click opens those cards on the board.
 - **Identity is the id.** The terminal belongs to the id and the Claude session is
   `--name loopboard-<project>-<id>-<suffix>`; the name never enters the command line. Rename an
   entry while it runs and the row label changes at once; the terminal keeps the tab name it was
@@ -432,8 +459,9 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
   started with until its next start or restart. A state file under `.loopboard/` reloads the board
   on every update the loop writes (debounced).
 - **Settings page.** The **Role loops** section, below Orchestrator & Models, edits this window's
-  project's `LOOP.json` only. Each field change is saved on its own; clearing name, model, effort
-  or state removes the key. A change the checks above reject is refused with the reason and nothing
+  project's `LOOP.json` only. Each field change is saved on its own; clearing name, model, effort,
+  state or context limit removes the key (the context limit field shows the global percent as its
+  placeholder). A change the checks above reject is refused with the reason and nothing
   is written; when the file changed on disk in the same field, the disk wins and the page repaints.
   The id of a row is fixed once added: another id is a remove plus an add. Add appends an entry
   (creating the file if `.loopboard/` exists); Remove asks first and never closes a running

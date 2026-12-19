@@ -2203,11 +2203,12 @@ and likewise cannot be verified headless.
       `claude --permission-mode <mode> --model '<model>' --effort <effort> --name
       loopboard-<project>-steward-<4 hex> '/steward x'` and the command is submitted by the lone Enter
       after the boot delay (whether a skill command needs that same timing is unverified).
-    - Reveal, restart (respawns with the current name, command, model and effort) and stop act at once;
+    - Reveal, restart (respawns with the current name, command, model and effort) and stop act at once
+      while the loop is between two units;
       the context bar shows the loop's own usage with the restart zone at
       `loopBoard.contextLimit.percent`, same position and colour as the Orchestrator's, tooltip
       `restart at <N>%` also with `loopBoard.contextLimit.action: clear`; at `0` no row has a zone.
-      No `/clear`, idle stop or nudge touches it.
+      No `/clear` or nudge touches it.
     - Context trip (pure rules unit-tested in `test/roleloops.test.js`): with the percent below the
       loop's reading, the role terminal is closed and reopened with a new `--name` suffix and the
       entry's current command (`context-trip`, `context-fire <id> recycle`, with the `clear` setting
@@ -2215,15 +2216,43 @@ and likewise cannot be verified headless.
       not restarted.
     - Wait: with a live subagent in the role session the bar turns to the pending colour and the
       label ends with "restart waiting for subagent" (`context-defer` names the subagent, never a
-      task); a board task In Progress does not hold it; it fires on the first poll or refresh after
-      the subagent is gone.
+      task); during a turn it reads "restart waiting for this unit", on a question to you "restart
+      waiting for your answer", with no readable status "restart waiting: session status unknown";
+      a board task In Progress does not hold it; it fires on the first poll or refresh that finds
+      the loop between two units.
     - Skipped: flag the entry (or break the JSON) while its reading is over the limit: the terminal
       stays open, the bar stays, one `context-skip` line per session says the terminal is left as
       is; fix the entry and the next poll restarts it.
     - A long name is cut with an ellipsis on one line, the buttons stay in the row, and hovering the
       label shows the full name and `id: steward`.
     - Right-click scheduling: a scheduled start behaves as today; restart and stop show the force box
-      checked and locked, and arming takes the role-loop consent modal (named by id).
+      unchecked and not locked. Without Force a due restart or stop mid-unit shows `<action> waiting
+      for this unit` and fires at the next idle moment; with Force arming takes the role-loop consent
+      modal (named by id, no "cannot yet tell" wording).
+    - Session status (decision 23): how promptly and how reliably the session file's `status` flips
+      to `busy`/`shell` at the start of a turn, during a tool call, a subagent wait, a background
+      shell, and to `waiting` on a question to you, and back to `idle`; `loop-unit` logs each edge
+      once (an unreadable status says so once per edge). A loop stuck in `busy` or `shell`, or whose
+      session file is not found, gets no automatic action.
+    - Waiting click: restart or stop mid-unit shows `restart follows this unit` / `stop follows this
+      unit` and acts at the next idle moment (`click-defer`, `click-fire`); a second click on the same
+      button acts at once; the other button replaces it; a stop by any path drops it (`click-drop`).
+    - Waits-on-human mark: with the role session asking you a question the row shows `waiting for
+      you`; a click reveals its terminal; it goes once the status changes or the loop stops.
+    - Per-loop limit: `"contextLimit": "40%"` moves the zone to 40% (also with the global percent at
+      `0`); `"120k"` puts it at 120k of the window with the tooltip `restart at 120k`, and a value at
+      or above the window draws no zone; the trip follows it (`context-trip` names `contextLimit`).
+    - Idle stop with `loopBoard.idleStop.enabled` on: the role row shows `idle <N>m · stop at <M>m`
+      only while between two units, then `stopping in <N>s` with the warning titled by id; Cancel
+      keeps it running; with no click it stops like ■ (schedule cancelled). A turn, a subagent or a
+      question clears the clock. A flagged entry or a broken `LOOP.json` has no clock.
+    - Cold-cache restart: with the idle stop off (or its minutes longer) and a short
+      `loopBoard.coldCacheRestart.minutes`, a role loop idle that long whose context grew 20,000
+      tokens since its first reading is restarted with its command (`cold-restart`); a fresh session
+      is not (`cold-skip`); with the idle stop on and not longer, the idle stop acts instead.
+    - Orchestrator mark: while it runs and a Feedback or New task has an unanswered question, its row
+      shows `1 task waits on your answers` (or `<N> tasks ...`); a click opens the board filtered to
+      `is:unanswered`; nothing when it is stopped or no question waits.
     - Rename the entry while it runs: the row label changes on save, the terminal keeps its old tab
       name and stays the row's (dot, reveal, restart, stop, bar); a restart opens it under the new
       name. Swap two entries' names: neither row takes the other's terminal.
@@ -2248,8 +2277,10 @@ and likewise cannot be verified headless.
       the page width.
     - The header line and the footer sentence name Role loops in `.loopboard/LOOP.json` as the one
       per-project exception.
-    - Edit name, command, model, effort and state: each change writes the file on its own, the
-      sidebar row follows without a reload. Clearing name, model, effort or state removes the key;
+    - Edit name, command, model, effort, state and context limit: each change writes the file on its
+      own, the sidebar row follows without a reload. The Context limit field shows the global value
+      as its placeholder (`35% (global)`) and refuses `40` or `0%` with the host's reason. Clearing
+      name, model, effort, state or context limit removes the key;
       the default option of model and effort shows the Orchestrator's value. The id is read-only.
     - A refused change (bad command, reserved or duplicate name) shows the reason under the row and
       the stored value again; a same-field change on disk wins and the reason shows above the table.
