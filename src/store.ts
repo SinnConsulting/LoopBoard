@@ -7,6 +7,8 @@ import { FieldPatch, applyPatch, applyDetailPatch, patchTarget, normalizeModel, 
 import { promoteIndex, promoteIndexIfReady, promoteDetail, demoteIndex, demoteDetail, acceptDetail, acceptDoneEntry, moveEntry, MoveOutcome } from './gates';
 import { isEmptyOrMissing, planSync, SyncPlan } from './sync';
 import { Mutex } from './serialize';
+import { NO_ROLE_LOOPS, RoleLoopsParse, parseRoleLoops, oneLine } from './roleloops';
+import { RoleLoopEdit, RoleLoopEditResult, editRoleLoops } from './roleloopsform';
 import { attachRoute, stripAttachmentLink, unreferencedAttachments } from './attachments';
 import { parseRegistry, serializeRegistry, registryEntries, registryUnparsedCount, applyTagColor } from './tags';
 import {
@@ -26,6 +28,7 @@ export interface DraftRouting {
   reviewer?: string;
   reviewerEffort?: string;
 }
+export type RoleLoopWriteOutcome = RoleLoopEditResult | { status: 'failed' | 'nodir'; reason: string };
 export type ReorderOutcome = { status: MoveOutcome; message?: string };
 
 export type DebugLevel = 'off' | 'info' | 'verbose';
@@ -63,6 +66,7 @@ export class Store {
   private todoUri: vscode.Uri;
   private doneUri: vscode.Uri;
   private loopUri: vscode.Uri;
+  private roleLoopsUri: vscode.Uri;
   private tagsUri: vscode.Uri;
   private tasksDir: vscode.Uri;
   private cacheDir: vscode.Uri;
@@ -75,6 +79,8 @@ export class Store {
   private debugTail: Promise<void> = Promise.resolve();
   private listeners: (() => void)[] = [];
   private _loopText = '';
+  private _roleLoops: RoleLoopsParse = NO_ROLE_LOOPS;
+  private _roleLoopsText: string | undefined;
   private writeLock = new Mutex();
   private tmpSeq = 0;
   todoMissing = false;
@@ -103,6 +109,7 @@ export class Store {
     this.todoUri = vscode.Uri.joinPath(this.loopboardUri, 'TODO.md');
     this.doneUri = vscode.Uri.joinPath(this.loopboardUri, 'DONE.md');
     this.loopUri = vscode.Uri.joinPath(this.loopboardUri, 'LOOP.md');
+    this.roleLoopsUri = vscode.Uri.joinPath(this.loopboardUri, 'LOOP.json');
     this.tagsUri = vscode.Uri.joinPath(this.loopboardUri, 'tags.md');
     this.tasksDir = vscode.Uri.joinPath(this.loopboardUri, 'tasks');
     this.cacheDir = vscode.Uri.joinPath(this.loopboardUri, 'cache');
@@ -155,6 +162,50 @@ export class Store {
     return this._loopText;
   }
 
+  get roleLoops(): RoleLoopsParse {
+    return this._roleLoops;
+  }
+
+  get roleLoopsText(): string | undefined {
+    return this._roleLoopsText;
+  }
+
+  get roleLoopsFile(): vscode.Uri {
+    return this.roleLoopsUri;
+  }
+
+  async hasLoopboardDir(): Promise<boolean> {
+    return this.fileExists(this.loopboardUri);
+  }
+
+  async writeRoleLoop(edit: RoleLoopEdit): Promise<RoleLoopWriteOutcome> {
+    return this.writeLock.run(async (): Promise<RoleLoopWriteOutcome> => {
+      if (!(await this.fileExists(this.loopboardUri))) {
+        const reason = 'this workspace has no .loopboard/ directory; initialize the workspace first';
+        this.debugLog('info', 'settings-reject', `LOOP.json ${edit.kind}: ${reason}`);
+        return { status: 'nodir', reason };
+      }
+      const result = editRoleLoops(await this.readFile(this.roleLoopsUri), edit);
+      if (result.status === 'noop') {
+        this.debugLog('verbose', 'loops-write', `${result.detail}, nothing written`);
+        return result;
+      }
+      if (result.status !== 'applied') {
+        this.debugLog('info', result.status === 'conflict' ? 'conflict' : 'settings-reject', `LOOP.json ${edit.kind}: ${oneLine(result.reason)}`);
+        return result;
+      }
+      try {
+        await this.atomicWrite(this.roleLoopsUri, result.text);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        this.debugLog('info', 'loops-write-failed', `${result.detail}: ${oneLine(reason)}`);
+        return { status: 'failed', reason };
+      }
+      this.debugLog('info', 'loops-write', result.detail);
+      return result;
+    });
+  }
+
   dispose(): void {
     for (const w of this.watchers) w.dispose();
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
@@ -173,6 +224,11 @@ export class Store {
     watcher.onDidCreate(fire);
     watcher.onDidDelete(fire);
     this.watchers.push(watcher);
+    const roleWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(this.folder, '.loopboard/LOOP.json'));
+    roleWatcher.onDidChange(fire);
+    roleWatcher.onDidCreate(fire);
+    roleWatcher.onDidDelete(fire);
+    this.watchers.push(roleWatcher);
   }
 
   private debouncedNotify(): void {
@@ -189,6 +245,20 @@ export class Store {
     } catch {
       return undefined;
     }
+  }
+
+  private async readRoleLoops(): Promise<RoleLoopsParse> {
+    const text = await this.readFile(this.roleLoopsUri);
+    this._roleLoopsText = text;
+    if (text === undefined) {
+      this.debugLog('verbose', 'loops-read', 'no LOOP.json');
+      return NO_ROLE_LOOPS;
+    }
+    const parse = parseRoleLoops(text);
+    this.debugLog('verbose', 'loops-read', parse.ok
+      ? `${parse.entries.length} entr${parse.entries.length === 1 ? 'y' : 'ies'}, ${parse.entries.filter((e) => e.problems.length).length} flagged`
+      : `file-level error: ${oneLine(parse.error)}`);
+    return parse;
   }
 
   private taskUri(id: string): vscode.Uri {
@@ -218,6 +288,7 @@ export class Store {
     this.todoMissing = todoText === undefined;
     const doneText = (await this.readFile(this.doneUri)) ?? '';
     this._loopText = (await this.readFile(this.loopUri)) ?? '';
+    this._roleLoops = await this.readRoleLoops();
 
     const doc = parseTodo(todoText ?? '');
     const tasks: Task[] = [];

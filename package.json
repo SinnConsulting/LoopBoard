@@ -34,6 +34,12 @@
     "workspaceContains:.loopboard/TODO.md"
   ],
   "contributes": {
+    "jsonValidation": [
+      {
+        "fileMatch": ".loopboard/LOOP.json",
+        "url": "./media/loop.schema.json"
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {
@@ -432,7 +438,7 @@
             "order": 40,
             "default": 35,
             "loopBoardApplies": "live",
-            "markdownDescription": "Automatically restart the loop once its Claude session fills this percentage of its context window. `35` (default) restarts it at 35%; `0` turns the feature off, so the loop is never restarted for its context size; the usage bar under the running loop row still shows either way. The window is taken from the model that actually ran, as recorded in the session transcript (the 5-series models are 1,000,000 tokens natively; a `[1m]` suffix also means 1,000,000; anything unrecognised falls back to 200,000), so `35` on a 1M window is the 350k mark and on a 200k fallback window the 70k mark. A loop with a task In Progress or a live subagent is **never** interrupted: the restart waits for it to go idle."
+            "markdownDescription": "Automatically restart the loop once its Claude session fills this percentage of its context window. `35` (default) restarts it at 35%; `0` turns the feature off, so the loop is never restarted for its context size; the usage bar under the running loop row still shows either way. The window is taken from the model that actually ran, as recorded in the session transcript (the 5-series models are 1,000,000 tokens natively; a `[1m]` suffix also means 1,000,000; anything unrecognised falls back to 200,000), so `35` on a 1M window is the 350k mark and on a 200k fallback window the 70k mark. This covers role loops too, each against its own reading and its own model's window; an entry's `contextLimit` in `.loopboard/LOOP.json` (for example `\"40%\"` or `\"120k\"`) overrides this percent for that loop, also when this is `0`. The Orchestrator with a task In Progress or a live subagent is **never** interrupted: the restart waits for it to go idle. A role loop waits until it is between two units: its session status reads `idle` and it has no live subagent."
           },
           "loopBoard.contextLimit.action": {
             "type": "string",
@@ -448,7 +454,7 @@
             "order": 50,
             "default": "recycle",
             "loopBoardApplies": "live",
-            "markdownDescription": "What to do with a loop terminal when `loopBoard.contextLimit.percent` trips."
+            "markdownDescription": "What to do with the Orchestrator's terminal when `loopBoard.contextLimit.percent` trips. A role loop from `.loopboard/LOOP.json` is always restarted with its entry's current command, whatever this says, once it is between two units: `/clear` is never sent to it."
           },
           "loopBoard.nudgeLoops": {
             "type": "boolean",
@@ -464,7 +470,7 @@
             "order": 90,
             "default": false,
             "loopBoardApplies": "live",
-            "markdownDescription": "Off (default): a loop runs until you stop it. On: stop a loop that has been idle for `loopBoard.idleStop.minutes` - idle meaning it owns no In Progress task and its session has no live subagent, the same busy test the context-limit restart waits on. A warning counts down the 30 seconds before the stop; its **Cancel** button keeps the loop running (restarts the idle clock), and with no click the stop goes ahead. The warning closes itself once the loop stops, turns busy or is stopped or restarted by hand. The stop is exactly the ■ button: the terminal closes and any scheduled start/restart/stop for that loop is cancelled. A busy loop is never stopped, and a loop that turns busy during the 30 seconds keeps running. Start it again with ▶."
+            "markdownDescription": "Off (default): a loop runs until you stop it. On: stop a loop that has been idle for `loopBoard.idleStop.minutes`. For the Orchestrator, idle means it owns no In Progress task and its session has no live subagent, the same busy test the context-limit restart waits on. For a role loop from `.loopboard/LOOP.json`, idle means it is between two units: its session status reads `idle` and it has no live subagent; any other or unreadable status holds the stop. A warning counts down the 30 seconds before the stop; its **Cancel** button keeps the loop running (restarts the idle clock), and with no click the stop goes ahead. The warning closes itself once the loop stops, turns busy or is stopped or restarted by hand. The stop is exactly the ■ button: the terminal closes and any scheduled start/restart/stop for that loop is cancelled. A busy loop is never stopped, and a loop that turns busy during the 30 seconds keeps running. Start it again with ▶."
           },
           "loopBoard.idleStop.minutes": {
             "type": "integer",
@@ -474,7 +480,16 @@
             "default": 60,
             "loopBoardApplies": "live",
             "loopBoardDependsOn": "loopBoard.idleStop.enabled",
-            "markdownDescription": "Only applies while `loopBoard.idleStop.enabled` is on. How many minutes a loop must be idle before it is stopped; `60` (default). The warning appears 30 seconds before that mark, and the stop behaves exactly like the ■ button. An invalid value falls back to 60."
+            "markdownDescription": "Only applies while `loopBoard.idleStop.enabled` is on. How many minutes a loop must be idle (for a role loop: between two units) before it is stopped; `60` (default). The warning appears 30 seconds before that mark, and the stop behaves exactly like the ■ button. An invalid value falls back to 60."
+          },
+          "loopBoard.coldCacheRestart.minutes": {
+            "type": "integer",
+            "scope": "application",
+            "minimum": 0,
+            "order": 110,
+            "default": 60,
+            "loopBoardApplies": "live",
+            "markdownDescription": "Role loops from `.loopboard/LOOP.json` only; the Orchestrator is never touched. A role loop that has been between two units (session status `idle`, no live subagent) for this many minutes without a break, longer than the prompt cache lives, is restarted with its entry's current command, so its next turn does not start on a cold cache for its whole context; it resumes from its state file. It only fires when the session's context has grown at least 20,000 tokens since the first reading LoopBoard took of that session. `60` (default); `0` turns it off. When `loopBoard.idleStop.enabled` is on and `loopBoard.idleStop.minutes` is not longer than this, the idle stop acts instead and no cold-cache restart fires; otherwise this restart fires first and restarts the idle clock. An invalid value falls back to 60."
           }
         }
       },

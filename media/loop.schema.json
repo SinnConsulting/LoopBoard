@@ -1,0 +1,76 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "LoopBoard role loops (.loopboard/LOOP.json)",
+  "description": "Role loops shown in the LoopBoard sidebar next to the Orchestrator. Per project. The Role loops section of the LoopBoard Settings page is the only writer and rewrites the whole file in canonical form.",
+  "type": "object",
+  "required": [
+    "loops"
+  ],
+  "properties": {
+    "loops": {
+      "type": "array",
+      "description": "One entry per role loop, shown in this order below the Orchestrator row.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "command"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The loop's identity: 1 to 24 lowercase letters and digits, starting with a letter, unique in the file, never orchestrator. It keys the terminal, every schedule and the Claude session name (--name loopboard-<project>-<id>-<suffix>).",
+            "pattern": "^[a-z][a-z0-9]{0,23}$",
+            "minLength": 1,
+            "maxLength": 24
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name: the sidebar row label, and the terminal tab is named Claude <name>. Without it the row is labelled by the id. At most 40 characters, no control characters, no leading or trailing whitespace. LoopBoard also flags a label (name, else id) that equals Orchestrator, Opus, Sonnet or Fable, or an earlier entry's label, ignoring case.",
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f-\\u009f](?:[^\\u0000-\\u001f\\u007f-\\u009f]*[^\\s\\u0000-\\u001f\\u007f-\\u009f])?$",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "command": {
+            "type": "string",
+            "description": "The slash command the session starts with, e.g. /steward billing-migration. One line starting with /, at most 300 characters. It runs with your loopBoard.permissionMode.",
+            "pattern": "^/[^\\u0000-\\u001f\\u007f-\\u009f]*$",
+            "maxLength": 300
+          },
+          "model": {
+            "type": "string",
+            "description": "Model alias of the session. Without it the loop uses loopBoard.orchestrator.model.",
+            "enum": [
+              "opus",
+              "sonnet",
+              "fable",
+              "haiku"
+            ]
+          },
+          "effort": {
+            "type": "string",
+            "description": "Reasoning effort of the session (--effort). Without it the loop uses loopBoard.orchestrator.effort.",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "Workspace-relative path of the loop's state file, without ..; the row shows a link that opens it. LoopBoard never reads it.",
+            "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*\\.\\.)[^\\u0000-\\u001f\\u007f-\\u009f]+$"
+          },
+          "contextLimit": {
+            "type": "string",
+            "description": "Context limit of this loop: a percentage of its model's window from 1% to 100% (for example \"40%\") or a token count from 1k to 9999k (for example \"120k\"). The loop is restarted with its own command once its context reaches the limit, between two units. Without it the loop uses loopBoard.contextLimit.percent.",
+            "pattern": "^(?:(?:100|[1-9][0-9]?)%|[1-9][0-9]{0,3}k)$"
+          }
+        }
+      }
+    }
+  }
+}

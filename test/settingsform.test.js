@@ -217,7 +217,7 @@ test('the real manifest renders as the three agreed sections', () => {
     [
       'loopBoard.permissionMode', 'loopBoard.loopInterval',
       'loopBoard.contextLimit.percent', 'loopBoard.contextLimit.action', 'loopBoard.nudgeLoops',
-      'loopBoard.idleStop.enabled', 'loopBoard.idleStop.minutes',
+      'loopBoard.idleStop.enabled', 'loopBoard.idleStop.minutes', 'loopBoard.coldCacheRestart.minutes',
     ]
   );
   assert.deepEqual(

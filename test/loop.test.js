@@ -465,10 +465,10 @@ test('the spawn line carries the orchestrator --model, --effort and --name loopb
   assert.equal(line, "claude --permission-mode auto --model 'opus[1m]' --effort high --name loopboard-my-app-orchestrator-8000");
 });
 
-test('src/terminals.ts names every terminal it creates through loopTerminalName, never from a model id', () => {
+test('src/terminals.ts names every terminal it creates through terminalNameOf, never from a model id', () => {
   const src = fs.readFileSync(path.join(process.cwd(), 'src', 'terminals.ts'), 'utf8');
   const creates = src.split('\n').filter((l) => l.includes('createTerminal('));
-  assert.deepEqual(creates.map((l) => l.trim()), ["const terminal = vscode.window.createTerminal({ name: loopTerminalName(loop), cwd: this.getCwd(), env });"]);
+  assert.deepEqual(creates.map((l) => l.trim()), ["const terminal = vscode.window.createTerminal({ name: terminalNameOf(loop, this.entries()), cwd: this.getCwd(), env });"]);
   assert.ok(!src.includes('BUILTIN_MODEL_IDS'), 'terminals are never keyed by task models');
 });
 

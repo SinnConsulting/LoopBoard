@@ -2153,7 +2153,14 @@ and likewise cannot be verified headless.
 80. **Feedback card selects and fold copy (t-9ddd): UNTESTED in the F5 host (headless session).**
     Source text is pinned in `test/board-feedback-draft.test.js` and `test/question-status.test.js`.
     - A Feedback card shows Groom with and Groom effort before Work with, On hold last; a pick
-      writes `groomer:` / `groomer-effort:`. Backlog, In Progress and Review cards show none.
+      writes `groomer:` / `groomer-effort:`.
+    - Routing row on every card (t-2362 second review feedback, also UNTESTED in the F5 host): an
+      expanded card in each of New, Backlog, In Progress, Feedback and Review shows one row with
+      Groom with, Groom effort, Work with, Work effort, Review with, Review effort, each pair behind
+      its label; a collapsed card and the Done rows show none. On a Backlog, In Progress and Review
+      card a Groom with pick writes `groomer:` and a Groom effort pick `groomer-effort:` to that
+      entry only (the default option removes the key); the hold badge stays off those cards. At a
+      narrow panel width the row wraps onto a second line inside the card.
     - `groomer: none` on a Feedback card shows the "on hold" badge.
     - The wait tooltip and the answer placeholder say the groomer folds the answers and the task
       returns to Backlog; no copy says the worker resumes. A fully answered card shows the amber
@@ -2185,3 +2192,104 @@ and likewise cannot be verified headless.
       board width: the head-row headline is one line clipped with an ellipsis (full text in its
       tooltip), the body title text wraps inside the card, and the description and selects do not
       stretch past the right edge.
+85. **Role loops from `.loopboard/LOOP.json` (t-2362): UNTESTED in the F5 host (headless session).**
+    Unit-tested in Docker (`test/roleloops.test.js`): parse, field checks, labels, reserved and
+    duplicate labels, `terminalNameOf`, `pickLoopTerminal` (rename, swap, reload, empty ownership
+    map), the launch line, the name never reaching the shell line, the diff, the schema against the
+    host checks and the schema's packaging. Everything below needs an F5 host:
+    - With an entry `{ "id": "steward", "name": "Steward billing", "command": "/steward x" }` the
+      Loops section shows `Orchestrator` then `Steward billing`, hint `<model> · <effort>`. Start opens
+      the terminal `Claude Steward billing` in the workspace root, the line reads
+      `claude --permission-mode <mode> --model '<model>' --effort <effort> --name
+      loopboard-<project>-steward-<4 hex> '/steward x'` and the command is submitted by the lone Enter
+      after the boot delay (whether a skill command needs that same timing is unverified).
+    - Reveal, restart (respawns with the current name, command, model and effort) and stop act at once
+      while the loop is between two units;
+      the context bar shows the loop's own usage with the restart zone at
+      `loopBoard.contextLimit.percent`, same position and colour as the Orchestrator's, tooltip
+      `restart at <N>%` also with `loopBoard.contextLimit.action: clear`; at `0` no row has a zone.
+      No `/clear` or nudge touches it.
+    - Context trip (pure rules unit-tested in `test/roleloops.test.js`): with the percent below the
+      loop's reading, the role terminal is closed and reopened with a new `--name` suffix and the
+      entry's current command (`context-trip`, `context-fire <id> recycle`, with the `clear` setting
+      the line says it does not apply to a role loop); `/clear` never reaches it; another loop is
+      not restarted.
+    - Wait: with a live subagent in the role session the bar turns to the pending colour and the
+      label ends with "restart waiting for subagent" (`context-defer` names the subagent, never a
+      task); during a turn it reads "restart waiting for this unit", on a question to you "restart
+      waiting for your answer", with no readable status "restart waiting: session status unknown";
+      a board task In Progress does not hold it; it fires on the first poll or refresh that finds
+      the loop between two units.
+    - Skipped: flag the entry (or break the JSON) while its reading is over the limit: the terminal
+      stays open, the bar stays, one `context-skip` line per session says the terminal is left as
+      is; fix the entry and the next poll restarts it.
+    - A long name is cut with an ellipsis on one line, the buttons stay in the row, and hovering the
+      label shows the full name and `id: steward`.
+    - Right-click scheduling: a scheduled start behaves as today; restart and stop show the force box
+      unchecked and not locked. Without Force a due restart or stop mid-unit shows `<action> waiting
+      for this unit` and fires at the next idle moment; with Force arming takes the role-loop consent
+      modal (named by id, no "cannot yet tell" wording).
+    - Session status (decision 23): how promptly and how reliably the session file's `status` flips
+      to `busy`/`shell` at the start of a turn, during a tool call, a subagent wait, a background
+      shell, and to `waiting` on a question to you, and back to `idle`; `loop-unit` logs each edge
+      once (an unreadable status says so once per edge). A loop stuck in `busy` or `shell`, or whose
+      session file is not found, gets no automatic action.
+    - Waiting click: restart or stop mid-unit shows `restart follows this unit` / `stop follows this
+      unit` and acts at the next idle moment (`click-defer`, `click-fire`); a second click on the same
+      button acts at once; the other button replaces it; a stop by any path drops it (`click-drop`).
+    - Waits-on-human mark: with the role session asking you a question the row shows `waiting for
+      you`; a click reveals its terminal; it goes once the status changes or the loop stops.
+    - Per-loop limit: `"contextLimit": "40%"` moves the zone to 40% (also with the global percent at
+      `0`); `"120k"` puts it at 120k of the window with the tooltip `restart at 120k`, and a value at
+      or above the window draws no zone; the trip follows it (`context-trip` names `contextLimit`).
+    - Idle stop with `loopBoard.idleStop.enabled` on: the role row shows `idle <N>m · stop at <M>m`
+      only while between two units, then `stopping in <N>s` with the warning titled by id; Cancel
+      keeps it running; with no click it stops like ■ (schedule cancelled). A turn, a subagent or a
+      question clears the clock. A flagged entry or a broken `LOOP.json` has no clock.
+    - Cold-cache restart: with the idle stop off (or its minutes longer) and a short
+      `loopBoard.coldCacheRestart.minutes`, a role loop idle that long whose context grew 20,000
+      tokens since its first reading is restarted with its command (`cold-restart`); a fresh session
+      is not (`cold-skip`); with the idle stop on and not longer, the idle stop acts instead.
+    - Orchestrator mark: while it runs and a Feedback or New task has an unanswered question, its row
+      shows `1 task waits on your answers` (or `<N> tasks ...`); a click opens the board filtered to
+      `is:unanswered`; nothing when it is stopped or no question waits.
+    - Rename the entry while it runs: the row label changes on save, the terminal keeps its old tab
+      name and stays the row's (dot, reveal, restart, stop, bar); a restart opens it under the new
+      name. Swap two entries' names: neither row takes the other's terminal.
+    - Reload the window with the role terminal open: it is found by `Claude <name>` and the
+      `loop-adopt` line is logged; a terminal whose entry was renamed before the reload is no row's.
+    - An entry named `Orchestrator` with `Claude Orchestrator` open: its row is flagged, reads stopped
+      before and after a reload, and no control of it reaches the Orchestrator's terminal.
+    - Break the JSON: one `LOOP.json` error row replaces the role rows, running role terminals and
+      armed schedules stay; fix it and the rows come back without a reload. Remove an entry whose
+      terminal runs: the terminal stays open, the row and its schedule go (`loops-change`).
+    - An entry with `state` shows a State file link that opens the file. Typing in `LOOP.json`
+      offers completion for the keys, `model` and `effort`, and marks a bad id or name while typing.
+86. **Role loops section on the Settings page (t-2362 review feedback): UNTESTED in the F5 host
+    (headless session).** Unit-tested in Docker (`test/roleloopsform.test.js`): rows from the raw
+    file, every edit kind, preservation of unknown keys and other entries, the canonical fixpoint,
+    one refusal per rule a page edit or add can break, both conflicts and the noop, the refusal of a
+    file that does not parse, the message shapes, the section model and the page texts;
+    `test/roleloops.test.js` pins `Store.writeRoleLoop` as the single `LOOP.json` write site.
+    Everything below needs an F5 host:
+    - The section "Role loops" sits directly below Orchestrator & Models and the Sections list
+      links to it; its note names this window's folder and `.loopboard/LOOP.json`; the table fits
+      the page width.
+    - The header line and the footer sentence name Role loops in `.loopboard/LOOP.json` as the one
+      per-project exception.
+    - Edit name, command, model, effort, state and context limit: each change writes the file on its
+      own, the sidebar row follows without a reload. The Context limit field shows the global value
+      as its placeholder (`35% (global)`) and refuses `40` or `0%` with the host's reason. Clearing
+      name, model, effort, state or context limit removes the key;
+      the default option of model and effort shows the Orchestrator's value. The id is read-only.
+    - A refused change (bad command, reserved or duplicate name) shows the reason under the row and
+      the stored value again; a same-field change on disk wins and the reason shows above the table.
+    - Add with id and command appends the entry; a refused add keeps what was typed. With
+      `.loopboard/` but no `LOOP.json`, the first add creates the file.
+    - Remove asks a native modal named by id (mentioning the running terminal when it runs); only
+      Remove writes, the terminal stays open, the last removal leaves `"loops": []`.
+    - Break the JSON: the section shows the sidebar's error text and Open LOOP.json (opens the file),
+      no rows, no add row; a write attempted against a file broken after painting is refused.
+    - Without `.loopboard/`: only the initialize hint, no add row, nothing created.
+    - A hand edit of `LOOP.json` repaints the open page, held while a field has focus.
+    - A second window on another folder shows that folder's file, or the add row alone.

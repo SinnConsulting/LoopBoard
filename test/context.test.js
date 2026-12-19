@@ -306,3 +306,15 @@ test('pickPointer selects only the pointer of the current spawn name', () => {
   }
   assert.equal(pickPointer([], 'loopboard-p-orchestrator-ab12').pointer, undefined);
 });
+
+test('parseSessionPointer keeps the session status as a string when asked, and nothing else', () => {
+  const at = (status) => {
+    const o = { sessionId: 's1', cwd: CWD, name: 'n' };
+    if (status !== undefined) o.status = status;
+    return parseSessionPointer(JSON.stringify(o), true);
+  };
+  for (const s of ['idle', 'busy', 'waiting', 'shell', 'something-new']) assert.equal(at(s).status, s, s);
+  assert.equal(at(3).status, undefined, 'a number is unreadable');
+  assert.ok(!('status' in at(undefined)), 'a missing key is unreadable');
+  assert.ok(!('status' in parseSessionPointer(JSON.stringify({ sessionId: 's1', cwd: CWD, status: 'idle' }))), 'identity only by default');
+});

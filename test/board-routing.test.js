@@ -53,7 +53,7 @@ test('the draft card shows both effort selects and Review with; full cards show 
   assert.match(draft, /reviewEffortSelect\(t\)/);
   const selects = board.slice(board.indexOf("const selectsRow = h('div', { class: 'card-selects'"));
   const row = selects.slice(0, selects.indexOf(');') + 2);
-  assert.match(row, /groomSel \? groomEffortSelect\(t\) : null/, 'groom effort only where Groom with shows (New)');
+  assert.match(row, /groomSel,\s*groomEffortSelect\(t\),/, 'groom effort beside Groom with on every card, unguarded');
   assert.match(row, /workEffortSelect\(t\)/);
   assert.match(row, /reviewSelect\(t\)/);
 });
