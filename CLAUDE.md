@@ -7,8 +7,8 @@ VSCode extension: renders workspace `.loopboard/` tracker as interactive board, 
 to markdown, spawns model-specific Claude Code loop terminals. Decisions: `decisions/` (index
 `DECISIONS.md`); verification status: `VERIFICATION.md`.
 
-Storage: everything under `.loopboard/` — `TODO.md` (slim task index, grammar v5), `DONE.md`
-(accepted, lazy), `LOOP.md` (rules + loop worker instructions), `tasks/<id>.md` (per-task detail).
+Storage under `.loopboard/`: `TODO.md` (slim task index, grammar v5), `DONE.md` (accepted, lazy),
+`LOOP.md` (rules + worker instructions), `tasks/<id>.md` (per-task detail), `LOOP.json` (Settings page writes).
 
 ## Non-negotiable
 
@@ -21,13 +21,13 @@ Storage: everything under `.loopboard/` — `TODO.md` (slim task index, grammar 
    id/phase/model/effort/groomer/groomer-effort/reviewer/reviewer-effort/questions/feedback per entry; every other
    field lives in `tasks/<id>.md`. Parse tolerantly, write back canonical on every save, preserve
    unparseable lines verbatim (flagged in UI). Grammar + task-file format documented in `LOOP.md`.
-4. ALL markdown IO goes through `src/store.ts` — only module that knows `.loopboard/` paths; merge
-   logic in exactly one place (`merge.ts`, `patchTarget` routes index vs detail). Saves are
+4. ALL `.loopboard/` IO goes through `src/store.ts`: only module that knows `.loopboard/` paths;
+   merge logic in exactly one place (`merge.ts`, `patchTarget` routes index vs detail). Saves are
    field-level patches on ONE file: re-read disk, re-parse, apply one field, serialize whole file,
-   atomic write (temp + rename). Same-field conflict → disk wins + toast. Every `TODO.md` write
-   goes through ONE guarded `writeIndex` (refuses, as `conflict`, a write that loses ids, t-24da);
-   loads and writes keep copies in `.loopboard/backup/` (`loopBoard.backup.days`, default 7, never
-   fewer than the 20 newest; 5 kept; pure `indexguard.ts`).
+   atomic write (temp + rename). Same-field conflict → disk wins + toast. Every `TODO.md` write goes
+   through ONE guarded `writeIndex` (refuses, as `conflict`, a write that loses ids, t-24da); loads
+   and writes keep copies in `.loopboard/backup/` (`loopBoard.backup.days`, default 7, never fewer
+   than the 20 newest; 5 kept; pure `indexguard.ts`).
 5. Board performs ONLY four human actions: promote (New→Backlog on tick), accept (Review→DONE.md on
    tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag a New or
    Backlog card's handle: `store.reorder` moves the entry within `TODO.md`, immediate, reversible,
@@ -85,16 +85,16 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   select normalizes `default (opus)` → `''` before patching so an unchanged default never trips a false same-field conflict.
 - Index `## Tasks` heading + HTML-comment extras round-trip verbatim via `getTasksHeading` /
   `getTasksExtras`.
-- Terminals: plain VSCode terminals (`createTerminal`/`sendText`/`dispose`), one per loop id (only
-  `orchestrator` ships), named `Claude Orchestrator`; output can never be read. Loop launches as ONE
+- Terminals: plain VSCode terminals (`createTerminal`/`sendText`/`dispose`), one per loop id
+  (`Claude Orchestrator`, role loop `Claude <name>`); output can never be read. Loop launches as ONE
   line: `claude --permission-mode <mode> --model <model> '/loop ...'`; ~200-char bootstrap prompt
   (from `buildLoopCommand(store.loopText, …)`, points at `.loopboard/LOOP.md`'s `## Automation`;
   slices that section out first since LOOP.md has several earlier fences) rides as single-quoted
   argv. CLI seeds it into REPL input but does NOT auto-submit → lone Enter after `BOOT_DELAY_MS`
   (post-TUI-boot, past bracketed-paste detection). Pasting into running REPL (e.g. `/clear`):
-  paste + Enter after `SUBMIT_DELAY_MS`. Short line is apostrophe-free (still `'\''`-escaped).
-  Context reader matches the spawn name (`TerminalManager.spawnName` → `pickPointer`, t-24da):
-  another spawn's session of the slot is never measured; unknown name → newest prefix match.
+  paste+Enter after `SUBMIT_DELAY_MS`. Short line is apostrophe-free (still `'\''`-escaped). Context
+  reader matches the spawn name (`TerminalManager.spawnName` → `pickPointer`, t-24da): another
+  spawn's session of the slot is never measured; unknown name → newest prefix match.
 - Scheduled loop actions (t-77d1): all three sidebar row buttons keep their immediate left-click
   meaning (▶ `spawnLoop`, ♻ `recycleLoop`, ■ `stopLoop`); RIGHT-click (`contextmenu`, host menu
   suppressed) opens a popover scheduling that same action (preset minutes + `Custom…`, always
@@ -110,18 +110,18 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   `.loopboard/`, so a reload clears every schedule — matching terminals, which die with the window
   too). Force consent is a native modal taken ONCE at arm time (a scheduled action is unattended by
   definition); fire time is silent and only logged. With `force` off the timer defers while that
-  loop is BUSY and waits indefinitely; busy = any In-Progress task ∪ a live subagent (`busyLoops`)
+  loop is BUSY, waits indefinitely; busy = In-Progress task ∪ live subagent; role loop: session status ≠ `idle` ∪ own subagent (`busyLoops`)
   (t-sbag: pure `src/subagents.ts`, `contextreader.readSubagents`, 60-min transcript-mtime staleness
   cap; manual ♻ only warns in its tooltip; `force` and a scheduled start override it). The idle edge
   is a board refresh, but a finishing subagent writes no `.loopboard/`, so the context poll
   re-runs the flushes too. A forced restart leaves the task `phase: inprogress` with no worker
   (Rule 2 block until the next pass's step (0) resumes it) and kills live subagents, hence the modal.
-- One Orchestrator loop (t-0e99): `LoopId` (`orchestrator`) keys terminal, `--name` and every
-  controller map; `Model` (`opus|sonnet|fable|haiku`) is only the task value. It never edits code:
-  every groom/implementation/review is a subagent on the task's routing keys, else the five defaults
-  (bootstrap prompt, plus narrowed per-model effort ranges). NO `auto`: nothing picks a model or
-  effort (a groomer may ASK the human for a higher `groomer-effort:`, t-24da); complexity is a Meta
-  record. Id override = `ANTHROPIC_DEFAULT_<MODEL>_MODEL` env; old keys read-both.
+- One Orchestrator loop (t-0e99) + `LOOP.json` role loops (t-2362): `LoopId` (string) keys terminal,
+  `--name` and every controller map; `Model` (`opus|sonnet|fable|haiku`) is only the task value. It
+  never edits code: every groom/implementation/review is a subagent on the task's routing keys, else
+  the five defaults (bootstrap prompt, plus narrowed per-model effort ranges). NO `auto`: nothing picks
+  a model or effort (a groomer may ASK the human for a higher `groomer-effort:`, t-24da); complexity is
+  a Meta record. Id override = `ANTHROPIC_DEFAULT_<MODEL>_MODEL` env; old keys read-both.
 - Workspace custom rules (t-4a04): a hand-owned `<!-- loopboard:custom:begin/end -->` free-text
   section in `.loopboard/LOOP.md` — NO setting, NO reconciler, NO config listener (the earlier
   `loopBoard.customRules` + per-line-marker machinery was removed after human rejection; do not
@@ -131,7 +131,7 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   marker: fresh workspaces scaffold it, Sync never adds it to existing files. Caveat: a LOOP.md with NO sync markers at all is legacy-replaced wholesale
   on Sync, activation auto-sync included, no modal (backed up to `LOOP.md.bkp`). The gear opens LoopBoard's OWN settings page (t-sgrp),
   drawn from `contributes.configuration` (every key `scope: application`, so writes are always
-  Global); its `loopBoard.*` config listener lives and dies with that panel — `src/` has none
+  Global; its Role loops section alone writes this project's `LOOP.json` via `store.writeRoleLoop`); its `loopBoard.*` config listener lives and dies with that panel; `src/` has none
   otherwise, and configuration is still read on demand. `loopBoard.autoMigrateSettings` (default on) applies Migrate Config's bulk writes per activation; conflicts/sweeps stay manual.
 - Packaging: `.vscodeignore` keeps the `.vsix` to `out/` + `media/` + manifest/README;
   `vsce package` needs `--no-dependencies` (zero runtime deps).

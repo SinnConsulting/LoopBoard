@@ -1,20 +1,8 @@
-/* LoopBoard's own settings page (t-sgrp). Vanilla JS, no framework.
-
-   This file draws NOTHING of its own: the host derives the whole form from the extension's
-   `contributes.configuration` (src/settingsform.ts) plus the hand-built Roles and Models tables
-   (src/settingsgrid.ts) and posts both. A setting added to package.json later therefore shows up
-   here without a line of change in this file, and the page can never drift from the manifest.
-
-   Every edit goes back to the host, which re-validates it (the webview is never trusted) and writes
-   ConfigurationTarget.Global — the only writable scope, since every LoopBoard key is
-   `"scope": "application"`. The host's config listener then posts a fresh form, so what is on screen
-   is always what is on disk. */
 (function () {
   'use strict';
   const vscode = acquireVsCodeApi();
   const { mdToHtml } = window.LoopBoardMarkdown;
 
-  // ---- tiny DOM helper (same contract as media/board.js's) ----
   function h(tag, props) {
     const e = document.createElement(tag);
     props = props || {};
@@ -36,24 +24,18 @@
     return e;
   }
 
-  // Mirrors isValidModelString (src/model.ts): the same allowlist the spawn line is checked against,
-  // so the inline "invalid" state a user sees is the decision the host will actually make.
   const VALID_MODEL = /^[A-Za-z0-9._[\]-]+$/;
 
   const root = document.getElementById('root');
-  let state = null; // { form, grid, extensionId }
-  // A repaint that lands mid-typing would blow away the caret (same problem the board solves with
-  // `pendingBoard`): hold it while a field is focused and flush on focusout.
+  let state = null;
   let pending = null;
-  let errors = {}; // key or `slot/field` -> reason, cleared on the next accepted state
-  // The stale-settings panel: `{ plan, done, applied, failures }` or null when it is not open.
-  // Deliberately NOT part of `state`, which is replaced wholesale by every incoming form — the
-  // panel must survive the repaint its own writes trigger, or the result would flash and vanish.
+  let errors = {};
   let migration = null;
-  // Whether the "legacy keys" disclosure is expanded. Module-level, so it survives the repaint its
-  // own Remove triggers — `migration` is replaced wholesale by every incoming `settingsMigration`,
-  // and a disclosure that collapsed itself the moment you used it would hide its own result.
   let legacyOpen = false;
+  let roleLoopErrors = {};
+  let addDraft = emptyDraft();
+
+  function emptyDraft() { return { id: '', name: '', command: '', model: '', effort: '', state: '', contextLimit: '' }; }
 
   function hasFocus() {
     const el = document.activeElement;
@@ -69,17 +51,30 @@
   }
 
   document.addEventListener('focusout', () => {
-    // Let the resulting change event commit first.
     setTimeout(() => { if (pending && !hasFocus()) apply(pending); }, 0);
   });
 
-  // ---- messages ----
   window.addEventListener('message', (event) => {
     const msg = event.data;
     if (!msg) return;
     if (msg.type === 'settings') {
       errors = {};
-      apply({ form: msg.form, grid: msg.grid, migrations: msg.migrations || 0, extensionId: msg.extensionId, problem: msg.problem });
+      apply({
+        form: msg.form, grid: msg.grid, migrations: msg.migrations || 0, extensionId: msg.extensionId, problem: msg.problem,
+        roleLoops: msg.roleLoops, scopeText: msg.scopeText || '', footerText: msg.footerText || '',
+      });
+      return;
+    }
+    if (msg.type === 'roleLoops') {
+      if (!state) return;
+      const next = Object.assign({}, pending || state, { roleLoops: msg.roleLoops });
+      if (!msg.result) { apply(next); return; }
+      roleLoopErrors = {};
+      if (msg.result.reason) roleLoopErrors[msg.result.key] = msg.result.reason;
+      if (msg.result.added) addDraft = emptyDraft();
+      pending = null;
+      state = next;
+      render();
       return;
     }
     if (msg.type === 'settingsMigration') {
@@ -89,8 +84,6 @@
         applied: msg.applied || 0,
         failures: msg.failures || [],
         did: msg.did || '',
-        // Which kind of row produced `did`, so the report lands where the click did: a sweep's
-        // result belongs inside the disclosure, never in the default view.
         didKind: msg.didKind || '',
       };
       pending = null;
@@ -99,8 +92,6 @@
     }
     if (msg.type === 'settingsError') {
       errors[msg.key || (msg.slot + '/' + msg.field)] = msg.reason;
-      // Repaint unconditionally: the write was refused, so the control still shows the value the
-      // user typed and must be put back to what is actually stored, with the reason beside it.
       pending = null;
       render();
     }
@@ -110,7 +101,6 @@
   function reset(key) { vscode.postMessage({ type: 'settingsReset', key }); }
   function gridEdit(slot, field, value) { vscode.postMessage({ type: 'gridPatch', slot, field, value }); }
 
-  // ---- markdown description, with links routed through the host ----
   function description(markdown) {
     const el = h('div', { class: 'desc', html: mdToHtml(markdown || '') });
     for (const a of el.querySelectorAll('a[data-mdlink]')) {
@@ -126,10 +116,6 @@
     return errors[id] ? h('div', { class: 'err' }, errors[id]) : null;
   }
 
-  // WHEN a change takes effect. Drawn ONLY for a `restart` setting (src/settingsform.ts classifies
-  // every key from the manifest's `loopBoardApplies`); a `live` row gets nothing, because a page
-  // where every row claims something says nothing. The text comes from the form model, so the
-  // marker, the grid's note and the manifest sentence are one string in one tested place.
   function appliesMarker(text) {
     return h('div', { class: 'applies' }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '⟳'), text);
   }
@@ -142,7 +128,6 @@
     });
   }
 
-  // ---- generic controls, one per manifest property ----
   function controlFor(control) {
     switch (control.kind) {
       case 'boolean':
@@ -174,8 +159,6 @@
         return input;
       }
       default:
-        // An unknown type degrades to a read-only row rather than throwing or vanishing — the
-        // escape hatch can still edit it.
         return h('span', { class: 'subtle' }, JSON.stringify(control.value));
     }
   }
@@ -184,7 +167,7 @@
     for (const section of state.form.sections) {
       for (const control of section.controls) if (control.key === key) return control.value === true;
     }
-    return true; // an unknown parent never disables its dependant
+    return true;
   }
 
   function settingRow(control) {
@@ -204,9 +187,6 @@
         controlFor(control)));
   }
 
-  // ---- the one hand-built block (t-0e99): the Roles table + the Models table ----
-  // Dropdowns throughout (owner feedback on t-0e99); the model id is the one free-text field,
-  // because an id cannot be enumerated.
   function gridSelect(values, value, label, onchange) {
     const sel = h('select', { 'aria-label': label });
     for (const v of values) sel.append(h('option', { value: v, selected: v === value }, v));
@@ -217,8 +197,6 @@
   function gridTable() {
     const grid = state.grid;
 
-    // Roles: the model and effort each spawn gets when the task names none of its own. Every model
-    // select offers only the models switched on below.
     const roleBody = h('tbody', {});
     for (const r of grid.roles) {
       const effort = gridSelect(grid.efforts, r.effort, r.label + ' effort', (v) => gridEdit(r.id, 'effort', v));
@@ -241,8 +219,6 @@
         h('th', { class: 'left' }, 'Role'), h('th', {}, 'model'), h('th', {}, 'effort'), h('th', {}, 'groomers / pass'))),
       roleBody);
 
-    // Models: on/off, the id its alias resolves to, and the effort floor and ceiling every spawn on
-    // it is clamped into.
     const modelBody = h('tbody', {});
     for (const m of grid.models) {
       const id = h('input', {
@@ -278,8 +254,6 @@
           'One Orchestrator loop delegates every groom, implementation and review to a subagent on the '
           + 'task’s own model and effort, else the role’s below; each model clamps the effort into its '
           + 'range. The board and new drafts use a change at once.'),
-        // Same marker as a `restart` row's: the grid stands in for those rows, so it must not say
-        // their fact in a second voice. `grid.note` names what it covers.
         appliesMarker(grid.note)),
       roles,
       models,
@@ -287,14 +261,106 @@
     ];
   }
 
-  // ---- stale settings: preview, then confirm ----
-  // Nothing here decides anything. The host owns the plan (src/settingsmigrate.ts, unit-tested) and
-  // REBUILDS it when the confirmation arrives, so this panel is a rendering of a decision already
-  // made elsewhere — it cannot cause a write the host did not independently plan.
+  const ROLE_LOOPS_ID = 'section-role-loops';
+  const ROLE_LOOP_COLUMNS = ['name', 'command', 'model', 'effort', 'state', 'contextLimit'];
+
+  function roleLoopEdit(payload) { vscode.postMessage(Object.assign({ type: 'roleLoopEdit' }, payload)); }
+
+  function roleLoopText(value, label, placeholder, onchange, oninput) {
+    const input = h('input', { type: 'text', value: value, 'aria-label': label, placeholder: placeholder });
+    if (onchange) input.addEventListener('change', () => onchange(input.value));
+    if (oninput) input.addEventListener('input', () => oninput(input.value));
+    return input;
+  }
+
+  function roleLoopSelect(values, value, defaultValue, label, onchange) {
+    const sel = h('select', { 'aria-label': label });
+    sel.append(h('option', { value: '', selected: value === '' }, 'default (' + defaultValue + ')'));
+    for (const v of values) sel.append(h('option', { value: v, selected: v === value }, v));
+    if (value !== '' && values.indexOf(value) < 0) sel.append(h('option', { value: value, selected: true }, value));
+    sel.addEventListener('change', () => onchange(sel.value));
+    return sel;
+  }
+
+  function roleLoopField(sec, field, value, label, onchange, oninput) {
+    if (field === 'model') return roleLoopSelect(sec.models, value, sec.defaultModel, label, onchange || oninput);
+    if (field === 'effort') return roleLoopSelect(sec.efforts, value, sec.defaultEffort, label, onchange || oninput);
+    const hint = field === 'command' ? '/command args' : field === 'state' ? 'path/in/workspace.md' : field === 'contextLimit' ? sec.contextLimitPlaceholder : '';
+    return roleLoopText(value, label, hint, onchange, oninput);
+  }
+
+  function roleLoopNotes(lines) {
+    const shown = lines.filter(Boolean);
+    if (!shown.length) return null;
+    return h('tr', { class: 'role-loop-notes' }, h('td', { class: 'left', colspan: '8' }, shown.map((t) => h('div', { class: 'err' }, t))));
+  }
+
+  function roleLoopRows(sec, r) {
+    const label = r.id || 'entry ' + (r.index + 1);
+    const remove = h('button', {
+      class: 'btn', type: 'button', title: 'Remove ' + label + ' from LOOP.json (asks first)',
+      onclick: () => roleLoopEdit({ kind: 'remove', index: r.index, id: r.id }),
+    }, 'Remove');
+    const errs = ROLE_LOOP_COLUMNS.concat(['remove']).map((f) => roleLoopErrors[r.index + '/' + f]);
+    const problem = r.problems.length ? r.problems.join('; ') : '';
+    const idCell = h('td', { class: 'left' }, h('span', {
+      class: 'slot role-loop-id', title: 'The id is fixed: another id is a remove plus an add',
+    }, label));
+    if (!r.isObject) {
+      return [h('tr', { class: 'flagged' }, idCell, h('td', { colspan: '6' }), h('td', {}, remove)), roleLoopNotes([problem].concat(errs))];
+    }
+    const cells = ROLE_LOOP_COLUMNS.map((field) => h('td', { class: field === 'command' || field === 'state' || field === 'name' ? 'left' : '' },
+      roleLoopField(sec, field, r[field], label + ' ' + field,
+        (value) => roleLoopEdit({ kind: 'set', index: r.index, id: r.id, field: field, value: value, base: r[field] }))));
+    return [h('tr', { class: problem ? 'flagged' : '' }, idCell, cells, h('td', {}, remove)), roleLoopNotes([problem].concat(errs))];
+  }
+
+  function roleLoopAddRow(sec) {
+    const draft = (field) => (value) => { addDraft[field] = value; };
+    const cells = ROLE_LOOP_COLUMNS.map((field) => h('td', { class: field === 'model' || field === 'effort' ? '' : 'left' },
+      roleLoopField(sec, field, addDraft[field], 'New role loop ' + field, null, draft(field))));
+    const add = h('button', {
+      class: 'btn primary', type: 'button', title: 'Append this role loop to LOOP.json',
+      onclick: () => roleLoopEdit({ kind: 'add', entry: Object.assign({}, addDraft) }),
+    }, 'Add');
+    return [
+      h('tr', { class: 'role-loop-add' },
+        h('td', { class: 'left' }, roleLoopText(addDraft.id, 'New role loop id', 'id', null, draft('id'))),
+        cells, h('td', {}, add)),
+      roleLoopNotes([roleLoopErrors.add]),
+    ];
+  }
+
+  function roleLoopsSection() {
+    const sec = state.roleLoops;
+    if (!sec) return [];
+    const out = [
+      h('h2', { id: ROLE_LOOPS_ID }, 'Role loops'),
+      h('div', { class: 'grid-head' }, h('span', { class: 'subtle' }, sec.note), appliesMarker(sec.applies)),
+    ];
+    if (roleLoopErrors.section) out.push(h('div', { class: 'err role-loops-err' }, roleLoopErrors.section));
+    if (sec.state === 'nodir') {
+      out.push(h('div', { class: 'subtle role-loops-hint' },
+        'This workspace has no .loopboard/ directory. Run LoopBoard: Initialize Workspace first; this page never creates it.'));
+      return out;
+    }
+    if (sec.state === 'error') {
+      out.push(h('div', { class: 'banner role-loops-error' }, h('span', {}, sec.error),
+        h('button', { class: 'btn', type: 'button', onclick: () => vscode.postMessage({ type: 'roleLoopOpen' }) }, 'Open LOOP.json')));
+      return out;
+    }
+    const body = h('tbody', {});
+    for (const r of sec.rows) for (const tr of roleLoopRows(sec, r)) if (tr) body.append(tr);
+    for (const tr of roleLoopAddRow(sec)) if (tr) body.append(tr);
+    out.push(h('table', { class: 'grid role-loops' },
+      h('thead', {}, h('tr', {},
+        h('th', { class: 'left' }, 'id'), h('th', { class: 'left' }, 'name'), h('th', { class: 'left' }, 'command'),
+        h('th', {}, 'model'), h('th', {}, 'effort'), h('th', { class: 'left' }, 'state'), h('th', { class: 'left' }, 'context limit'), h('th', {}))),
+      body));
+    return out;
+  }
+
   const KIND_LABEL = { migrate: 'Migrate', remove: 'Remove', conflict: 'Conflict', sweep: 'Remove?' };
-  // Every row is executable — a row that could only tell the user to go and edit JSON themselves is
-  // not worth listing. The host re-derives the action from the key, so this is a request, not an
-  // instruction: it can never ask for a write the host did not independently plan.
   const DO_LABEL = { migrate: 'Migrate', remove: 'Remove', conflict: 'Remove old', sweep: 'Remove' };
   const DO_TITLE = {
     migrate: 'Write the new key from this value, then delete this one.',
@@ -320,19 +386,10 @@
       doButton(action));
   }
 
-  // ---- the disclosure for keys that cannot be read ----
-  // A SWEEP row can never be seen resolved: it exists because the key is invisible to the
-  // configuration API, so the scan lists it again immediately after removing it. Shown in the
-  // default view that reads as the panel reporting a finished removal and re-offering the same
-  // removal in the same breath — which is exactly what confused the first build. So it lives behind
-  // a collapsed disclosure instead: out of the default view entirely, still one click from being
-  // dealt with, and never written unless the user opens this and presses Remove.
   function legacyDisclosure() {
     const plan = migration.plan;
     const rows = plan.actions.filter((a) => a.kind === 'sweep');
     if (!rows.length) return null;
-    // The result of a Remove is reported HERE, beside the button that caused it — never in the
-    // default view, which must stay a plain verdict.
     const didLine = migration.did && migration.didKind === 'sweep'
       ? h('p', { class: 'mig-did' }, migration.did)
       : null;
@@ -354,7 +411,6 @@
     const plan = migration.plan;
     const close = h('button', { class: 'btn', type: 'button', onclick: () => { migration = null; render(); } }, 'Close');
 
-    // Findings only — sweeps are drawn by `legacyDisclosure`, which is independent of all of this.
     const rows = plan.actions.filter((a) => a.kind !== 'sweep');
     const didLine = migration.did && migration.didKind !== 'sweep'
       ? h('p', { class: 'mig-did' }, migration.did)
@@ -375,8 +431,6 @@
         legacyDisclosure());
     }
 
-    // `findings` and not `actions.length` decides the verdict: a sweep is an offer, not evidence, so
-    // a config with nothing but sweeps has nothing known to be wrong and must read that way.
     if (!plan.findings) {
       return h('div', { class: 'migrate' },
         h('div', { class: 'mig-head' }, h('strong', {}, 'Nothing to migrate'), close),
@@ -387,9 +441,6 @@
         legacyDisclosure());
     }
 
-    // The bulk button only earns its place when it saves clicks: with a single automatic write the
-    // row's own button already is the whole action. Neither conflicts nor sweeps are in the count —
-    // `plan.writes` holds only the writes that are certainly writes.
     const writes = (plan.writes || []).length;
     return h('div', { class: 'migrate pending' },
       h('div', { class: 'mig-head' },
@@ -410,20 +461,11 @@
       legacyDisclosure());
   }
 
-  // ---- topic list ----
-  // The heading text and the nav entry are the SAME derivation, so a section can never be listed
-  // under a name it is not drawn under.
   function sectionLabel(section) {
     return section.beta ? section.title.replace(/\s*\(experimental\)\s*$/, '') : section.title;
   }
-  // `slug` comes from the form model (src/settingsform.ts) — title-derived, so reordering the
-  // manifest cannot repoint an entry at a different section.
   function sectionId(section) { return 'section-' + section.slug; }
 
-  // Entries are derived from the same `state.form.sections` the page is drawn from: a section added
-  // to `contributes.configuration` later appears here with no change to this file. WHETHER the list
-  // is shown is a pure CSS decision (the min-width media query in media/settings.css) — there is no
-  // width measurement and no resize listener here, so at narrow widths it is simply not on the page.
   function topicList() {
     if (!state.form.sections.length) return null;
     const nav = h('nav', { class: 'toc', 'aria-label': 'Settings sections' },
@@ -436,11 +478,19 @@
           if (target) target.scrollIntoView({ block: 'start' });
         },
       }, sectionLabel(section), section.beta ? h('span', { class: 'tag' }, 'experimental') : null));
+      if (section.grid && state.roleLoops) {
+        nav.append(h('button', {
+          class: 'toc-link', type: 'button',
+          onclick: () => {
+            const target = document.getElementById(ROLE_LOOPS_ID);
+            if (target) target.scrollIntoView({ block: 'start' });
+          },
+        }, 'Role loops'));
+      }
     }
     return nav;
   }
 
-  // ---- page ----
   function render() {
     root.textContent = '';
     if (!state) return;
@@ -448,10 +498,6 @@
     const wrap = h('div', { class: 'wrap' });
     wrap.append(h('header', {},
       h('h1', {}, 'LoopBoard Settings'),
-      // Next to the escape hatch, and deliberately BEFORE it: both are about settings that this
-      // page cannot show you — one because the key is stale, one because you want the raw JSON.
-      // Warning-coloured with a count while stale keys exist (t-0e99 FB11), so a pending migration is
-      // seen without opening the panel.
       h('button', {
         class: 'btn' + (state.migrations ? ' warn' : ''), type: 'button',
         title: state.migrations
@@ -459,9 +505,6 @@
           : 'Look for loopBoard.* keys in your user settings that were renamed, deprecated or dropped; shows what it would do before changing anything',
         onclick: () => { migration = null; vscode.postMessage({ type: 'settingsScanStale' }); },
       }, state.migrations ? 'Migrate Config (' + state.migrations + ')' : 'Migrate Config'),
-      // The one per-WORKSPACE action on a page of global settings (t-4dce): it runs the manual
-      // preview → modal confirm → sync flow on this window's `.loopboard/`, whether
-      // `loopBoard.autoSyncTemplates` is on or off.
       h('button', {
         class: 'btn', type: 'button',
         title: 'Sync THIS window’s .loopboard/ TODO.md and LOOP.md to the templates this extension ships — previews the changes and asks before writing',
@@ -472,8 +515,7 @@
         title: 'Open the same settings in VSCode’s own Settings editor',
         onclick: () => vscode.postMessage({ type: 'openNativeSettings' }),
       }, 'Open in VSCode Settings')));
-    wrap.append(h('div', { class: 'subtle' },
-      'All LoopBoard settings are global (user) settings — they are not configurable per repository.'));
+    wrap.append(h('div', { class: 'subtle' }, state.scopeText));
 
     if (state.problem) wrap.append(h('div', { class: 'banner' }, state.problem));
     if (state.migrations && !migration) {
@@ -489,12 +531,13 @@
         sectionLabel(section), section.beta ? h('span', { class: 'tag' }, 'experimental') : null));
       if (section.grid) for (const node of gridTable()) if (node) wrap.append(node);
       for (const control of section.controls) wrap.append(settingRow(control));
+      if (section.grid) for (const node of roleLoopsSection()) wrap.append(node);
     }
 
     wrap.append(h('div', { class: 'foot' },
       'This page is drawn from LoopBoard’s own ', h('code', {}, 'contributes.configuration'),
       ' — these are ordinary VSCode settings, so ', h('code', {}, 'settings.json'),
-      ' and Settings Sync keep working. Every change here is written to your USER settings.'));
+      ' and Settings Sync keep working. ', state.footerText));
 
     root.append(h('div', { class: 'page' }, topicList(), wrap));
   }

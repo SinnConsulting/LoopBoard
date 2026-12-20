@@ -4,9 +4,9 @@ import { TerminalManager } from './terminals';
 import { BoardPanel } from './panel';
 import { SettingsPanel } from './settingspanel';
 import { SidebarProvider } from './sidebar';
-import { toWebviewBoard, WebBoard } from './view';
+import { computeBadge, describeQuestionsMark, toWebviewBoard, WebBoard } from './view';
 import {
-  Board, LoopId, LOOP_IDS, isLoopId, resolveModels, readModelsConfig, SetLookup, resolveOrchestrator,
+  Board, LoopId, LOOP_IDS, isLoopId as isBuiltinLoop, resolveModels, readModelsConfig, SetLookup, resolveOrchestrator,
   resolveTaskDefaults, draftRoutingFor,
 } from './model';
 import {
@@ -14,13 +14,14 @@ import {
   ConfigPatch, MODEL_GRID_KEYS, SETTINGS_PREFIX,
 } from './settingsform';
 import { buildModelGrid, gridPatch } from './settingsgrid';
+import { RoleLoopEdit, SETTINGS_FOOTER_TEXT, SETTINGS_SCOPE_TEXT, buildRoleLoopsSection, logId, toRoleLoopEdit } from './roleloopsform';
 import { MigrationPlan, SettingValues, actionWrites, buildMigrationPlan, decideAutoMigrate, scanKeys } from './settingsmigrate';
 import { BoardAction, FieldPatch, actionRefusalToast, canonicalLine, refusalToast } from './merge';
 import { tagColorToast } from './tags';
 import { BuildStamp, WEBVIEW_ASSETS, describeStamp, stampsDiffer } from './buildstamp';
 import {
   RestartSchedule, LoopAction, armSchedule, delayUntilFire, mayFire, deferSchedule, afterFire,
-  describeSchedule, parseMinutes, isLoopAction, supportsForce, appliesTo, MAX_DELAY_MS, busyLoops,
+  parseMinutes, isLoopAction, supportsForce, appliesTo, MAX_DELAY_MS, busyLoops,
 } from './schedule';
 import {
   IdleState, IdleFireContext, IDLE_WARN_MS, resetIdle, observeIdle, idleWarnAt, markWarned, keepRunning,
@@ -28,10 +29,16 @@ import {
 } from './idle';
 import { computeNudges, formatNudge, mergeNudgeItems, NudgeItem } from './nudge';
 import { legacyLoopTerminals } from './loop';
+import {
+  RoleLoopEntry, configuredRoleIds, contextActionFor, contextStep, contextWaitNote, describeContextFire, describeLoopContext, diffRoleLoops, isStartable,
+  resolveRoleLoop, roleEntry, roleLoopEntries, oneLine, UnitHold, unitHold, heldRoleLoops, describeUnit, roleBusyReason, describeRoleIdleBasis,
+  describeRoleIdleStop, describeLoopSchedule, ClickAction, clickStep, describeWaitingClick, WAITING_FOR_YOU, ContextLimit, effectiveContextLimit,
+  describeContextLimit, limitOver, limitRearmed, limitZone, sanitizeColdCacheMinutes, coldCacheStep, COLD_CACHE_FLOOR,
+} from './roleloops';
 import { ContextReader, ContextReading } from './contextreader';
 import { AgentEdges, AgentRow, describeAgent, foldAgentEdges, describeAgentEdge, describeAgentSide, rowsForEdges } from './subagents';
 import { autoSyncPopup, decideAutoSync, describeSyncChanges } from './sync';
-import { ContextAction, describeContext, describeThreshold, isStaleSession, sanitizeContextAction, sanitizeContextPercent, shouldClearTrip, shouldTrip } from './context';
+import { ContextAction, describeThreshold, isStaleSession, sanitizeContextAction, sanitizeContextPercent, windowSizeFor } from './context';
 import { AutoPromoteArm, createArm, evaluateArm } from './autopromote';
 import { currentReleaseUrl, decideWhatsNew, describeWhatsNew, describeWhatsNewOnDemand, RELEASES_URL, WhatsNewSource } from './whatsnew';
 import { WhatsNewPanel } from './whatsnewpanel';
@@ -78,6 +85,7 @@ export class Controller {
   private contextUsage = new Map<LoopId, ContextReading>();
   private contextTripped = new Map<LoopId, string>();
   private contextPending = new Set<LoopId>();
+  private contextSkipped = new Map<LoopId, string>();
   private contextEnded = new Map<LoopId, string>();
   private agentBusy = new Set<LoopId>();
   private agentRows = new Map<LoopId, AgentRow[]>();
@@ -87,6 +95,12 @@ export class Controller {
   private idleTimers = new Map<LoopId, ReturnType<typeof setTimeout>>();
   private idleWarnings = new Map<LoopId, { stamp: number; close: () => void; countdown: ReturnType<typeof setInterval> | undefined }>();
   private idleLabels = new Map<LoopId, string>();
+  private roleStatus = new Map<LoopId, string | undefined>();
+  private roleHolds = new Map<LoopId, UnitHold>();
+  private waitingClicks = new Map<LoopId, ClickAction>();
+  private coldSince = new Map<LoopId, number>();
+  private firstUsed = new Map<LoopId, { sessionId: string; used: number }>();
+  private coldSkipped = new Map<LoopId, string>();
   private contextTimer: ReturnType<typeof setInterval> | undefined;
   private contextPolling = false;
   private activationStamp: Promise<BuildStamp> | undefined;
@@ -96,6 +110,8 @@ export class Controller {
   private autoPromoteFiring = new Set<string>();
   private whatsNew: { previous?: string; current?: string; url: string } | undefined;
   private loveOnDemand = false;
+  private roleLoopsOk: boolean | undefined;
+  private lastRoleEntries: RoleLoopEntry[] = [];
 
   constructor(
     private extensionUri: vscode.Uri,
@@ -182,6 +198,7 @@ export class Controller {
       contextAction: sanitizeContextAction(c.get<string>('contextLimit.action', 'recycle')),
       idleStopEnabled: c.get<boolean>('idleStop.enabled', false) === true,
       idleStopMinutes: sanitizeIdleMinutes(c.get<number>('idleStop.minutes', 60)),
+      coldCacheMinutes: sanitizeColdCacheMinutes(c.get<number>('coldCacheRestart.minutes', 60)),
       models: resolveModels(readModelsConfig(<T>(k: string, d: T) => c.get<T>(k, d), explicitLookup(c))),
     };
   }
@@ -192,20 +209,31 @@ export class Controller {
     const loops = this.terminals.status();
     const titleOf = (id: string) => board.tasks.find((t) => t.id === id)?.title;
     const now = Date.now();
+    const questions = describeQuestionsMark(computeBadge(board));
     for (const l of loops) {
       const s = this.restartSchedules.get(l.id);
       l.restart = s
-        ? { action: s.action, minutes: s.minutes, repeat: s.repeat, force: s.force, pending: s.pending, label: describeSchedule(s, now) }
+        ? { action: s.action, minutes: s.minutes, repeat: s.repeat, force: s.force, pending: s.pending, label: describeLoopSchedule(s, now) }
         : null;
       const u = l.running ? this.contextUsage.get(l.id) : undefined;
       const pending = this.contextPending.has(l.id);
-      const threshold = cfg.contextPercent;
-      const thresholdLabel = describeThreshold(threshold, cfg.contextAction);
+      const hold = this.holdOf(l.id);
+      const limit = this.contextLimitOf(l.id, cfg);
+      const zone = limitZone(limit, u ? u.window : this.windowOf(l.id, cfg), contextActionFor(l.id, cfg.contextAction));
+      const threshold = zone.threshold;
+      const thresholdLabel = limit && 'tokens' in limit ? zone.label : describeThreshold(threshold, contextActionFor(l.id, cfg.contextAction));
       l.context = u
-        ? { used: u.used, window: u.window, percent: u.percent, pending, label: describeContext(u.used, u.window, pending), threshold, thresholdLabel }
+        ? { used: u.used, window: u.window, percent: u.percent, pending, label: describeLoopContext(l.id, u.used, u.window, pending, hold), threshold, thresholdLabel }
         : pending && l.running
-          ? { used: 0, window: 0, percent: 0, pending, label: 'restart waiting for task', threshold, thresholdLabel }
+          ? { used: 0, window: 0, percent: 0, pending, label: contextWaitNote(l.id, hold), threshold, thresholdLabel }
           : null;
+      const waiting = l.running ? this.waitingClicks.get(l.id) : undefined;
+      l.waitingClick = waiting ? { action: waiting, label: describeWaitingClick(waiting) } : null;
+      l.mark = !l.running || l.problem
+        ? null
+        : l.role
+          ? this.roleStatus.get(l.id) === 'waiting' ? { kind: 'waiting', label: WAITING_FOR_YOU } : null
+          : questions ? { kind: 'questions', label: questions } : null;
       l.agents = (l.running ? this.agentRows.get(l.id) ?? [] : []).map((r) => describeAgent(r, now, titleOf));
       const idle = cfg.idleStopEnabled && l.running ? this.idleStates.get(l.id) : undefined;
       const idleLabel = idle ? describeIdle(idle, cfg.idleStopMinutes, now) : '';
@@ -234,10 +262,12 @@ export class Controller {
       this.store.debugLog('info', 'popup', `warning - ${message}`);
       void vscode.window.showWarningMessage(message);
     }
+    this.observeRoleLoops();
     this.maybeNudge(this.lastBoard, board);
     this.lastBoard = board;
     this.flushPendingRestarts(board);
     this.flushPendingContext(board);
+    this.flushWaitingClicks(board);
     this.observeIdleClocks(board);
     this.evaluateAutoPromotes(board);
     void this.pollContext();
@@ -245,6 +275,7 @@ export class Controller {
     BoardPanel.current?.post({ type: 'board', board: web });
     this.sidebar.post({ type: 'board', board: web });
     this.sidebar.setBadge(web.badge);
+    if (SettingsPanel.current) void this.postRoleLoops();
   }
 
   openBoard(): RevealTiming {
@@ -294,12 +325,15 @@ export class Controller {
     const cfg = this.config();
     let changed = false;
     let busyChanged = false;
-    for (const loop of LOOP_IDS) {
+    const entries = roleLoopEntries(this.store.roleLoops);
+    for (const loop of this.loopIds()) {
       if (!this.terminals.status().some((l) => l.id === loop && l.running)) {
         changed = this.contextUsage.has(loop) || changed;
         this.rememberEndedSession(loop);
         this.contextTripped.delete(loop);
         this.contextPending.delete(loop);
+        this.contextSkipped.delete(loop);
+        this.forgetUnit(loop, 'loop is not running');
         if (this.forgetAgents(loop)) {
           changed = true;
           busyChanged = true;
@@ -310,7 +344,13 @@ export class Controller {
         changed = true;
         busyChanged = true;
       }
-      const reading = await this.contextReader.read(loop, cfg.orchestrator.model);
+      if (!isBuiltinLoop(loop)) {
+        const unit = this.observeUnit(loop, await this.contextReader.readStatus(loop));
+        if (unit.held) busyChanged = true;
+        if (unit.held || unit.mark) changed = true;
+      }
+      const entry = roleEntry(loop, entries);
+      const reading = await this.contextReader.read(loop, entry ? resolveRoleLoop(entry, cfg.orchestrator).model : cfg.orchestrator.model);
       if (!reading) {
         continue;
       }
@@ -321,14 +361,24 @@ export class Controller {
       this.contextEnded.delete(loop);
       const before = this.contextUsage.get(loop);
       this.contextUsage.set(loop, reading);
+      if (this.firstUsed.get(loop)?.sessionId !== reading.sessionId) this.firstUsed.set(loop, { sessionId: reading.sessionId, used: reading.used });
       if (!before || before.used !== reading.used || before.sessionId !== reading.sessionId) changed = true;
-      if (shouldClearTrip(reading.percent, cfg.contextPercent) && this.contextTripped.delete(loop)) {
-        this.store.debugLog('info', 'context-rearm', `${loop} back to ${reading.percent}%, trip re-armed`);
+      const limit = this.contextLimitOf(loop, cfg);
+      if (limitRearmed(limit, reading) && this.contextTripped.delete(loop)) {
+        this.store.debugLog('info', 'context-rearm', `${loop} back to ${reading.percent}% (${reading.used}/${reading.window}), trip re-armed`);
       }
-      if (!shouldTrip(reading.percent, cfg.contextPercent, reading.sessionId, this.contextTripped.get(loop))) continue;
+      const over = limitOver(limit, reading, this.contextTripped.get(loop));
+      const busy = !this.lastBoard || this.busyLoops(this.lastBoard).includes(loop);
+      const step = contextStep(over, this.terminals.canSpawn(loop), busy);
+      if (step === 'none') continue;
+      const reached = `${reading.percent}% (${reading.used}/${reading.window}) reached ${this.describeLimit(loop, limit, entry)}`;
+      if (step === 'skip') {
+        this.skipContextRestart(loop, reached);
+        continue;
+      }
       this.contextTripped.set(loop, reading.sessionId);
-      this.store.debugLog('info', 'context-trip', `${loop} ${reading.percent}% >= ${cfg.contextPercent}% (${reading.used}/${reading.window})`);
-      if (!this.lastBoard || this.busyLoops(this.lastBoard).includes(loop)) {
+      this.store.debugLog('info', 'context-trip', `${loop} ${reached}`);
+      if (step === 'defer') {
         this.contextPending.add(loop);
         const why = this.lastBoard ? this.describeBusy(loop, this.lastBoard) : 'board not loaded yet';
         this.store.debugLog('info', 'context-defer', `${loop}: ${why}, waiting for idle`);
@@ -341,7 +391,9 @@ export class Controller {
     if (busyChanged && this.lastBoard) {
       this.flushPendingRestarts(this.lastBoard);
       this.flushPendingContext(this.lastBoard);
+      this.flushWaitingClicks(this.lastBoard);
     }
+    if (this.checkColdCache(cfg)) changed = true;
     if (this.lastBoard) {
       this.observeIdleClocks(this.lastBoard);
       if (this.idleRowsStale()) changed = true;
@@ -388,28 +440,128 @@ export class Controller {
     for (const row of edges.started) this.store.debugLog('info', 'agents-start', `${loop} ${describeAgentEdge('start', row, now)}`);
   }
 
-  private fireContextRestart(loop: LoopId, action: ContextAction): void {
+  private fireContextRestart(loop: LoopId, configured: ContextAction): void {
     this.contextPending.delete(loop);
-    const ended = this.rememberEndedSession(loop);
-    this.store.debugLog('info', 'context-fire', `${loop} ${action}${ended ? `, ended session ${ended}` : ''}; ${this.describeAgents(loop, true)}`);
-    if (action === 'clear') this.terminals.clearSession(loop);
-    else {
-      this.resetIdleClock(loop, 'context recycle');
-      this.terminals.recycle(loop, true);
+    if (!this.terminals.canSpawn(loop)) {
+      this.skipContextRestart(loop, 'pending restart came due');
+      return;
     }
+    this.contextSkipped.delete(loop);
+    const action = contextActionFor(loop, configured);
+    const ended = this.rememberEndedSession(loop);
+    this.store.debugLog('info', 'context-fire', `${loop} ${describeContextFire(loop, configured)}${ended ? `, ended session ${ended}` : ''}; ${this.describeAgents(loop, true)}`);
+    if (action === 'clear') this.terminals.clearSession(loop);
+    else this.recycleForContext(loop, 'context recycle');
+  }
+
+  private recycleForContext(loop: LoopId, reason: string): void {
+    this.coldSince.delete(loop);
+    this.resetIdleClock(loop, reason);
+    this.terminals.recycle(loop, true);
+  }
+
+  private checkColdCache(cfg: ReturnType<Controller['config']>): boolean {
+    let fired = false;
+    const now = Date.now();
+    for (const loop of this.loopIds()) {
+      if (isBuiltinLoop(loop) || !this.isRunning(loop) || !this.terminals.canSpawn(loop)) continue;
+      const reading = this.contextUsage.get(loop);
+      if (!reading || this.contextPending.has(loop)) continue;
+      const first = this.firstUsed.get(loop);
+      const firstUsed = first?.sessionId === reading.sessionId ? first.used : undefined;
+      const since = this.coldSince.get(loop);
+      const step = coldCacheStep(cfg.coldCacheMinutes, since, now, reading.used, firstUsed, { enabled: cfg.idleStopEnabled, minutes: cfg.idleStopMinutes });
+      if (step === 'none') continue;
+      if (step !== 'fire') {
+        if (this.coldSkipped.get(loop) === reading.sessionId) continue;
+        this.coldSkipped.set(loop, reading.sessionId);
+        this.store.debugLog('verbose', 'cold-skip', step === 'idle-first'
+          ? `${loop}: between two units for ${cfg.coldCacheMinutes}m, the idle stop (${cfg.idleStopMinutes}m) takes precedence`
+          : `${loop}: between two units for ${cfg.coldCacheMinutes}m, used ${reading.used} is under the floor (first reading ${firstUsed ?? 'unknown'} + ${COLD_CACHE_FLOOR})`);
+        continue;
+      }
+      const minutes = since === undefined ? 0 : Math.floor((now - since) / 60000);
+      const ended = this.rememberEndedSession(loop);
+      this.contextTripped.delete(loop);
+      this.coldSkipped.delete(loop);
+      this.store.debugLog('info', 'cold-restart', `${loop} between two units for ${minutes}m (cache lifetime ${cfg.coldCacheMinutes}m), used ${reading.used} >= first reading ${firstUsed} + floor ${COLD_CACHE_FLOOR}${ended ? `, ended session ${ended}` : ''}; recycle with the entry's launch command`);
+      this.recycleForContext(loop, 'cold-cache restart');
+      fired = true;
+    }
+    return fired;
+  }
+
+  private contextLimitOf(loop: LoopId, cfg: ReturnType<Controller['config']>): ContextLimit | undefined {
+    const entry = isBuiltinLoop(loop) ? undefined : roleEntry(loop, roleLoopEntries(this.store.roleLoops));
+    return effectiveContextLimit(entry?.contextLimit, cfg.contextPercent);
+  }
+
+  private describeLimit(loop: LoopId, limit: ContextLimit | undefined, entry: RoleLoopEntry | undefined): string {
+    if (!limit) return 'no limit';
+    return `${describeContextLimit(limit)} (${!isBuiltinLoop(loop) && entry?.contextLimit ? 'contextLimit' : 'loopBoard.contextLimit.percent'})`;
+  }
+
+  private windowOf(loop: LoopId, cfg: ReturnType<Controller['config']>): number {
+    const entry = isBuiltinLoop(loop) ? undefined : roleEntry(loop, roleLoopEntries(this.store.roleLoops));
+    return windowSizeFor(entry ? resolveRoleLoop(entry, cfg.orchestrator).model : cfg.orchestrator.model);
+  }
+
+  private holdOf(loop: LoopId): UnitHold {
+    return this.agentBusy.has(loop) ? 'subagent' : this.roleHolds.get(loop) ?? 'unknown';
+  }
+
+  private observeUnit(loop: LoopId, status: string | undefined): { held: boolean; mark: boolean } {
+    const hold = unitHold(status, this.agentBusy.has(loop));
+    const before = this.roleHolds.get(loop);
+    const beforeStatus = this.roleStatus.get(loop);
+    const hadStatus = this.roleStatus.has(loop);
+    this.roleHolds.set(loop, hold);
+    this.roleStatus.set(loop, status);
+    const held = before === undefined ? hold === 'none' : (before === 'none') !== (hold === 'none');
+    if (before === undefined || held || (hold === 'unknown') !== (before === 'unknown')) {
+      this.store.debugLog('verbose', 'loop-unit', `${loop} ${describeUnit(status, hold, this.describeAgents(loop, false))}`);
+    }
+    if (hold === 'none') {
+      if (!this.coldSince.has(loop)) this.coldSince.set(loop, Date.now());
+    } else {
+      this.coldSince.delete(loop);
+    }
+    const waitingNow = status === 'waiting';
+    const mark = waitingNow !== (hadStatus && beforeStatus === 'waiting');
+    if (mark) this.store.debugLog('info', 'loop-waiting', `${loop} ${waitingNow ? 'session status waiting: waits for your answer' : 'no longer waiting for your answer'}`);
+    return { held, mark };
+  }
+
+  private forgetUnit(loop: LoopId, reason: string): void {
+    this.roleStatus.delete(loop);
+    this.roleHolds.delete(loop);
+    this.coldSince.delete(loop);
+    this.coldSkipped.delete(loop);
+    this.dropWaitingClick(loop, reason);
+  }
+
+  private skipContextRestart(loop: LoopId, why: string): void {
+    this.contextPending.delete(loop);
+    this.contextTripped.delete(loop);
+    const sessionId = this.contextUsage.get(loop)?.sessionId ?? '';
+    if (this.contextSkipped.get(loop) === sessionId) return;
+    this.contextSkipped.set(loop, sessionId);
+    this.store.debugLog('info', 'context-skip', `${loop} ${why}: not a valid LOOP.json entry right now, its terminal is left as is, retried while the reading stays over the limit; ${this.describeAgents(loop, false)}`);
   }
 
   private flushPendingContext(board: Board): void {
     if (this.contextPending.size === 0) return;
     const busy = this.busyLoops(board);
-    const action = this.config().contextAction;
+    const configured = this.config().contextAction;
     for (const loop of [...this.contextPending]) {
-      if (!busy.includes(loop)) this.fireContextRestart(loop, action);
+      if (!busy.includes(loop)) this.fireContextRestart(loop, configured);
     }
   }
 
   private clearContextTrip(loop: LoopId, reason: string): void {
     const ended = this.rememberEndedSession(loop);
+    this.contextSkipped.delete(loop);
+    this.coldSince.delete(loop);
     if (!this.contextPending.has(loop) && !this.contextTripped.has(loop)) return;
     this.contextPending.delete(loop);
     this.contextTripped.delete(loop);
@@ -431,13 +583,67 @@ export class Controller {
   }
 
 
+  private loopIds(): LoopId[] {
+    return [...LOOP_IDS, ...configuredRoleIds(this.store.roleLoops)];
+  }
+
+  private isLoopId(x: unknown): x is LoopId {
+    return typeof x === 'string' && this.loopIds().includes(x);
+  }
+
+  private isRunning(loop: LoopId): boolean {
+    return this.terminals.status().some((l) => l.id === loop && l.running);
+  }
+
+  private observeRoleLoops(): void {
+    const parse = this.store.roleLoops;
+    if (!parse.ok) {
+      if (this.roleLoopsOk !== false) this.store.debugLog('info', 'loops-error', `LOOP.json does not parse, role rows hidden, terminals and schedules kept: ${oneLine(parse.error)}`);
+      this.roleLoopsOk = false;
+      return;
+    }
+    if (this.roleLoopsOk === false) this.store.debugLog('info', 'loops-error', 'LOOP.json parses again, role rows restored');
+    this.roleLoopsOk = true;
+    const diff = diffRoleLoops(this.lastRoleEntries, parse.entries, (loop) => this.isRunning(loop));
+    this.lastRoleEntries = parse.entries;
+    if (diff.detail) this.store.debugLog('info', 'loops-change', diff.detail);
+    for (const loop of diff.removed) this.forgetLoop(loop);
+  }
+
+  private forgetLoop(loop: LoopId): void {
+    this.cancelRestart(loop, 'removed from LOOP.json');
+    this.forgetAgents(loop);
+    this.forgetUnit(loop, 'removed from LOOP.json');
+    this.resetIdleClock(loop, 'removed from LOOP.json');
+    this.idleLabels.delete(loop);
+    this.firstUsed.delete(loop);
+    this.contextUsage.delete(loop);
+    this.contextEnded.delete(loop);
+    this.contextTripped.delete(loop);
+    this.contextPending.delete(loop);
+    this.contextSkipped.delete(loop);
+  }
+
+  private openLoopState(loop: LoopId): void {
+    const state = roleEntry(loop, roleLoopEntries(this.store.roleLoops))?.state;
+    if (state === undefined) {
+      this.store.debugLog('verbose', 'loop-state', `${loop}: no state path configured`);
+      return;
+    }
+    this.store.debugLog('verbose', 'loop-state', `${loop} -> open ${state}`);
+    void vscode.commands.executeCommand('vscode.open', this.store.resolveWorkspacePath(state));
+  }
+
   private busyLoops(board: Board): LoopId[] {
-    return busyLoops(board.tasks, this.agentBusy);
+    const running = this.terminals.status().filter((l) => l.running).map((l) => l.id);
+    return busyLoops(board.tasks, [...this.agentBusy, ...heldRoleLoops(running, this.roleHolds)]);
   }
 
   private describeBusy(loop: LoopId, board: Board): string {
     const reasons: string[] = [];
-    if (board.tasks.some((t) => t.phase === 'inprogress')) reasons.push('task in progress');
+    if (isBuiltinLoop(loop) && board.tasks.some((t) => t.phase === 'inprogress')) reasons.push('task in progress');
+    const role = isBuiltinLoop(loop) ? '' : roleBusyReason(this.roleStatus.get(loop), this.holdOf(loop));
+    if (role) reasons.push(role);
     const rows = this.agentRows.get(loop) ?? [];
     if (rows.length) {
       const now = Date.now();
@@ -497,10 +703,12 @@ export class Controller {
     const loop = schedule.loop;
     this.clearRestartTimer(loop);
     const running = this.terminals.status().some((l) => l.id === loop && l.running);
-    if (!appliesTo(schedule.action, running)) {
+    if (!isBuiltinLoop(loop) && !isStartable(roleEntry(loop, roleLoopEntries(this.store.roleLoops)))) {
+      this.store.debugLog('info', 'restart-skip', `${loop} ${schedule.action}: not a valid LOOP.json entry right now, nothing to do; ${this.describeAgents(loop, false)}`);
+    } else if (!appliesTo(schedule.action, running)) {
       this.store.debugLog('info', 'restart-skip', `${loop} ${schedule.action}: loop is ${running ? 'already running' : 'not running'}, nothing to do; ${this.describeAgents(loop, false)}`);
     } else {
-      this.store.debugLog('info', 'restart-fire', `${loop} ${schedule.action}${schedule.force ? ' (forced: a task may be mid-flight)' : ''}; ${this.describeAgents(loop, schedule.action !== 'start')}`);
+      this.store.debugLog('info', 'restart-fire', `${loop} ${schedule.action}${schedule.force ? isBuiltinLoop(loop) ? ' (forced: a task may be mid-flight)' : ' (forced: the session may be mid-unit)' : ''}; ${this.describeAgents(loop, schedule.action !== 'start')}`);
       this.clearContextTrip(loop, `timed ${schedule.action}`);
       this.resetIdleClock(loop, `timed ${schedule.action}`);
       if (schedule.action === 'start') this.terminals.spawn(loop, true);
@@ -526,7 +734,60 @@ export class Controller {
   }
 
 
+  private restartLoop(loop: LoopId, reason: string, note: string): void {
+    this.dropWaitingClick(loop, reason);
+    this.clearContextTrip(loop, reason);
+    this.resetIdleClock(loop, reason);
+    this.terminals.recycle(loop, false, note);
+  }
+
+  private deferClick(loop: LoopId, action: ClickAction): boolean {
+    const waiting = this.waitingClicks.get(loop);
+    const held = this.isRunning(loop) && (!this.lastBoard || this.busyLoops(this.lastBoard).includes(loop));
+    const step = clickStep(loop, !held || !this.terminals.canSpawn(loop), waiting, action);
+    if (step === 'act' || step === 'act-now') {
+      if (waiting) {
+        this.waitingClicks.delete(loop);
+        this.store.debugLog('info', 'click-fire', `${loop} ${action} ${step === 'act-now' ? 'at once (second click)' : `now, replacing the waiting ${waiting}`}`);
+      }
+      return false;
+    }
+    this.waitingClicks.set(loop, action);
+    const why = this.lastBoard ? this.describeBusy(loop, this.lastBoard) : 'board not loaded yet';
+    this.store.debugLog('info', 'click-defer', `${loop} ${action}${step === 'replace' ? ` replaces the waiting ${waiting}` : ''}: ${why}, follows this unit`);
+    void this.postBoard();
+    return true;
+  }
+
+  private dropWaitingClick(loop: LoopId, reason: string): void {
+    const waiting = this.waitingClicks.get(loop);
+    if (!waiting) return;
+    this.waitingClicks.delete(loop);
+    this.store.debugLog('info', 'click-drop', `${loop} waiting ${waiting} dropped (${reason})`);
+  }
+
+  private flushWaitingClicks(board: Board): void {
+    if (this.waitingClicks.size === 0 || !this.store.roleLoops.ok) return;
+    const busy = this.busyLoops(board);
+    for (const [loop, action] of [...this.waitingClicks]) {
+      if (!this.isRunning(loop)) {
+        this.dropWaitingClick(loop, 'loop is not running');
+        continue;
+      }
+      if (action === 'restart' && !this.terminals.canSpawn(loop)) {
+        this.dropWaitingClick(loop, 'not a valid LOOP.json entry right now');
+        continue;
+      }
+      if (busy.includes(loop)) continue;
+      this.waitingClicks.delete(loop);
+      this.store.debugLog('info', 'click-fire', `${loop} ${action}: between two units now; ${this.describeAgents(loop, true)}`);
+      if (action === 'stop') this.stopLoop(loop, 'loop stopped after its unit', this.describeAgents(loop, true));
+      else this.restartLoop(loop, 'manual restart after its unit', this.describeAgents(loop, true));
+    }
+  }
+
   private stopLoop(loop: LoopId, reason: string, note: string): void {
+    this.dropWaitingClick(loop, reason);
     this.clearContextTrip(loop, reason);
     this.cancelRestart(loop, reason);
     this.resetIdleClock(loop, reason);
@@ -540,10 +801,16 @@ export class Controller {
       for (const loop of [...this.idleStates.keys()]) this.resetIdleClock(loop, 'disabled');
       return;
     }
+    const covered = this.idleCoveredLoops();
+    for (const loop of new Set([...this.idleStates.keys(), ...this.idleLabels.keys()])) {
+      if (covered.includes(loop)) continue;
+      this.resetIdleClock(loop, !this.store.roleLoops.ok || this.loopIds().includes(loop) ? 'not a valid LOOP.json entry right now' : 'removed from LOOP.json');
+      this.idleLabels.delete(loop);
+    }
     const busy = this.busyLoops(board);
     const running = new Set(this.terminals.status().filter((l) => l.running).map((l) => l.id));
     const now = Date.now();
-    for (const loop of LOOP_IDS) {
+    for (const loop of covered) {
       if (!running.has(loop)) {
         this.resetIdleClock(loop, 'loop is not running');
         continue;
@@ -558,11 +825,21 @@ export class Controller {
         continue;
       }
       if (before.idleSince === undefined) {
-        this.store.debugLog('verbose', 'idle-start', `${loop}: no task in progress, ${this.describeAgents(loop, false)}; stop at ${cfg.idleStopMinutes}m`);
+        this.store.debugLog('verbose', 'idle-start', `${loop}: ${this.idleBasis(loop)}; stop at ${cfg.idleStopMinutes}m`);
       }
       this.idleStates.set(loop, after);
       if (after.warnedAt === undefined) this.armIdleTimer(loop, after, cfg.idleStopMinutes);
     }
+  }
+
+  private idleCoveredLoops(): LoopId[] {
+    return this.loopIds().filter((loop) => this.terminals.canSpawn(loop));
+  }
+
+  private idleBasis(loop: LoopId): string {
+    return isBuiltinLoop(loop)
+      ? `no task in progress, ${this.describeAgents(loop, false)}`
+      : describeRoleIdleBasis(this.roleStatus.get(loop), this.agentsUnreadable.has(loop));
   }
 
   private armIdleTimer(loop: LoopId, state: IdleState, minutes: number): void {
@@ -602,7 +879,7 @@ export class Controller {
     const cfg = this.config();
     return {
       enabled: cfg.idleStopEnabled,
-      running: this.terminals.status().some((l) => l.id === loop && l.running),
+      running: this.terminals.status().some((l) => l.id === loop && l.running) && this.terminals.canSpawn(loop),
       busy: !this.lastBoard || this.busyLoops(this.lastBoard).includes(loop),
       minutes: cfg.idleStopMinutes,
       now: Date.now(),
@@ -644,7 +921,7 @@ export class Controller {
     const closed = new Promise<void>((resolve) => { close = resolve; });
     const warning = { stamp, close, countdown: undefined as ReturnType<typeof setInterval> | undefined };
     this.idleWarnings.set(loop, warning);
-    this.store.debugLog('info', 'idle-warn', `${loop} idle ${minutes}m, no task in progress, ${this.describeAgents(loop, false)}; stopping in ${IDLE_WARN_MS / 1000}s unless kept running`);
+    this.store.debugLog('info', 'idle-warn', `${loop} idle ${minutes}m, ${this.idleBasis(loop)}; stopping in ${IDLE_WARN_MS / 1000}s unless kept running`);
     this.clearIdleTimer(loop);
     this.idleTimers.set(loop, setTimeout(() => {
       this.idleTimers.delete(loop);
@@ -693,7 +970,10 @@ export class Controller {
     }
     this.clearIdleTimer(loop);
     this.settleIdleWarning(loop, 'timeout');
-    this.store.debugLog('info', 'idle-stop', `${loop} ${describeIdleStop(state ?? resetIdle(), ctx.now, this.agentsUnreadable.has(loop))}`);
+    const basis = isBuiltinLoop(loop)
+      ? describeIdleStop(state ?? resetIdle(), ctx.now, this.agentsUnreadable.has(loop))
+      : describeRoleIdleStop(state ?? resetIdle(), ctx.now, this.roleStatus.get(loop), this.agentsUnreadable.has(loop));
+    this.store.debugLog('info', 'idle-stop', `${loop} ${basis}`);
     this.stopLoop(loop, 'idle stop', `idle stop: ${this.describeAgents(loop, true)}`);
   }
 
@@ -708,7 +988,7 @@ export class Controller {
   }
 
   private async onArmRestart(msg: any): Promise<void> {
-    if (!isLoopId(msg.loop)) return;
+    if (!this.isLoopId(msg.loop)) return;
     const loop: LoopId = msg.loop;
     const action: LoopAction = isLoopAction(msg.action) ? msg.action : 'restart';
     const minutes = parseMinutes(String(msg.minutes ?? ''));
@@ -730,14 +1010,19 @@ export class Controller {
 
   private async confirmForcedRestart(loop: LoopId, action: LoopAction): Promise<boolean> {
     const verb = action === 'stop' ? 'stop' : 'restart';
-    const message = `Force-${verb} the ${loop} loop even while it is working on a task?`;
+    const role = !isBuiltinLoop(loop);
+    const message = role
+      ? `Force-${verb} the ${loop} role loop at whatever point it has reached?`
+      : `Force-${verb} the ${loop} loop even while it is working on a task?`;
     const confirmLabel = `Arm forced ${verb}`;
-    this.store.debugLog('info', 'popup', `confirm — ${message}`);
+    this.store.debugLog('info', 'popup', `confirm: ${message}`);
     const choice = await vscode.window.showWarningMessage(
       message,
       {
         modal: true,
-        detail: `A forced ${verb} kills the session mid-task. The task stays \`phase: inprogress\` with no worker attached, so under LOOP.md Rule 2 no loop claims new work until the next loop pass resumes it. Any subagents the session still has running are killed with it, mid-edit. Confirming now also covers the ${verb} itself: it fires later without asking again.`,
+        detail: role
+          ? `A forced ${verb} does not wait until the session is between two units, so it may cut the session in the middle of a unit. Any subagents the session still has running are killed with it. The loop resumes from its own state file on its next start. Confirming now also covers the ${verb} itself: it fires later without asking again.`
+          : `A forced ${verb} kills the session mid-task. The task stays \`phase: inprogress\` with no worker attached, so under LOOP.md Rule 2 no loop claims new work until the next loop pass resumes it. Any subagents the session still has running are killed with it, mid-edit. Confirming now also covers the ${verb} itself: it fires later without asking again.`,
       },
       confirmLabel
     );
@@ -783,28 +1068,27 @@ export class Controller {
       case 'createDraftWithAttach':
         return this.onCreateDraft(msg);
       case 'spawnLoop':
-        if (isLoopId(msg.loop)) {
+        if (this.isLoopId(msg.loop)) {
           if (!this.terminals.status().some((l) => l.id === msg.loop && l.running)) this.resetIdleClock(msg.loop, 'loop started');
           this.terminals.spawn(msg.loop);
         }
         return;
       case 'revealTerminal':
-        if (isLoopId(msg.loop)) this.terminals.reveal(msg.loop);
+        if (this.isLoopId(msg.loop)) this.terminals.reveal(msg.loop);
         return;
       case 'recycleLoop':
-        if (isLoopId(msg.loop)) {
-          this.clearContextTrip(msg.loop, 'manual restart');
-          this.resetIdleClock(msg.loop, 'manual restart');
-          this.terminals.recycle(msg.loop, false, this.describeAgents(msg.loop, true));
-        }
+        if (this.isLoopId(msg.loop) && !this.deferClick(msg.loop, 'restart')) this.restartLoop(msg.loop, 'manual restart', this.describeAgents(msg.loop, true));
         return;
       case 'stopLoop':
-        if (isLoopId(msg.loop)) this.stopLoop(msg.loop, 'loop stopped', this.describeAgents(msg.loop, true));
+        if (this.isLoopId(msg.loop) && !this.deferClick(msg.loop, 'stop')) this.stopLoop(msg.loop, 'loop stopped', this.describeAgents(msg.loop, true));
         return;
       case 'armRestart':
         return this.onArmRestart(msg);
+      case 'openLoopState':
+        if (this.isLoopId(msg.loop)) this.openLoopState(msg.loop);
+        return;
       case 'clearRestart':
-        if (isLoopId(msg.loop)) {
+        if (this.isLoopId(msg.loop)) {
           this.cancelRestart(msg.loop, 'cleared from the popover');
           return this.refresh('restart-clear');
         }
@@ -877,6 +1161,12 @@ export class Controller {
         return this.onSettingsReset(String(msg.key ?? ''));
       case 'gridPatch':
         return this.onGridPatch(msg.slot, msg.field, msg.value);
+      case 'roleLoopEdit':
+        return this.onRoleLoopEdit(msg);
+      case 'roleLoopOpen':
+        this.store.debugLog('verbose', 'loops-open', 'LOOP.json');
+        void vscode.commands.executeCommand('vscode.open', this.store.roleLoopsFile);
+        return;
       case 'settingsScanStale':
         return this.onScanStale();
       case 'settingsMigrate':
@@ -951,6 +1241,9 @@ export class Controller {
       type: 'settings',
       form: buildSettingsForm(sections, values),
       grid,
+      roleLoops: await this.roleLoopsSection(),
+      scopeText: SETTINGS_SCOPE_TEXT,
+      footerText: SETTINGS_FOOTER_TEXT,
       migrations,
       extensionId: EXTENSION_ID,
       problem: sections.length === 0
@@ -1019,6 +1312,46 @@ export class Controller {
     for (const patch of result.patches) await this.writeConfig(patch);
   }
 
+
+  private async roleLoopsSection() {
+    const section = buildRoleLoopsSection(this.store.roleLoopsText, await this.store.hasLoopboardDir(), this.store.workspaceName, this.config().orchestrator, this.config().contextPercent);
+    this.store.debugLog('verbose', 'loops-form', section.state === 'rows'
+      ? `${section.rows.length} row(s), ${section.rows.filter((r) => r.problems.length).length} flagged`
+      : section.state === 'nodir' ? 'no .loopboard/ directory' : `file-level error: ${oneLine(section.error)}`);
+    return section;
+  }
+
+  private async postRoleLoops(result?: { key: string; reason?: string; added?: boolean }): Promise<void> {
+    const roleLoops = await this.roleLoopsSection();
+    SettingsPanel.current?.post({ type: 'roleLoops', roleLoops, result });
+  }
+
+  private async onRoleLoopEdit(msg: any): Promise<void> {
+    const request = toRoleLoopEdit(msg?.kind, msg ?? {});
+    if (!request.ok) {
+      this.store.debugLog('info', 'settings-reject', `LOOP.json: ${request.reason}`);
+      return this.postRoleLoops({ key: 'section', reason: request.reason });
+    }
+    const edit = request.edit;
+    const key = edit.kind === 'add' ? 'add' : edit.kind === 'set' ? `${edit.index}/${edit.field}` : `${edit.index}/remove`;
+    if (edit.kind === 'remove' && !(await this.confirmRoleLoopRemove(edit))) return;
+    const outcome = await this.store.writeRoleLoop(edit);
+    await this.refresh('loops-write');
+    const reason = outcome.status === 'applied' || outcome.status === 'noop' ? undefined : outcome.reason;
+    return this.postRoleLoops({ key: outcome.status === 'conflict' ? 'section' : key, reason, added: edit.kind === 'add' && outcome.status === 'applied' });
+  }
+
+  private async confirmRoleLoopRemove(edit: Extract<RoleLoopEdit, { kind: 'remove' }>): Promise<boolean> {
+    const name = edit.id ? logId(edit.id) : `entry ${edit.index + 1}`;
+    const detail = edit.id && this.isRunning(edit.id)
+      ? `Its terminal is running and stays open; its sidebar row and its schedule go. The entry is removed from this project's LOOP.json.`
+      : `The entry is removed from this project's LOOP.json.`;
+    this.store.debugLog('info', 'popup', `confirm - Remove role loop ${name}?`);
+    const choice = await vscode.window.showWarningMessage(`Remove role loop ${name}?`, { modal: true, detail }, 'Remove');
+    const accepted = choice === 'Remove';
+    this.store.debugLog('info', 'popup-choice', `confirm-remove-role-loop ${name} -> ${accepted ? 'accepted' : 'cancelled'}`);
+    return accepted;
+  }
 
   private collectSettingValues(declared: string[]): SettingValues {
     const root = vscode.workspace.getConfiguration();

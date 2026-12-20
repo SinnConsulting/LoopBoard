@@ -1,17 +1,12 @@
-/* LoopBoard sidebar summary. Vanilla JS. */
 (function () {
   'use strict';
   const vscode = acquireVsCodeApi();
   let board = null;
 
-  // In-place repaint (t-9a29 feedback). The host posts a fresh board every few seconds while a loop
-  // works (store changes, context polls). Rebuilding #root on each one replaced the hovered row, and
-  // with it the pending/showing native tooltip, the `:hover` pause and the running marquee, so hover
-  // "worked once and then not anymore". paint() now keeps every live node whose markup is unchanged.
-  const wired = new WeakSet();      // elements carrying an event handler (h() `on*` props or on())
-  const keep = new WeakSet();       // wired elements whose handlers read nothing their markup does not show
-  const wiredBelow = new WeakSet(); // elements with a wired element in their subtree (self included)
-  const sigs = new WeakMap();       // element -> its markup as built, before setupMarquees touched it
+  const wired = new WeakSet();
+  const keep = new WeakSet();
+  const wiredBelow = new WeakSet();
+  const sigs = new WeakMap();
 
   function on(el, type, fn) {
     el.addEventListener(type, fn);
@@ -51,18 +46,9 @@
     { key: 'feedback', label: 'Feedback' }, { key: 'review', label: 'Review' }, { key: 'done', label: 'Done' },
   ];
 
-  // ---- scheduled loop restart (t-77d1) ----
-  // Mirrors PRESET_MINUTES in src/schedule.ts. The webview cannot import from src/ (vanilla JS, no
-  // bundler), so the list is duplicated; the host re-validates every armed value regardless, so a
-  // drift here can only affect which one-click choices are offered, never what gets armed.
   const PRESET_MINUTES = [15, 30, 60, 120, 240];
-  // Popover draft state, kept OUTSIDE render() because render() rebuilds every wired node (the
-  // popover's included) on every board message — without this the popover would vanish mid-edit on any refresh.
-  // null = closed; otherwise { loop, action, minutes, custom, repeat, force, error }.
   let restartDraft = null;
 
-  // Wording per scheduled action. `force` only exists for the two that can kill a working
-  // terminal — a scheduled start interrupts nothing, so its checkbox is not rendered at all.
   const ACTION_COPY = {
     start: { title: 'Start', arm: 'Schedule start', force: null },
     restart: { title: 'Restart', arm: 'Schedule restart', force: 'Force (restart even mid-task)' },
@@ -70,14 +56,10 @@
   };
 
   function openRestartPopover(loop, action) {
-    // Only prefill from the armed schedule when it belongs to the button being right-clicked;
-    // one schedule exists per loop, so opening a different action starts from defaults.
     const armed = loop.restart && loop.restart.action === action ? loop.restart : null;
     restartDraft = {
       loop: loop.id,
       action: action,
-      // Re-opening a loop that already has a schedule shows its current settings (the story's
-      // "re-opening the popover shows its current settings and offers to clear it").
       minutes: armed ? armed.minutes : PRESET_MINUTES[0],
       custom: armed && PRESET_MINUTES.indexOf(armed.minutes) === -1 ? String(armed.minutes) : '',
       repeat: !!(armed && armed.repeat),
@@ -86,10 +68,8 @@
     };
     render();
   }
-  // Right-click on any of the three row buttons: toggle that button's scheduling popover.
   function bindScheduleMenu(btn, loop, action) {
     on(btn, 'contextmenu', (e) => {
-      // Suppress the host's own menu so the popover is the only thing that opens.
       e.preventDefault();
       const open = restartDraft && restartDraft.loop === loop.id && restartDraft.action === action;
       if (open) closeRestartPopover(); else openRestartPopover(loop, action);
@@ -100,7 +80,6 @@
     restartDraft = null;
     render();
   }
-  // Custom… is selected by having a non-empty custom field; otherwise a preset is active.
   function draftMinutes(d) {
     if (d.custom.trim() === '') return d.minutes;
     return /^\d+$/.test(d.custom.trim()) ? Number(d.custom.trim()) : NaN;
@@ -127,12 +106,11 @@
       'aria-label': 'Custom delay in minutes',
     });
     custom.value = d.custom;
-    // No re-render per keystroke — that would rebuild the popover and drop the caret.
     on(custom, 'input', (e) => { d.custom = e.target.value; d.error = ''; });
     pop.append(custom);
 
     pop.append(checkRow('Repeat', d.repeat, (v) => { d.repeat = v; }));
-    if (copy.force) pop.append(checkRow(copy.force, d.force, (v) => { d.force = v; }));
+    if (copy.force) pop.append(checkRow(loop.role ? copy.force.replace('mid-task', 'mid-unit') : copy.force, d.force, (v) => { d.force = v; }));
     if (d.error) pop.append(h('div', { class: 'restart-error' }, d.error));
 
     const actions = h('div', { class: 'restart-actions' });
@@ -140,7 +118,6 @@
       class: 'btn-sm primary', type: 'button',
       onclick: () => {
         const minutes = draftMinutes(d);
-        // Validated here for an immediate in-popover message; the host re-validates before arming.
         if (!Number.isInteger(minutes) || minutes < 1) {
           d.error = 'Enter a whole number of minutes.';
           render();
@@ -168,6 +145,43 @@
     return h('label', { class: 'restart-check' }, box, h('span', {}, label));
   }
 
+  function stateLink(l) {
+    return h('button', {
+      class: 'loop-state', type: 'button', title: 'Open the state file of ' + l.name,
+      onclick: () => vscode.postMessage({ type: 'openLoopState', loop: l.id }),
+    }, h('span', { class: 'codicon codicon-go-to-file' }), 'State file');
+  }
+
+  function loopMark(l) {
+    const waiting = l.mark.kind === 'waiting';
+    return h('button', {
+      class: 'loop-mark', type: 'button',
+      title: waiting ? 'Reveal the ' + l.name + ' terminal' : 'Open the cards with unanswered questions on the board',
+      onclick: () => vscode.postMessage(waiting ? { type: 'revealTerminal', loop: l.id } : { type: 'reveal', phase: board.badge.feedbackUnanswered > 0 ? 'feedback' : 'new', search: 'is:unanswered' }),
+    }, h('span', { class: 'codicon codicon-' + (waiting ? 'comment-unresolved' : 'comment-discussion') }), l.mark.label);
+  }
+
+  function renderFlaggedLoop(l) {
+    const live = !!(l.id && l.running);
+    const children = [
+      h('span', live ? { class: 'loop-body click', role: 'button', tabindex: '0', 'aria-label': 'Reveal ' + l.name + ' terminal', onclick: () => vscode.postMessage({ type: 'revealTerminal', loop: l.id }) } : { class: 'loop-body' },
+        h('span', { class: 'loop-dot ' + (l.running ? 'on' : 'off') }),
+        h('span', { class: 'codicon codicon-warning loop-flag' }),
+        h('span', { class: 'label', title: l.id ? l.name + '\nid: ' + l.id : l.name }, l.name),
+        h('span', { class: 'loop-hint' }, l.hint)),
+    ];
+    if (live) {
+      on(children[0], 'keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vscode.postMessage({ type: 'revealTerminal', loop: l.id }); }
+      });
+      children.push(h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Stop loop', title: 'Stop loop', onclick: () => vscode.postMessage({ type: 'stopLoop', loop: l.id }) }, icon(SVG.stop)));
+    }
+    const wrap = h('div', { class: 'loop-wrap' }, h('div', { class: 'sb-row loop flagged' }, ...children));
+    wrap.append(h('div', { class: 'loop-problem' }, l.problem || ''));
+    if (l.id && l.hasState) wrap.append(stateLink(l));
+    return wrap;
+  }
+
   function render() {
     const root = document.getElementById('root');
     if (!board) { paint(root, h('div', { class: 'sb-section' }, 'Loading…')); return; }
@@ -188,7 +202,6 @@
       }
       sb.append(header);
 
-      // When a category has exactly one task, name its id — otherwise the count stands alone.
       function soleId(phaseKey, match) {
         const tasks = (board.phases[phaseKey] || []).filter(match);
         return tasks.length === 1 ? tasks[0].id : null;
@@ -204,9 +217,6 @@
       }
       if (b.reviewCount > 0) {
         const id = soleId('review', () => true);
-        // search: '' is an EXPLICIT EMPTY VIEW (t-1cdb), not "no search" — the row advertises a
-        // count, so its tab must show exactly those N cards with any typed filter suppressed,
-        // the same parity rule `is:proposal` and `is:draft` follow.
         rows.push({ icon: 'eye', text: b.reviewCount + ' task' + (b.reviewCount === 1 ? '' : 's') + ' awaiting review' + (id ? ' (' + id + ')' : ''), phase: 'review', search: '' });
       }
       if (b.newCount > 0) {
@@ -230,8 +240,6 @@
       }
       sb.append(counts);
 
-      // Tags (t-0b10): ONE entry, only while some active or Done task carries a tag — no row,
-      // swatch, count or highlight per tag. The tag itself is chosen inside the board's overview.
       const inUse = board.tagsInUse || [];
       if (inUse.length) {
         const tags = h('div', { class: 'sb-section' });
@@ -247,43 +255,27 @@
       const loops = h('div', { class: 'sb-section' });
       loops.append(h('div', { class: 'sb-label' }, 'Loops'));
       for (const l of board.loops) {
-        // Actively working = this loop is running AND a task is In Progress (LOOP.md Rule 2's GLOBAL
-        // SINGLE-TASK LIMIT): the one orchestrator works every task through its subagents (t-0e99).
+        if (l.role && (!l.id || l.problem)) {
+          loops.append(renderFlaggedLoop(l));
+          continue;
+        }
         const owns = !!(board.concurrency && board.concurrency.inProgress.length);
-        const working = l.running && owns;
+        const working = l.running && (l.role ? (l.agents || []).length > 0 : owns);
         const dotClass = 'loop-dot ' + (l.running ? 'on' : 'off') + (working ? ' working pulse' : '');
-        // Play is disabled while running (the row body handles focusing it instead) — its label
-        // must not claim an action the disabled button no longer performs.
         const spawnLabel = l.running ? 'Loop running' : 'Start loop';
-        // Only a running loop's row body reveals+focuses its terminal on click; a stopped loop's row
-        // stays inert (starting one is the play button's job, not a body click).
         const bodyProps = l.running
           ? { class: 'loop-body click', role: 'button', tabindex: '0', 'aria-label': 'Reveal ' + l.name + ' terminal', onclick: () => vscode.postMessage({ type: 'revealTerminal', loop: l.id }) }
           : { class: 'loop-body' };
         const body = h('span', bodyProps,
           h('span', { class: dotClass }),
-          h('span', { class: 'label' }, l.name),
+          h('span', { class: 'label', title: l.role ? l.name + '\nid: ' + l.id : null }, l.name),
           h('span', { class: 'loop-hint' }, l.hint));
         if (l.running) {
           on(body, 'keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vscode.postMessage({ type: 'revealTerminal', loop: l.id }); }
           });
         }
-        // Each of the three buttons keeps its original LEFT-click meaning — act now (t-77d1
-        // feedback) — and schedules the same action on RIGHT-click (contextmenu). Keyboard users
-        // reach it the way they reach any context menu (Menu key / Shift+F10 while focused).
-        //
-        // Scheduling is available on ALL THREE buttons whatever the loop's current state, because
-        // a schedule is armed against the state it will be in LATER ("stop it in 4h" on a loop you
-        // are about to start). That is why an inapplicable button uses `aria-disabled` + `.off`
-        // rather than the real `disabled` attribute: a disabled button fires no mouse events at
-        // all, which would take the right-click away with the left. The left-click stays inert
-        // exactly as before, and the host swallows a scheduled action that no longer applies when
-        // its timer elapses (`appliesTo` in src/schedule.ts).
         const armedFor = (action) => (l.restart && l.restart.action === action ? l.restart : null);
-        // `note` rides ALONGSIDE the armed/unarmed wording rather than inside `base`, which the
-        // armed branch throws away — the ♻ button's subagent warning matters most on a loop that
-        // already has a restart armed, since that is the restart the subagent will hold back.
         const withSchedule = (base, action, note) => {
           const armed = armedFor(action);
           return (armed ? 'Scheduled ' + action + ' — ' + armed.label : base) + (note || '') + ' (right-click to schedule)';
@@ -299,8 +291,6 @@
           return btn;
         };
 
-        // A live subagent (t-sbag) blocks every AUTOMATIC restart, but never this button: a human
-        // clicking ♻ is deciding now. The tooltip warns and names them; the click is unchanged.
         const live = l.agents || [];
         const agentNote = live.length
           ? ' — ' + live.length + ' subagent' + (live.length === 1 ? '' : 's') + ' still running'
@@ -312,16 +302,9 @@
         const stopBtn = actionBtn('stop', l.running, withSchedule('Stop loop', 'stop'), 'stopLoop', SVG.stop);
 
         const row = h('div', { class: 'sb-row loop' }, body, playBtn, recycleBtn, stopBtn);
-        // The popover is anchored inside the row's wrapper so it sits under its own button row.
         const wrap = h('div', { class: 'loop-wrap' }, row);
-        // Context usage (t-2b89): a thin bar + the host-rendered label. Only present when the host
-        // actually measured this loop's session — a stopped loop, or one whose transcript cannot be
-        // located, shows nothing at all rather than a misleading 0%.
         if (l.context) {
           const bar = h('div', { class: 'ctx-bar' + (l.context.pending ? ' pending' : '') });
-          // The orange restart zone: everything from the configured threshold rightwards, so the
-          // row shows where the session gets restarted, not just how full it is. Only drawn when
-          // loopBoard.contextLimit.percent is configured — at 0 there is no such point.
           if (l.context.threshold > 0) {
             const zone = h('div', { class: 'ctx-zone', title: l.context.thresholdLabel });
             zone.style.left = l.context.threshold + '%';
@@ -336,48 +319,35 @@
           wrap.append(h('div', { class: 'ctx-wrap', title },
             bar, h('span', { class: 'ctx-label' }, l.context.label)));
         }
-        // An armed or pending restart is never invisible — the row states it for the whole wait.
         if (l.restart) {
           wrap.append(h('div', { class: 'restart-indicator' + (l.restart.pending ? ' pending' : '') }, l.restart.label));
         }
-        // Idle-stop clock (t-2dd4): the host sends it only while loopBoard.idleStop.enabled is on,
-        // the loop runs and the slot is idle, so its absence is the whole "off / busy" rendering.
+        if (l.waitingClick) {
+          wrap.append(h('div', { class: 'restart-indicator pending' }, l.waitingClick.label));
+        }
         if (l.idle) {
           wrap.append(h('div', { class: 'restart-indicator idle-indicator' + (l.idle.stopping ? ' pending' : '') }, l.idle.label));
         }
+        if (l.mark) wrap.append(loopMark(l));
+        if (l.hasState) wrap.append(stateLink(l));
         if (restartDraft && restartDraft.loop === l.id) wrap.append(renderRestartPopover(l));
         loops.append(wrap);
       }
       sb.append(loops);
 
-      // Global single-task limit (LOOP.md Rule 2): surface when a task is In Progress so a human
-      // sees the limit holding back prepared work — or being breached (>1 In Progress at once).
-      // Laid out as its own section with ONE row per task (t-87ac), mirroring the Agents section
-      // below: same `.sb-row.agent` sizing and same model-name first column, minus the status dot
-      // and the duration. Empty means gone — header included — exactly as Agents behaves.
       const c = board.concurrency;
       if (c && c.inProgress.length) {
-        // The breach marker belongs to the whole section, so it is drawn once in the header rather
-        // than repeated on every row.
         const inProgress = h('div', { class: 'sb-section' },
           h('div', { class: 'sb-label' },
             c.breached ? h('span', { class: 'codicon codicon-warning' }) : null,
             c.breached ? 'In Progress — limit breached' : 'In Progress'));
         const revealLabel = 'Open the in-progress task on the board';
         for (const t of c.inProgress) {
-          // Same shape as an Agents row (t-0e99): grey `Opus Medium`, then `<task id>: <title>`, the
-          // worker model and effort already resolved host-side (the defaults when the entry carries no
-          // `model:`/`effort:` line, clamped into the model's effort range). A long title truncates
-          // with `…` by default; with `loopBoard.sidebarMarquee` on it marquee-scrolls instead (see
-          // setupMarquees). The native tooltip carries the full text either way (t-9a29) — the
-          // aria-label keeps saying what a click does.
           const text = t.id + ': ' + (t.title || t.id);
           const full = t.head + ' ' + text;
           const ipRow = h('button', { class: 'sb-row agent click', type: 'button', title: full + '\nClick to open on the board', 'aria-label': revealLabel, onclick: () => vscode.postMessage({ type: 'reveal', taskId: t.id, phase: 'inprogress' }) },
             h('span', { class: 'agent-model' }, t.head),
             marquee(h('span', { class: 'marquee-text' }, text)));
-          // Its click reads only `t.id`, which its title shows, so an unchanged row survives a
-          // repaint (tooltip, hover pause and marquee intact) instead of being rebuilt (see paint).
           keep.add(ipRow);
           inProgress.append(ipRow);
         }
@@ -387,20 +357,11 @@
         sb.append(inProgress);
       }
 
-      // Agents (t-sbag): one group (the orchestrator's, t-0e99), one row per LIVE subagent, never
-      // a finished one, laid out like an In Progress row (t-0e99): grey `a.head` (`Opus Medium`), then
-      // `<task id>: <title>` when the spawn followed LOOP.md's title rule, else just its model (src/subagents.ts). The section exists to explain why
-      // an automatic restart is being held back, so an empty one is hidden entirely and a workspace
-      // without subagents sees no new chrome. Read-only: a subagent can be neither opened nor
-      // stopped from out here.
       const agentsSection = h('div', { class: 'sb-section' }, h('div', { class: 'sb-label' }, 'Agents'));
       let anyAgents = false;
       for (const l of board.loops) {
         for (const a of l.agents || []) {
           anyAgents = true;
-          // Same marquee as the In-Progress title above (incl. its reduced-motion opt-out and its
-          // default-off truncation): the label is long and the sidebar is narrow, and there is only
-          // ever ONE marquee in here. The row's title already carries the full label.
           agentsSection.append(h('div', { class: 'sb-row agent', title: a.head ? a.head + ' ' + a.title : a.label },
             h('span', { class: 'agent-model' }, a.head),
             marquee(h('span', { class: 'marquee-text' }, a.title)),
@@ -411,11 +372,8 @@
     }
 
     sb.append(h('div', { class: 'spacer' }));
-    // Show some love (t-b6fa): the thank-you card, directly above the links block.
     const burst = takeLoveBurst(board.love);
     if (board.love) sb.append(loveCard(board.love));
-    // What's new? | Settings | Help — one line (t-f070 review). sidebar.css drops Help (and the bar
-    // before it) first when the sidebar is too narrow for all three.
     sb.append(h('div', { class: 'open-wrap' },
       h('div', { class: 'sb-links' },
         h('button', { class: 'sb-link', type: 'button', title: "Open the release notes for this LoopBoard version", onclick: () => vscode.postMessage({ type: 'whatsNew' }) }, "What's new?"),
@@ -429,9 +387,6 @@
     if (burst) playLoveBurst();
   }
 
-  // ---- show some love (t-b6fa) ----
-  // The card posts a choice KEY only; the host maps it to its own URL (never `openLink`, never a URL
-  // from here). `love` = { count, final, onDemand, loved } from the host.
   function loveCard(love) {
     const choose = (choice) => () => vscode.postMessage({ type: 'love', choice: choice });
     const link = (choice, name, label) => h('button', { class: 'love-link', type: 'button', onclick: choose(choice) },
@@ -444,8 +399,6 @@
       ? "You've shipped " + love.count + (love.count === 1 ? ' task' : ' tasks') + ' with LoopBoard.'
       : 'Thanks for using LoopBoard!';
     const text = (counted ? 'Thank you! ' : '') + 'If it saves you time, a little love helps other people find it.';
-    // First card: Maybe later · No thanks. Final card (after one snooze): No thanks only. On demand, or
-    // once a link was clicked (links never hide the card): Close.
     const footer = love.onDemand || love.loved ? [foot('close', 'Close')]
       : love.final ? [foot('nothanks', 'No thanks')]
       : [foot('later', 'Maybe later'), h('span', { class: 'sb-sep', 'aria-hidden': 'true' }, '·'), foot('nothanks', 'No thanks')];
@@ -461,11 +414,6 @@
       h('div', { class: 'love-foot' }, footer));
   }
 
-  // The burst's ONE-SHOT flag: which showing ('first' | 'final' | 'ondemand') already played it. The
-  // card's buttons are wired, so paint() rebuilds them on every repaint (and the count is in the
-  // markup), so the burst is never tied to the card's own nodes: it plays when a showing starts and
-  // never again for that showing — not on a repaint, not on a count change. Kept in the webview state
-  // too, so the sidebar being hidden and re-shown does not replay it. No card resets it.
   let loveBurstFor = (vscode.getState() || {}).loveBurstFor || null;
   function takeLoveBurst(love) {
     const key = love ? (love.onDemand ? 'ondemand' : love.final ? 'final' : 'first') : null;
@@ -475,9 +423,6 @@
     return key !== null;
   }
 
-  // Hearts, stars and sparkles flying out of the card's heart, once. Appended to <body>, OUTSIDE
-  // #root, so paint() never touches (and so never replays or cuts short) it; it removes itself. The
-  // `prefers-reduced-motion: reduce` rule in sidebar.css turns it off entirely.
   const LOVE_BURST = [
     ['heart-filled', -34, -30], ['sparkle', 30, -36], ['star-full', 42, -6], ['heart-filled', 20, -48],
     ['sparkle', -46, -8], ['star-full', -18, -52], ['heart-filled', 4, -40],
@@ -503,9 +448,6 @@
     });
   }
 
-  // Swap `node` into `root` without replacing any live element whose markup is unchanged. A wired
-  // element is still rebuilt (fresh handlers, never a stale closure) unless it is in `keep`; a
-  // changed handler-free container is patched in place and its children reconciled by position.
   function paint(root, node) {
     const next = document.createElement('div');
     next.append(node);
@@ -542,15 +484,10 @@
     for (let i = b.length; i < a.length; i++) a[i].remove();
   }
 
-  // The one sidebar marquee box (In-Progress title, Agents label). `loopBoard.sidebarMarquee` off
-  // (the default, t-9a29) marks the box `.truncate`: the text holds still and ends in `…`.
   function marquee(...parts) {
     return h('div', { class: 'loop-marquee' + (board.sidebarMarquee ? '' : ' truncate') }, h('span', { class: 'loop-marquee-inner' }, parts));
   }
 
-  // With `loopBoard.sidebarMarquee` on, a long In-Progress title / Agents label scrolls (marquee)
-  // instead of truncating — but only when it actually overflows its row. Measured after paint; the
-  // shift distance + duration scale with the overflow. Off, nothing ever gets `.scrolling`.
   function setupMarquees() {
     requestAnimationFrame(() => {
       document.querySelectorAll('.loop-marquee').forEach((box) => {
@@ -573,15 +510,11 @@
     if (event.data.type === 'board') { board = event.data.board; render(); }
   });
 
-  // Popover dismissal (t-77d1): Escape anywhere, or a pointer press outside it. Bound once on the
-  // document rather than per-render, since render() rebuilds every wired node it would otherwise hang on.
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && restartDraft) { e.preventDefault(); closeRestartPopover(); }
   });
   document.addEventListener('mousedown', (e) => {
     if (!restartDraft) return;
-    // The ♻ button toggles the popover itself; letting this handler also close it would make the
-    // click reopen-then-close and the popover would never appear.
     if (e.target.closest('.restart-pop') || e.target.closest('.icon-btn')) return;
     closeRestartPopover();
   });

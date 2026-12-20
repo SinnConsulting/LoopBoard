@@ -1,16 +1,4 @@
 'use strict';
-// Packaging gates (t-e1d7). Two invariants that nothing else in the build can see:
-//
-//   1. .vscodeignore is an ALLOWLIST, so a file the extension reads at runtime is only ever one
-//      missing negation away from vanishing — and it vanishes silently, in the user's installed
-//      extension, not in CI. media/template-{todo,loop}.md are the sharp edge: src/controller.ts
-//      readTemplates() loads them from the installed extension for init, auto-heal and Sync.
-//   2. release.yml releases only on shipped-content pushes. The trap is that a file-extension rule
-//      would be wrong: the templates are markdown AND shipped, README.md is the Marketplace body.
-//
-// The `vsce ls` half of the guard (scripts/assert-vsix-contents.sh) needs a real package run and
-// so cannot live in this Docker unit suite — it runs in `make package` / `make check PACKAGE=1`
-// and in release.yml before publish. This test covers everything reachable from plain fs reads.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -21,17 +9,9 @@ const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
 
 const sources = () => fs.readdirSync(path.join(root, 'src')).filter((f) => f.endsWith('.ts'));
 
-// The shipped-file list lives in .vscodeignore and NOWHERE else: scripts/assert-vsix-contents.sh
-// derives its `vsce ls` assertion from the negation lines. So this file must not keep a copy
-// either — a hand-written duplicate is just a second place to forget. Instead every asset below is
-// re-derived from the code that actually loads it, which turns "someone deleted a negation" (which
-// would otherwise delete the assertion along with it) back into a failing test.
 function referencedAssets() {
-  // Not extension assets but vsce/Marketplace requirements: the manifest, the listing body, the
-  // licence. Nothing in the code references them, so there is nothing to derive them from.
   const assets = new Set(['package.json', 'README.md', 'LICENSE']);
 
-  // package.json — "icon" (Marketplace tile) and every contributes.* icon (activity-bar container).
   (function collectIcons(node) {
     if (Array.isArray(node)) return void node.forEach(collectIcons);
     if (!node || typeof node !== 'object') return;
@@ -41,24 +21,20 @@ function referencedAssets() {
     }
   })(JSON.parse(read('package.json')));
 
-  // src/panel.ts — the editor-tab iconPath pair, written as joinPath(uri, 'media', '<file>').
+  for (const v of JSON.parse(read('package.json')).contributes.jsonValidation || []) assets.add(v.url.replace(/^\.\//, ''));
+
   for (const m of read('src', 'panel.ts').matchAll(/'media',\s*'([^']+)'/g)) assets.add('media/' + m[1]);
 
-  // src/webview.ts builds each page from media/<page>.{html,css,js}; the pages are whatever the
-  // callers pass to renderHtml (BoardPanel -> 'board', the sidebar view -> 'sidebar').
   for (const file of sources()) {
     for (const m of read('src', file).matchAll(/renderHtml\([^)]*'([a-z-]+)'\s*\)/g)) {
       for (const ext of ['html', 'css', 'js']) assets.add(`media/${m[1]}.${ext}`);
     }
   }
 
-  // src/webview.ts also injects shared media scripts every page loads ahead of its own (t-sgrp:
-  // media/markdown.js), written as joinPath(mediaUri, '<file>.js').
   for (const m of read('src', 'webview.ts').matchAll(/joinPath\(mediaUri,\s*'([\w.-]+\.js)'\)/g)) {
     assets.add('media/' + m[1]);
   }
 
-  // src/webview.ts injects the codicon stylesheet, which in turn @font-faces its own .ttf.
   for (const m of read('src', 'webview.ts').matchAll(/'codicon',\s*'([^']+)'/g)) {
     assets.add('media/codicon/' + m[1]);
   }
@@ -66,7 +42,6 @@ function referencedAssets() {
     assets.add('media/codicon/' + path.basename(m[1]));
   }
 
-  // src/controller.ts readTemplates() loads these from the INSTALLED extension.
   for (const m of read('src', 'controller.ts').matchAll(/read\('(template-[^']+)'\)/g)) {
     assets.add('media/' + m[1]);
   }
@@ -74,7 +49,6 @@ function referencedAssets() {
   return [...assets];
 }
 
-// The concrete (non-glob) paths .vscodeignore re-includes — exactly what the shell script derives.
 function ignoreRequiredPaths() {
   return read('.vscodeignore')
     .split('\n')
@@ -84,8 +58,6 @@ function ignoreRequiredPaths() {
     .filter((l) => !/[*?]/.test(l));
 }
 
-// Minimal glob → RegExp: `**` spans directories, `*` stops at a separator, and `/**/` may match
-// zero directories (so out/**/*.js covers out/extension.js, as minimatch and Actions both treat it).
 function globToRegExp(glob) {
   const escape = (lit) => lit.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   const source = glob
@@ -151,9 +123,6 @@ test('every asset the extension references at runtime survives .vscodeignore', (
 });
 
 test('every path .vscodeignore re-includes still exists in the repo', () => {
-  // Renaming or deleting one of these is a change the script cannot catch until packaging, and for
-  // the two templates it is a .md-only change, which build.yml skips via paths-ignore — so the
-  // first failure would land in release.yml's vsix job, after the release job already tagged.
   for (const file of ignoreRequiredPaths()) {
     assert.ok(
       fs.existsSync(path.join(root, file)),
@@ -163,8 +132,6 @@ test('every path .vscodeignore re-includes still exists in the repo', () => {
 });
 
 test('the templates the extension reads at runtime are explicitly re-included', () => {
-  // The sharpest edge, so it gets its own named test: readTemplates() loads these from the
-  // INSTALLED extension, and dropping one fails in the user's editor, never in the build.
   const templates = [...read('src', 'controller.ts').matchAll(/read\('(template-[^']+)'\)/g)]
     .map((m) => 'media/' + m[1]);
   assert.deepEqual(templates.sort(), ['media/template-loop.md', 'media/template-todo.md']);
@@ -179,10 +146,6 @@ test('the templates the extension reads at runtime are explicitly re-included', 
 });
 
 test('every compiled module survives .vscodeignore, not just the entry point', () => {
-  // out/extension.js alone is not enough: it requires the rest at activation time, so a narrowed
-  // !out/**/*.js negation would ship an extension that dies with "Cannot find module './store'".
-  // Checked here rather than only in the shell script, because `make check` — the mandatory
-  // pre-commit gate — runs that script only under the opt-in PACKAGE=1.
   const negations = ignoreNegations();
   for (const source of fs.readdirSync(path.join(root, 'src')).filter((f) => f.endsWith('.ts'))) {
     const module = 'out/' + source.replace(/\.ts$/, '.js');
@@ -238,7 +201,6 @@ test('release.yml releases on shipped content only', () => {
     '.github/workflows/release.yml',
     '.releaserc.json',
   ];
-  // Order matters to GitHub: a negation only narrows patterns listed before it.
   assert.deepEqual(paths, expected);
 });
 
@@ -261,8 +223,6 @@ test('release.yml never triggers on repo-housekeeping paths', () => {
 });
 
 test('media/template-*.md still trigger a release', () => {
-  // The regression this whole gate exists to avoid: copying build.yml's paths-ignore ['**/*.md']
-  // would have silently stopped shipping template changes, which every workspace re-syncs from.
   const matchers = releasePaths().filter((p) => !p.startsWith('!')).map(globToRegExp);
   for (const file of ['media/template-loop.md', 'media/template-todo.md', 'README.md']) {
     assert.ok(matchers.some((re) => re.test(file)), file + ' must be able to trigger a release.');
@@ -285,11 +245,6 @@ test('.releaserc.json pins non-shipping commit types to no release', () => {
 });
 
 test('custom releaseRules keep breaking changes and reverts releasable', () => {
-  // commit-analyzer only falls back to its default rules when the custom ones return `undefined`.
-  // A `{ type: 'docs', release: false }` rule carries no `breaking` key, so it also matches a
-  // breaking commit and returns `false` — which is NOT undefined, so { breaking: true } from the
-  // default preset never runs. Without these two rules a `refactor!:` carrying a BREAKING CHANGE
-  // footer silently cuts no release at all.
   const config = JSON.parse(read('.releaserc.json'));
   const rules = config.plugins.find(
     (p) => Array.isArray(p) && p[0] === '@semantic-release/commit-analyzer',
@@ -308,8 +263,6 @@ test('custom releaseRules keep breaking changes and reverts releasable', () => {
 test('the vsce-listing assertion runs in the Makefile and in both workflows', () => {
   const script = /scripts\/assert-vsix-contents\.sh/;
   assert.match(read('Makefile'), script);
-  // build.yml too: `make check` runs the assertion only under the opt-in PACKAGE=1, so without
-  // the branch build catching it the first gate would be release.yml, after the tag exists.
   assert.match(read('.github', 'workflows', 'build.yml'), script);
   assert.match(read('.github', 'workflows', 'release.yml'), script);
 });
@@ -327,13 +280,6 @@ test('release.yml asserts the package contents before anything is published', ()
     'GitHub Release with no .vsix asset.',
   );
 });
-
-// ---------------------------------------------------------------------------
-// Release retryability (t-9c3d). v3.5.0's release died on a Marketplace timeout and the re-run
-// then failed EARLIER, on the already-uploaded asset — the retry could not reach the step that
-// needed retrying. These assertions pin the three properties that fixed it. The live proof rides
-// on the next real release; what is checkable from a plain fs read is checked here.
-// ---------------------------------------------------------------------------
 
 test('the Marketplace publish is its own job, so a re-run does not redo the release work', () => {
   const lines = read('.github', 'workflows', 'release.yml').split('\n');
@@ -354,7 +300,6 @@ test('the Marketplace publish is its own job, so a re-run does not redo the rele
     body, /if:\s*needs\.release\.outputs\.published == 'true'/,
     'publish must carry the same published gate as vsix, or a no-release push would try to ship.',
   );
-  // The job's only side effect is the Marketplace push, which is what makes re-running it safe.
   assert.ok(
     !/gh release upload|git push/.test(body),
     'the publish job must have no side effect other than the Marketplace push.',
@@ -362,9 +307,6 @@ test('the Marketplace publish is its own job, so a re-run does not redo the rele
 });
 
 test('every gh call in a checkout-less job carries its repo context', () => {
-  // gh resolves the repo from the checkout's git remote. The publish job has no checkout by design
-  // (it ships the release artifact instead of rebuilding), so without GH_REPO the very first step
-  // fails with "fatal: not a git repository" — which is how v3.5.1 shipped no Marketplace update.
   const lines = read('.github', 'workflows', 'release.yml').split('\n');
   const publishJob = lines.findIndex((l) => /^ {2}publish:\s*$/.test(l));
   const body = lines.slice(publishJob).join('\n');
@@ -403,7 +345,6 @@ test('both Marketplace publishes skip duplicates and take the PAT from the envir
       'pre-check, which the Marketplace index lag can turn into a false negative.',
     );
     assert.ok(
-      // \b, so this does not trip on `gh release download --pattern`.
       !/--pat\b/.test(text),
       `${wf}: vsce reads VSCE_PAT from the environment — passing --pat puts the secret on the ` +
       'command line.',
@@ -413,16 +354,10 @@ test('both Marketplace publishes skip duplicates and take the PAT from the envir
 });
 
 test('no workflow action is left on a Node-20 runtime', () => {
-  // GitHub currently force-runs node20 actions on Node 24 and annotates every run. Forcing is the
-  // migration window, not the end state. Majors verified against each tag's action.yml `runs.using`
-  // — bump this table only after checking the target major is genuinely node24 (upload-artifact v5
-  // is NOT: v6 was its first true node24 major).
   const node24 = {
     'actions/checkout': 7,
     'actions/setup-node': 7,
     'actions/upload-artifact': 7,
-    // Deliberately NOT v6: that bumps semantic-release 24 -> 25, a major bump of the tool that
-    // cuts our releases. v5 is node24 and otherwise a no-op, so nothing forces that decision here.
     'cycjimmy/semantic-release-action': 5,
   };
   const workflows = ['release.yml', 'build.yml', 'publish.yml'];
@@ -440,15 +375,8 @@ test('no workflow action is left on a Node-20 runtime', () => {
       );
     }
   }
-  // 9 since t-7e1a added the release job's setup-node step.
   assert.equal(seen, 9, 'expected all 9 uses: lines across the three workflows to be checked.');
 });
-
-// ---------------------------------------------------------------------------
-// Release visuals (t-7e1a). The step lives INSIDE the release job, so its guard is what keeps a
-// failure from skipping vsix and publish (both `needs: release`, implicit success()). The builder
-// itself is covered by test/release-visual.test.js; this pins the wiring.
-// ---------------------------------------------------------------------------
 
 test('release visuals: a guarded step right after Semantic release in the release job', () => {
   const lines = read('.github', 'workflows', 'release.yml').split('\n');
@@ -456,7 +384,6 @@ test('release visuals: a guarded step right after Semantic release in the releas
   const end = lines.findIndex((l, i) => i > start && /^ {2}\S/.test(l));
   assert.ok(start !== -1 && end !== -1, 'release.yml must have a release job followed by another');
   const job = lines.slice(start, end).join('\n');
-  // Each step is its own chunk, from one `      - name:` to the next.
   const steps = job.split(/\n(?= {6}- name:)/).slice(1);
   const at = (re) => steps.findIndex((s) => re.test(s));
 
@@ -480,13 +407,11 @@ test('release visuals: a guarded step right after Semantic release in the releas
   assert.match(visualStep, /NEW_RELEASE_VERSION: \$\{\{ steps\.release\.outputs\.new_release_version \}\}/);
   assert.match(visualStep, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
 
-  // The step's I/O wrapper writes the body back with gh release edit … --notes-file.
   assert.match(
     read('scripts', 'release-visual.js'),
     /run\('gh', \['release', 'edit', tag, '--notes-file', file\]\)/,
   );
 
-  // The job-output wiring stays exactly what vsix and publish consume.
   assert.match(
     job,
     /\n {4}outputs:\n {6}published: \$\{\{ steps\.release\.outputs\.new_release_published \}\}\n {6}version: \$\{\{ steps\.release\.outputs\.new_release_version \}\}\n\n/,

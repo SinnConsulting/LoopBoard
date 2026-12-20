@@ -47,3 +47,6 @@
 # extension for init, auto-heal and Sync Templates. Dropping them breaks the extension at runtime.
 !media/template-todo.md
 !media/template-loop.md
+
+# JSON schema for .loopboard/LOOP.json, contributed through package.json jsonValidation.
+!media/loop.schema.json

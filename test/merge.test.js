@@ -1,5 +1,4 @@
 'use strict';
-// Field-patch routing + apply/conflict semantics for index and detail files.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -115,8 +114,6 @@ test('clearing problem or goals to whitespace drops the section (same trim rule 
   assert.equal(detail.goals, undefined);
 });
 
-// ---- per-item feedback patches (t-ae10). The whole-set `note`/`feedback` value patches are gone:
-// `feedbackAdd` appends with no base, `feedbackItem` edits/deletes ONE item by index + its own base.
 const A = 'Rebase on main before opening the PR.';
 const B = 'Add a metric for retry count.';
 const fbOf = (doc, id) => doc.entries.find((e) => e.id === id).feedback;
@@ -125,7 +122,6 @@ test('the feedback patch kinds route to the index file', () => {
   for (const f of ['feedbackAdd', 'feedbackItem']) assert.equal(patchTarget(f), 'index', f);
 });
 
-// Rewritten by t-c4d1 (decision 4): one entry now folds into ONE item instead of splitting per line.
 test('[D7] feedbackAdd appends one item at the end, folding line breaks into that ONE item', () => {
   const doc = parseTodo(readFix('index-full.md'));
   assert.deepEqual(fbOf(doc, 't-bb01'), [A, B]);
@@ -138,8 +134,7 @@ test('[D7] feedbackAdd appends one item at the end, folding line breaks into tha
 
 test('feedbackAdd is a pure append: an item the loop removed meanwhile is no conflict, both changes kept', () => {
   const doc = parseTodo(readFix('index-full.md'));
-  fbOf(doc, 't-bb01').splice(0, 1); // the loop addressed and deleted item A on disk
-  // The board's deferred refresh still shows [A, B]; the add carries no base that could go stale.
+  fbOf(doc, 't-bb01').splice(0, 1);
   const r = applyPatch(doc, { taskId: 't-bb01', field: 'feedbackAdd', value: 'new point', base: `${A}\n${B}` });
   assert.equal(r.status, 'applied');
   assert.deepEqual(fbOf(doc, 't-bb01'), [B, 'new point']);
@@ -170,19 +165,18 @@ test('feedbackItem delete removes only its target line', () => {
 
 test('feedbackItem falls back to a text match when earlier items were removed (indices shifted)', () => {
   const doc = parseTodo(readFix('index-full.md'));
-  fbOf(doc, 't-bb01').splice(0, 1); // the loop removed A; B moved from index 1 to 0
+  fbOf(doc, 't-bb01').splice(0, 1);
   const edit = applyPatch(doc, { taskId: 't-bb01', field: 'feedbackItem', value: 'B edited', base: B, itemIndex: 1 });
   assert.equal(edit.status, 'applied');
   assert.deepEqual(fbOf(doc, 't-bb01'), ['B edited']);
 
   const doc2 = parseTodo(readFix('index-full.md'));
-  fbOf(doc2, 't-bb01').unshift('loop-inserted'); // an index that now points at a DIFFERENT line
+  fbOf(doc2, 't-bb01').unshift('loop-inserted');
   const del = applyPatch(doc2, { taskId: 't-bb01', field: 'feedbackItem', value: '', base: A, itemIndex: 0 });
   assert.equal(del.status, 'applied');
   assert.deepEqual(fbOf(doc2, 't-bb01'), ['loop-inserted', B], 'the line at index 0 is not A, so A is found by text');
 });
 
-// Rewritten by t-c4d1 (decision 4): the edit replaces its item with ONE folded item.
 test('[D7] feedbackItem edit folds line breaks into ONE item at the edit position', () => {
   const doc = parseTodo(readFix('index-full.md'));
   applyPatch(doc, { taskId: 't-bb01', field: 'feedbackItem', value: 'a1\n\na2', base: A, itemIndex: 0 });
@@ -191,7 +185,7 @@ test('[D7] feedbackItem edit folds line breaks into ONE item at the edit positio
 
 test('an edit whose base is gone is the disk-wins conflict; a delete whose base is gone is a noop', () => {
   const doc = parseTodo(readFix('index-full.md'));
-  fbOf(doc, 't-bb01').splice(1, 1); // the loop addressed and removed B
+  fbOf(doc, 't-bb01').splice(1, 1);
   const edit = applyPatch(doc, { taskId: 't-bb01', field: 'feedbackItem', value: 'B edited', base: B, itemIndex: 1 });
   assert.equal(edit.status, 'conflict');
   assert.deepEqual(fbOf(doc, 't-bb01'), [A], 'disk wins — nothing written');
@@ -222,7 +216,6 @@ test('normalizeModel', () => {
   assert.equal(normalizeModel('none'), undefined, 'the hold sentinel is not a worker model');
 });
 
-// t-65a2: the groomer field additionally accepts the on-hold sentinel.
 test('normalizeGroomer keeps none, otherwise normalizes like a model', () => {
   assert.equal(normalizeGroomer('none'), 'none');
   assert.equal(normalizeGroomer(' none '), 'none');
@@ -241,8 +234,6 @@ test('a groomer patch writes the on-hold sentinel, and clearing it takes the tas
   assert.equal(doc.entries.find((e) => e.id === id).groomer, undefined);
 });
 
-// ---- t-0e99: per-role validation for the five routing fields ----
-
 test('each routing field accepts exactly its own role values; anything else clears it to the default', () => {
   for (const m of ['opus', 'sonnet', 'fable', 'haiku']) {
     assert.equal(normalizeModel(m), m, m);
@@ -253,7 +244,6 @@ test('each routing field accepts exactly its own role values; anything else clea
   assert.equal(normalizeReviewer(' none '), 'none');
   for (const e of ['low', 'medium', 'high', 'xhigh']) assert.equal(normalizeEffort(e), e, e);
   assert.equal(normalizeEffort('max'), undefined, 'max is never a per-task effort');
-  // `auto` is no value at all since the owner decision of 2026-10-14: it clears like any off-list word.
   for (const bad of ['', 'auto', 'default (auto)', 'default (none)', 'Opus', 'gpt']) {
     assert.equal(normalizeModel(bad), undefined, bad);
     assert.equal(normalizeGroomer(bad), undefined, bad);
@@ -303,10 +293,6 @@ test('the refusal toast names the new fields in words', () => {
   assert.equal(fieldLabel('reviewer'), 'reviewer');
 });
 
-// ---- batched answer set (t-5e6d) ----
-// The board holds per-question saves off disk until every question is answered, then writes the
-// whole set as ONE patch — so this field is positional and its line count is load-bearing.
-
 const CC01_ANSWERS = 'Exponential with jitter, cap at 5 attempts.\n';
 
 test('currentFieldValue(answers) is every answer, one line per question, in index order', () => {
@@ -342,8 +328,6 @@ test('an answers patch is rejected when the answers on disk moved under the boar
 
 test('an answers patch whose line count no longer matches the questions is a conflict', () => {
   const doc = parseTodo(readFix('index-full.md'));
-  // A re-groom added or removed a question since the board rendered: applying positionally would
-  // attach an answer to the wrong question, so disk wins instead.
   const r = applyPatch(doc, { taskId: 't-cc01', field: 'answers', value: 'only one line', base: CC01_ANSWERS });
   assert.equal(r.status, 'conflict');
   assert.equal(doc.entries.find((e) => e.id === 't-cc01').questions[0].answer, 'Exponential with jitter, cap at 5 attempts.');
@@ -353,11 +337,6 @@ test('an answers patch for an unknown task is notfound', () => {
   const doc = parseTodo(readFix('index-full.md'));
   assert.equal(applyPatch(doc, { taskId: 't-zzzz', field: 'answers', value: 'a', base: '' }).status, 'notfound');
 });
-
-// ---- unrecognised fields are refused as `unsupported`, never as a conflict (t-5831) ----
-// The incident: a webview newer than the running host posted `feedbackAdd`; the host did not know
-// it, routed it to the task file, found no current value and reported a disk-wins conflict — eight
-// times in a row, although nothing on disk had changed.
 
 test('applyPatch refuses an unrecognised field as unsupported, and writes nothing', () => {
   const text = readFix('index-full.md');
@@ -396,10 +375,6 @@ test('known fields keep their conflict semantics next to the new status', () => 
   }
 });
 
-// ---- t-c4d1: the host single-line rule (item 1) and one feedback entry = one item (item 3) ----
-// Every index value is one line (grammar v5); applyPatch folds title, answer, each answer of
-// `answers` and feedback, and conflicts compare canonical values. "Fixpoint" = the first written
-// text survives parse→write unchanged.
 const { serializeTodo } = require('../out-test/writer.js');
 const { feedbackLines } = require('../out-test/merge.js');
 
@@ -572,7 +547,6 @@ test('[D5] feedbackItem edit whose base is gone is a conflict (unchanged)', () =
   assert.deepEqual(fbOf(doc, 't-bb01'), [A, B]);
 });
 
-// ---- tags (t-0b10) ----
 test('a tags patch routes to the task file, applies, and conflicts like description', () => {
   assert.equal(patchTarget('tags'), 'detail');
   const detail = parseTaskFile('# T (t-1)\n\n## Meta\n- tags: bug\n');
@@ -581,12 +555,24 @@ test('a tags patch routes to the task file, applies, and conflicts like descript
     'applied',
   );
   assert.deepEqual(detail.tags, ['bug', 'two-words']);
-  // disk now holds `bug, two-words`; a stale base that is not the requested value loses
   assert.equal(applyDetailPatch(detail, { taskId: 't-1', field: 'tags', value: 'bug, ui', base: 'bug' }).status, 'conflict');
   assert.deepEqual(detail.tags, ['bug', 'two-words'], 'disk wins');
-  // an idempotent re-save of the value already on disk is not a conflict
   assert.equal(applyDetailPatch(detail, { taskId: 't-1', field: 'tags', value: 'bug, two-words', base: 'bug' }).status, 'applied');
-  // clearing the list drops every tag
   assert.equal(applyDetailPatch(detail, { taskId: 't-1', field: 'tags', value: '', base: 'bug, two-words' }).status, 'applied');
   assert.deepEqual(detail.tags, []);
+});
+
+test('groomer and groomerEffort patch an entry in backlog, inprogress and review alike', () => {
+  for (const phase of ['backlog', 'inprogress', 'review']) {
+    const doc = parseTodo(`## Tasks\n\n- [ ] Routed task\n  - id: t-ph01\n  - phase: ${phase}\n`);
+    const entry = () => doc.entries.find((e) => e.id === 't-ph01');
+    assert.equal(entry().phase, phase);
+    assert.equal(applyPatch(doc, { taskId: 't-ph01', field: 'groomer', value: 'sonnet', base: '' }).status, 'applied', phase);
+    assert.equal(applyPatch(doc, { taskId: 't-ph01', field: 'groomerEffort', value: 'high', base: '' }).status, 'applied', phase);
+    assert.deepEqual([entry().phase, entry().groomer, entry().groomerEffort], [phase, 'sonnet', 'high']);
+    const out = serializeTodo(doc);
+    assert.ok(out.includes(`  - phase: ${phase}\n  - groomer: sonnet\n  - groomer-effort: high`), out);
+    assert.equal(applyPatch(doc, { taskId: 't-ph01', field: 'groomer', value: 'default (opus)', base: 'sonnet' }).status, 'applied', phase);
+    assert.equal(entry().groomer, undefined, 'the default option removes the key');
+  }
 });
