@@ -70,6 +70,7 @@ body {
   font-size: 11px; flex-shrink: 0;
   color: var(--vscode-descriptionForeground, #9d9d9d);
 }
+.sb-row.agent.mismatch .agent-model, .sb-row.agent.mismatch .loop-marquee-inner { color: var(--vscode-editorWarning-foreground, #cca700); }
 .agent-duration {
   font-size: 11px; flex-shrink: 0; white-space: nowrap;
   color: var(--vscode-descriptionForeground, #9d9d9d);

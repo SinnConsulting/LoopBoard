@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { Board, DoneEntry, IndexEntry, Task, TaskDetail } from './model';
+import { Board, DoneEntry, IndexEntry, ResolvedModel, Task, TaskDetail } from './model';
+import { buildModelsFile, describeModels } from './loop';
 import { parseTodo, parseDone, EDITABLE_PHASES } from './parser';
 import { serializeTodo, serializeDone } from './writer';
 import { parseTaskFile, serializeTaskFile, draftIndexParts } from './taskfile';
@@ -67,6 +68,7 @@ export class Store {
   private doneUri: vscode.Uri;
   private loopUri: vscode.Uri;
   private roleLoopsUri: vscode.Uri;
+  private modelsUri: vscode.Uri;
   private tagsUri: vscode.Uri;
   private tasksDir: vscode.Uri;
   private cacheDir: vscode.Uri;
@@ -81,6 +83,7 @@ export class Store {
   private _loopText = '';
   private _roleLoops: RoleLoopsParse = NO_ROLE_LOOPS;
   private _roleLoopsText: string | undefined;
+  private _modelsText: string | undefined;
   private writeLock = new Mutex();
   private tmpSeq = 0;
   todoMissing = false;
@@ -110,6 +113,7 @@ export class Store {
     this.doneUri = vscode.Uri.joinPath(this.loopboardUri, 'DONE.md');
     this.loopUri = vscode.Uri.joinPath(this.loopboardUri, 'LOOP.md');
     this.roleLoopsUri = vscode.Uri.joinPath(this.loopboardUri, 'LOOP.json');
+    this.modelsUri = vscode.Uri.joinPath(this.loopboardUri, 'MODELS.md');
     this.tagsUri = vscode.Uri.joinPath(this.loopboardUri, 'tags.md');
     this.tasksDir = vscode.Uri.joinPath(this.loopboardUri, 'tasks');
     this.cacheDir = vscode.Uri.joinPath(this.loopboardUri, 'cache');
@@ -170,6 +174,10 @@ export class Store {
     return this._roleLoopsText;
   }
 
+  get modelsText(): string | undefined {
+    return this._modelsText;
+  }
+
   get roleLoopsFile(): vscode.Uri {
     return this.roleLoopsUri;
   }
@@ -203,6 +211,21 @@ export class Store {
       }
       this.debugLog('info', 'loops-write', result.detail);
       return result;
+    });
+  }
+
+  async writeModels(models: readonly ResolvedModel[]): Promise<string | undefined> {
+    return this.writeLock.run(async (): Promise<string | undefined> => {
+      if (!(await this.fileExists(this.loopboardUri))) return 'this workspace has no .loopboard/ directory; initialize the workspace first';
+      const text = buildModelsFile(models);
+      try {
+        await this.atomicWrite(this.modelsUri, text);
+      } catch (err) {
+        return oneLine(err instanceof Error ? err.message : String(err)) || 'unknown error';
+      }
+      this._modelsText = text;
+      this.debugLog('verbose', 'models-file', `written: ${describeModels(models)}`);
+      return undefined;
     });
   }
 
@@ -289,6 +312,7 @@ export class Store {
     const doneText = (await this.readFile(this.doneUri)) ?? '';
     this._loopText = (await this.readFile(this.loopUri)) ?? '';
     this._roleLoops = await this.readRoleLoops();
+    this._modelsText = await this.readFile(this.modelsUri);
 
     const doc = parseTodo(todoText ?? '');
     const tasks: Task[] = [];

@@ -1,12 +1,12 @@
 import * as vscode from 'vscode';
-import { LoopId } from './model';
+import { LoopId, isLoopId } from './model';
 import {
   ContextUsage, matchesSlot, pickPointer, parseSessionPointer, parseTranscriptUsage,
   contextPercent, windowSizeFor, SessionPointer,
 } from './context';
 import {
   AGENT_STALE_MS, AgentEntry, MarkerCarry, MarkerEvent, agentIdFromMetaName,
-  agentTranscriptName, foldAgents, parseAgentMeta, parseAgentStart, scanMarkers, SubagentRead,
+  agentTranscriptName, foldAgents, parseAgentMeta, parseAgentModel, parseAgentStart, scanMarkers, SubagentRead,
 } from './subagents';
 
 declare const process: { env: Record<string, string | undefined> };
@@ -29,6 +29,7 @@ export class ContextReader {
   private transcripts = new Map<string, vscode.Uri>();
   private markers = new Map<string, { offset: number; carry: MarkerCarry; events: MarkerEvent[] }>();
   private agentStarts = new Map<string, number | undefined>();
+  private agentModels = new Map<string, string>();
   private ignoredLogged = new Map<LoopId, { spawnName: string | undefined; ids: Set<string> }>();
 
   constructor(
@@ -197,6 +198,7 @@ export class ContextReader {
     }
     for (const row of rows) {
       if (row.startedAt === undefined) row.startedAt = await this.readAgentStart(agentsDir, row.id);
+      if (isLoopId(loop)) row.observedModel = await this.readAgentModel(agentsDir, row.id);
     }
     return { sessionId, rows };
   }
@@ -243,5 +245,21 @@ export class ContextReader {
     const started = parseAgentStart(DECODER.decode(bytes.slice(0, AGENT_HEAD_BYTES)));
     this.agentStarts.set(id, started);
     return started;
+  }
+
+  private async readAgentModel(agentsDir: vscode.Uri, id: string): Promise<string | undefined> {
+    const cached = this.agentModels.get(id);
+    if (cached) return cached;
+    let bytes: Uint8Array;
+    try {
+      bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(agentsDir, agentTranscriptName(id)));
+    } catch {
+      this.log('verbose', 'agents-read', `agent ${id}: transcript unread, model not compared`);
+      return undefined;
+    }
+    const model = parseAgentModel(DECODER.decode(bytes));
+    if (model) this.agentModels.set(id, model);
+    else this.log('verbose', 'agents-read', `agent ${id}: transcript records no model yet, not compared`);
+    return model;
   }
 }

@@ -28,7 +28,7 @@ import {
   describeIdle, describeIdleStop, sanitizeIdleMinutes, decideIdleWarn, decideIdleStop,
 } from './idle';
 import { computeNudges, formatNudge, mergeNudgeItems, NudgeItem } from './nudge';
-import { legacyLoopTerminals } from './loop';
+import { ModelsCheck, checkModels, describeModelsEdge, legacyLoopTerminals, modelsHint, parseModelsFile } from './loop';
 import {
   RoleLoopEntry, configuredRoleIds, contextActionFor, contextStep, contextWaitNote, describeContextFire, describeLoopContext, diffRoleLoops, isStartable,
   resolveRoleLoop, roleEntry, roleLoopEntries, oneLine, UnitHold, unitHold, heldRoleLoops, describeUnit, roleBusyReason, describeRoleIdleBasis,
@@ -36,7 +36,9 @@ import {
   describeContextLimit, limitOver, limitRearmed, limitZone, sanitizeColdCacheMinutes, coldCacheStep, COLD_CACHE_FLOOR,
 } from './roleloops';
 import { ContextReader, ContextReading } from './contextreader';
-import { AgentEdges, AgentRow, describeAgent, foldAgentEdges, describeAgentEdge, describeAgentSide, rowsForEdges } from './subagents';
+import {
+  AgentEdges, AgentRow, describeAgent, foldAgentEdges, describeAgentEdge, describeAgentSide, describeModelMismatch, modelMismatch, rowsForEdges,
+} from './subagents';
 import { autoSyncPopup, decideAutoSync, describeSyncChanges } from './sync';
 import { ContextAction, describeThreshold, isStaleSession, sanitizeContextAction, sanitizeContextPercent, windowSizeFor } from './context';
 import { AutoPromoteArm, createArm, evaluateArm } from './autopromote';
@@ -91,6 +93,9 @@ export class Controller {
   private agentRows = new Map<LoopId, AgentRow[]>();
   private agentsUnreadable = new Set<LoopId>();
   private agentBaseline = new Map<LoopId, AgentRow[]>();
+  private agentMismatches = new Map<string, string>();
+  private mismatchLogged = new Set<string>();
+  private modelsCheck: ModelsCheck = { state: 'no-terminal' };
   private idleStates = new Map<LoopId, IdleState>();
   private idleTimers = new Map<LoopId, ReturnType<typeof setTimeout>>();
   private idleWarnings = new Map<LoopId, { stamp: number; close: () => void; countdown: ReturnType<typeof setInterval> | undefined }>();
@@ -234,7 +239,8 @@ export class Controller {
         : l.role
           ? this.roleStatus.get(l.id) === 'waiting' ? { kind: 'waiting', label: WAITING_FOR_YOU } : null
           : questions ? { kind: 'questions', label: questions } : null;
-      l.agents = (l.running ? this.agentRows.get(l.id) ?? [] : []).map((r) => describeAgent(r, now, titleOf));
+      l.agents = (l.running ? this.agentRows.get(l.id) ?? [] : []).map((r) => ({ ...describeAgent(r, now, titleOf), mismatch: this.agentMismatches.get(r.id) }));
+      if (isBuiltinLoop(l.id)) l.modelsHint = this.observeModels(cfg).hint;
       const idle = cfg.idleStopEnabled && l.running ? this.idleStates.get(l.id) : undefined;
       const idleLabel = idle ? describeIdle(idle, cfg.idleStopMinutes, now) : '';
       l.idle = idleLabel ? { label: idleLabel, stopping: idle?.warnedAt !== undefined } : null;
@@ -395,6 +401,7 @@ export class Controller {
     }
     if (this.checkColdCache(cfg)) changed = true;
     if (this.lastBoard) {
+      if (this.observeModels(cfg).edge) changed = true;
       this.observeIdleClocks(this.lastBoard);
       if (this.idleRowsStale()) changed = true;
     }
@@ -423,7 +430,38 @@ export class Controller {
       this.logAgentEdges(loop, foldAgentEdges(this.agentBaseline.get(loop) ?? [], edgeRows), now);
       this.agentBaseline.set(loop, edgeRows);
     }
-    return !same;
+    const flagged = isBuiltinLoop(loop) && this.observeAgentModels(loop, edgeRows ?? []);
+    return !same || flagged;
+  }
+
+  private observeAgentModels(loop: LoopId, rows: readonly AgentRow[]): boolean {
+    const text = this.store.modelsText;
+    const configured = text === undefined ? [] : parseModelsFile(text);
+    const found = new Map<string, string>();
+    for (const row of rows) {
+      const mismatch = modelMismatch(row.model, row.observedModel, configured);
+      if (!mismatch) continue;
+      const detail = describeModelMismatch(mismatch);
+      found.set(row.id, detail);
+      if (this.mismatchLogged.has(row.id)) continue;
+      this.mismatchLogged.add(row.id);
+      this.store.debugLog('info', 'agents-mismatch', `${loop} agent ${row.id}: ${detail}`);
+    }
+    const before = this.agentMismatches;
+    this.agentMismatches = found;
+    return before.size !== found.size || [...found].some(([id, detail]) => before.get(id) !== detail);
+  }
+
+  private observeModels(cfg: ReturnType<Controller['config']>): { hint: string; edge: boolean } {
+    const loop: LoopId = 'orchestrator';
+    const before = this.modelsCheck;
+    this.modelsCheck = checkModels(this.isRunning(loop), this.store.modelsText, cfg.models);
+    const detail = describeModelsEdge(before, this.modelsCheck);
+    if (detail) this.store.debugLog('info', 'models-stale', `${loop} ${detail}`);
+    const hint = modelsHint(this.modelsCheck);
+    const edge = hint !== modelsHint(before);
+    if (edge) SettingsPanel.current?.post({ type: 'modelsHint', modelsHint: hint });
+    return { hint, edge };
   }
 
   private forgetAgents(loop: LoopId): boolean {
@@ -1235,12 +1273,15 @@ export class Controller {
     }
     this.store.debugLog('verbose', 'settings-render', `${sections.length} section(s), ${Object.keys(values).length} key(s)`);
     const grid = this.currentGrid();
+    const models = this.lastBoard ? this.observeModels(this.config()) : { hint: '', edge: false };
+    if (models.edge) void this.postBoard();
     const migrations = this.stalePlan().findings;
     this.store.debugLog('verbose', 'settings-migrate-count', `${migrations} stale key(s)`);
     SettingsPanel.current.post({
       type: 'settings',
       form: buildSettingsForm(sections, values),
       grid,
+      modelsHint: models.hint,
       roleLoops: await this.roleLoopsSection(),
       scopeText: SETTINGS_SCOPE_TEXT,
       footerText: SETTINGS_FOOTER_TEXT,

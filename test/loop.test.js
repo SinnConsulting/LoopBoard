@@ -7,11 +7,11 @@ const path = require('node:path');
 const {
   buildLoopCommand, buildClaudeBase,
   PERMISSION_MODES, isValidPermissionMode, sanitizePermissionMode,
-  isValidLoopInterval, sanitizeLoopInterval,
+  isValidLoopInterval, sanitizeLoopInterval, buildModelsFile, parseModelsFile,
 } = require('../out-test/loop.js');
 const { parseTodo } = require('../out-test/parser.js');
 const { serializeTodo } = require('../out-test/writer.js');
-const { TASK_DEFAULTS, resolveTaskDefaults } = require('../out-test/model.js');
+const { TASK_DEFAULTS, resolveModels, resolveTaskDefaults } = require('../out-test/model.js');
 
 const ALL_MODELS = ['opus', 'sonnet', 'fable', 'haiku'].map((id) => ({ id }));
 const cfg = (over = {}) => ({ groomConcurrency: 3, models: ALL_MODELS, defaults: TASK_DEFAULTS, ...over });
@@ -61,16 +61,21 @@ test('buildLoopCommand: only the enabled models are listed, and none at all says
   assert.ok(buildLoopCommand(tpl, '1m', cfg({ models: [] })).includes('Models: none.'));
 });
 
-test('buildLoopCommand: a narrowed effort range rides beside its model; an inverted or hostile one narrows nothing (t-0e99 FB7)', () => {
+test('a narrowed effort range rides in MODELS.md, never in the prompt; an inverted or hostile one falls back (t-0e99 FB7, t-f934)', () => {
   const tpl = readMedia('template-loop.md');
-  const cmd = buildLoopCommand(tpl, '1m', cfg({ models: [
-    { id: 'opus', minEffort: 'low', maxEffort: 'max' },
-    { id: 'sonnet', minEffort: 'medium', maxEffort: 'high' },
-    { id: 'fable', minEffort: 'xhigh', maxEffort: 'low' },
-    { id: 'haiku', minEffort: "x'; ls", maxEffort: 'xhigh' },
-  ] }));
-  assert.ok(cmd.includes('Models: opus, sonnet medium-high, fable, haiku low-xhigh.'), cmd);
-  assert.ok(!cmd.includes("'") && !cmd.includes('; ls'), cmd);
+  const models = resolveModels({
+    opus: { enabled: true, minEffort: 'low', maxEffort: 'max' },
+    sonnet: { enabled: true, minEffort: 'medium', maxEffort: 'high' },
+    fable: { enabled: true, minEffort: 'xhigh', maxEffort: 'low', modelId: 'claude-fable-5-2[1m]' },
+    haiku: { enabled: true, minEffort: "x'; ls", maxEffort: 'xhigh' },
+  });
+  const cmd = buildLoopCommand(tpl, '1m', cfg({ models }));
+  assert.ok(cmd.includes('Models: opus, sonnet, fable, haiku. Model ids: .loopboard/MODELS.md. Defaults:'), cmd);
+  assert.ok(!cmd.includes("'") && !cmd.includes('; ls') && !cmd.includes('claude-'), cmd);
+  assert.doesNotMatch(cmd, /(low|medium|high|xhigh|max)-(low|medium|high|xhigh|max)/);
+  assert.deepEqual(parseModelsFile(buildModelsFile(models)).map((m) => [m.id, m.minEffort, m.maxEffort]), [
+    ['opus', 'low', 'max'], ['sonnet', 'medium', 'high'], ['fable', 'low', 'max'], ['haiku', 'low', 'xhigh'],
+  ]);
 });
 
 test('buildLoopCommand: hostile models or defaults never reach the line; they fall back to the shipped defaults', () => {

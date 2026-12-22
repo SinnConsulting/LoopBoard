@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { LoopId, LOOPS, OrchestratorConfig, ResolvedModel, TaskDefaults, isLoopId, isValidModelString, isNarrowed } from './model';
 import { LoopStatus } from './view';
-import { buildLoopCommand, buildClaudeBase, isValidPermissionMode, isValidLoopInterval, revealStep } from './loop';
+import { MODELS_FILE, buildLoopCommand, buildClaudeBase, isValidPermissionMode, isValidLoopInterval, revealStep } from './loop';
 import { sessionSuffix, spawnSessionName } from './context';
 import {
   RoleLoopsParse, RoleLoopEntry, roleLoopEntries, roleEntry, isStartable, terminalNameOf, pickLoopTerminal, resolveRoleLoop,
@@ -32,6 +32,7 @@ export class TerminalManager {
   private revealedLoop: LoopId | undefined;
   private spawnNames = new Map<LoopId, string>();
   private owned = new Map<LoopId, vscode.Terminal>();
+  private starting = new Set<LoopId>();
 
   constructor(
     private getCwd: () => vscode.Uri,
@@ -39,6 +40,7 @@ export class TerminalManager {
     private getLoopText: () => string,
     private getConfig: () => LoopSpawnConfig,
     private getRoleLoops: () => RoleLoopsParse,
+    private writeModels: (models: readonly ResolvedModel[]) => Promise<string | undefined>,
     private log: (level: 'info' | 'verbose', event: string, detail?: string) => void = () => {}
   ) {
     this.disposables.push(
@@ -119,14 +121,42 @@ export class TerminalManager {
   }
 
   spawn(loop: LoopId, preserveFocus = false): void {
-    const existing = this.find(loop);
-    if (existing) {
-      existing.show(preserveFocus);
-      this.revealedLoop = loop;
-      this.log('info', 'loop-spawn', `${loop} -> already running (revealed)`);
+    if (this.showRunning(loop, preserveFocus)) return;
+    if (this.starting.has(loop)) {
+      this.log('info', 'loop-spawn', `${loop} -> already starting, no second terminal`);
       return;
     }
     const cfg = this.getConfig();
+    if (!isLoopId(loop)) {
+      this.open(loop, cfg, preserveFocus);
+      return;
+    }
+    if (!this.hasValidModel(loop, cfg)) return;
+    this.starting.add(loop);
+    void this.startOrchestrator(loop, cfg, preserveFocus).finally(() => this.starting.delete(loop));
+  }
+
+  private showRunning(loop: LoopId, preserveFocus: boolean): boolean {
+    const existing = this.find(loop);
+    if (!existing) return false;
+    existing.show(preserveFocus);
+    this.revealedLoop = loop;
+    this.log('info', 'loop-spawn', `${loop} -> already running (revealed)`);
+    return true;
+  }
+
+  private async startOrchestrator(loop: LoopId, cfg: LoopSpawnConfig, preserveFocus: boolean): Promise<void> {
+    const failure = await this.writeModels(cfg.models);
+    if (failure !== undefined) {
+      this.log('info', 'models-file', `${loop} -> not written (${failure}), start aborted`);
+      vscode.window.showWarningMessage(`LoopBoard: ${MODELS_FILE} could not be written (${failure}), so the loop was not started.`);
+      return;
+    }
+    if (this.showRunning(loop, preserveFocus)) return;
+    this.open(loop, cfg, preserveFocus);
+  }
+
+  private open(loop: LoopId, cfg: LoopSpawnConfig, preserveFocus: boolean): void {
     const name = spawnSessionName(loop, this.getProject(), sessionSuffix(Math.random()));
     const line = isLoopId(loop) ? this.orchestratorLine(loop, cfg, name) : this.roleLine(loop, cfg, name);
     if (!line) return;
@@ -151,13 +181,17 @@ export class TerminalManager {
     vscode.window.showWarningMessage(`LoopBoard: invalid loopBoard.permissionMode "${cfg.permissionMode}", using "auto".`);
   }
 
-  private orchestratorLine(loop: LoopId, cfg: LoopSpawnConfig, name: string): SpawnLine | undefined {
+  private hasValidModel(loop: LoopId, cfg: LoopSpawnConfig): boolean {
     const modelString = cfg.orchestrator.model;
-    if (!isValidModelString(modelString)) {
-      this.log('info', 'loop-spawn', `${loop} -> aborted (invalid --model "${modelString}")`);
-      vscode.window.showWarningMessage(`LoopBoard: the configured orchestrator --model is invalid, so the loop was not started.`);
-      return undefined;
-    }
+    if (isValidModelString(modelString)) return true;
+    this.log('info', 'loop-spawn', `${loop} -> aborted (invalid --model "${modelString}")`);
+    vscode.window.showWarningMessage(`LoopBoard: the configured orchestrator --model is invalid, so the loop was not started.`);
+    return false;
+  }
+
+  private orchestratorLine(loop: LoopId, cfg: LoopSpawnConfig, name: string): SpawnLine {
+    const modelString = cfg.orchestrator.model;
+    const enabled = cfg.models.filter((m) => m.enabled);
     this.warnPermissionMode(loop, cfg);
     if (!isValidLoopInterval(cfg.interval)) {
       this.log('info', 'loop-spawn', `${loop} -> invalid loopInterval "${cfg.interval}"`);
@@ -165,12 +199,12 @@ export class TerminalManager {
     }
     const cmd = buildLoopCommand(this.getLoopText(), cfg.interval, {
       groomConcurrency: cfg.orchestrator.groomConcurrency,
-      models: cfg.models,
+      models: enabled,
       defaults: cfg.defaults,
     });
     const base = buildClaudeBase(cfg.permissionMode, modelString, name, cfg.orchestrator.effort);
     const d = cfg.defaults;
-    const models = cfg.models.map((m) => `${m.id}${isNarrowed(m) ? ` ${m.minEffort}-${m.maxEffort}` : ''}`);
+    const models = enabled.map((m) => `${m.id}${isNarrowed(m) ? ` ${m.minEffort}-${m.maxEffort}` : ''}`);
     const envNote = Object.entries(cfg.env).map(([k, v]) => `${k}=${v}`).join(' ');
     this.log(
       'info',

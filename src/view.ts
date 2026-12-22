@@ -67,7 +67,8 @@ export interface LoopStatus {
     threshold: number;
     thresholdLabel: string;
   } | null;
-  agents?: { id: string; label: string; head: string; title: string; model: string; duration: string }[];
+  agents?: { id: string; label: string; head: string; title: string; model: string; duration: string; mismatch?: string }[];
+  modelsHint?: string;
   idle?: { label: string; stopping: boolean } | null;
   waitingClick?: { action: 'restart' | 'stop'; label: string } | null;
   mark?: { kind: 'waiting' | 'questions'; label: string } | null;
