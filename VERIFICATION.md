@@ -241,6 +241,20 @@ questions, an HTML-comment template) and `index-unknown.md`:
 - The mapping from state to label, color, icon and border (vm-extracted from `media/board.js` with
   its real `PHASE_META` and `TAG_PHASE_COLOR`), the tooltip and the click target of every state.
 
+### MODELS.md, model mismatch and restart hint (t-f934)
+- `test/models-file.test.js`, `test/loop.test.js`: one row per alias, byte-equal for equal config,
+  parse then build a fixpoint, bad rows dropped; the stale aliases, the hint text and its log edges;
+  the prompt lists bare aliases and the file, no range and no id, under 300 characters.
+- `test/orchestrator-start.test.js` (host modules with a `vscode` stub): the write precedes the
+  terminal, two quick starts open one terminal, a reveal and a role loop write nothing, a failed
+  write starts nothing and warns, the store never creates `.loopboard/`, no task moves, no nudge.
+- `test/subagents.test.js`, `test/model-watch.test.js`: every branch of the mismatch comparison, the
+  observed id read past the opening prompt and cached once found, the flag and its one `info` line,
+  none for role loops, a missing file or a just ended session; the hint on the Orchestrator row only.
+- `test/loop-delegation.test.js`: the template reads the file every pass, clamps from it, states the
+  expected id, parks a mismatch and names the Rule 6 exception.
+- The `fable` env route was checked with a headless CLI run (`decisions/loops.md`), not with ▶.
+
 ### Loop-action schedule — `test/schedule.test.js` (t-77d1)
 - `LOOP_ACTIONS` is exactly `start`/`restart`/`stop`, and `isLoopAction` rejects every other
   payload value (the webview's `action` is never trusted).
@@ -2308,3 +2322,18 @@ and likewise cannot be verified headless.
     - Done shows the check icon and no yellow border; the unknown id shows the warning icon and
       `not found`; every case but Done has the yellow border.
     - Moving a dependency to another phase repaints the chip and flashes the depending card.
+88. **MODELS.md, wrong-model flag on the Agents row (t-f934): UNTESTED in the F5 host (headless
+    session).**
+    - ▶ creates `.loopboard/MODELS.md` with four rows before the terminal opens; ♻ and a scheduled
+      start rewrite it, a click on ▶ of a running loop and a role loop start do not. Double-clicking
+      ▶ opens one terminal. Without `.loopboard/` ▶ opens none and warns.
+    - Set the Fable model id to one that differs from the CLI's own, ▶, and let the Orchestrator spawn
+      a `fable` subagent: its transcript records the configured id and the row is not flagged.
+    - Edit the id in `.loopboard/MODELS.md` by hand while such an agent runs: within 30 s its row shows
+      the warning icon and color, both ids in the tooltip, and `debug.log` one `agents-mismatch` line.
+89. **Restart hint on the loop row (t-f934): UNTESTED in the F5 host (headless session).** With the
+    Orchestrator running, change a model's switch, id or effort: its row shows `model settings
+    changed, restart to apply: <aliases>`. Changing it back or ♻ clears it. No role loop row shows it.
+90. **Restart hint on the settings page (t-f934): UNTESTED in the F5 host (headless session).** The
+    same change shows a warning banner above the Models table naming the aliases; it clears with a
+    restart while the page stays open, and nothing shows while no Orchestrator terminal exists.

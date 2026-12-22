@@ -211,6 +211,8 @@ model on or off, can point its alias at a specific **model id**, and sets its **
   gets.
 - Spawn-time settings (`--model`, effort, defaults, interval, permission mode, …) apply on the next
   ▶ or ♻; the board's selects and new drafts use a changed default at once.
+- Change a model's switch, id or effort range while the Orchestrator runs, and its sidebar row and the
+  Models table say which models need a restart to apply.
 
 </details>
 
@@ -315,6 +317,7 @@ all state lives in `.loopboard/`.
   TODO.md          task index: one entry per active task (id, phase, model/effort/groomer/reviewer, Q&A)
   DONE.md          approved tasks, newest first (created on the first approval)
   LOOP.md          workflow rules + the loop instructions, re-read every pass
+  MODELS.md        model ids and effort ranges the Orchestrator started with (generated, never edit)
   LOOP.json        optional role loops for the sidebar (JSON config, Settings page or by hand)
   tasks/<id>.md    per task: meta, problem, description, goals, worklog, delivered
   cache/<id>/      attached images (created on the first attach)
@@ -485,6 +488,9 @@ is a subagent with its own `model` and `effort`, passed per spawn, which needs *
   fields use the role defaults on the settings page. LoopBoard never picks a model or effort for you.
 - **Effort range per model.** A model's lowest and highest effort (settings page) clamp every spawn
   on it, whether the effort came from the task or a default.
+- **Model check.** Each Orchestrator start writes the model ids and effort ranges to
+  `.loopboard/MODELS.md`. A subagent that finds itself on another model id than the configured one does
+  no work, and its task waits for your answer. The sidebar marks such an agent in the warning color.
 - **Complexity.** The groomer and the implementer each record the task's complexity in its task file
   (`complexity-groomer:` / `complexity-worker:`, e.g. `high (D)`), for calibration only.
 - **Review.** `Review with` (default `opus`; `none` = no review) runs a review subagent at the task's
