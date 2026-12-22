@@ -281,9 +281,9 @@ test('template: a model mismatch parks the task with one question, is Rule 6\'s 
   assert.match(b, /GROOM of a New task or DRAFT: the entry keeps its phase and gets the same `question:`, so it is not re-groomed until answered/);
   assert.match(b, /GROOM of a Feedback fold: the task stays in Feedback, keeps its answered pairs and gets the same `question:`/);
   assert.match(b, /Name the mismatch by task title in your pass report/);
-  assert.match(b, /Once answered, delete that pair, NEVER fold it into the story and run no groomer for it alone; a Feedback task with no pair left goes to Backlog/);
+  assert.match(b, /Once answered, delete that pair, NEVER fold it into the story and run no groomer for it alone; a Feedback task with no pair left goes to Backlog, also when its `groomer:` is `none`/);
   const tpl = read('media/template-loop.md');
   const rule6 = flat(tpl.slice(tpl.indexOf('\n6. '), tpl.indexOf('\n7. ')));
   assert.match(rule6, /naming a worker or reviewer effort or model\. ONE exception: the model mismatch question \(Subagents\) names an alias and two model ids; it reports a fault and proposes no routing/);
-  assert.match(automationFence(), /an answered model mismatch question is deleted first, never folded, and with no pair left the task goes to `phase: backlog` without a groomer/);
+  assert.match(automationFence(), /an answered model mismatch question is deleted first, never folded, and with no pair left the task goes to `phase: backlog` without a groomer, both also when its `groomer:` is `none`/);
 });

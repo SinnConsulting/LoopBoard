@@ -238,7 +238,6 @@ export interface AgentLabel {
   label: string;
   head: string;
   title: string;
-
   titled: boolean;
   model: string;
   duration: string;
