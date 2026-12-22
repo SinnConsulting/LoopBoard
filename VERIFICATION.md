@@ -241,6 +241,14 @@ questions, an HTML-comment template) and `index-unknown.md`:
 - The mapping from state to label, color, icon and border (vm-extracted from `media/board.js` with
   its real `PHASE_META` and `TAG_PHASE_COLOR`), the tooltip and the click target of every state.
 
+### Typing in the board's search field: `test/board-search-typing.test.js` (t-f934)
+- The whole `media/board.js` runs in a `vm` on a small fake DOM. A search repaint keeps the field
+  element with its focus and calls neither `focus()` nor `setSelectionRange()`; cards that still match
+  stay the same elements, others go and come back in tab order; drag handles follow the filter.
+- Counter, `×` and results text equal a full repaint, on Done too; a full repaint gives focus, text and
+  selection back before any animation frame; leaving the field keeps the top bar's buttons.
+- The suite cannot show a lost letter: that needs a real browser (item 91).
+
 ### MODELS.md, model mismatch and restart hint (t-f934)
 - `test/models-file.test.js`, `test/loop.test.js`: one row per alias, byte-equal for equal config,
   parse then build a fixpoint, bad rows dropped; the stale aliases, the hint text and its log edges;
@@ -467,13 +475,14 @@ New v2 checklist (from REFACTORING.md Phase 8):
     over — the text becomes the user's own filter and the view is dropped. Opening the New Story
     composer, or clicking Cancel/Save Draft to close it, still clears the box entirely. The search
     bar shows a `×` clear button (aria-label "Clear filter") only while a query is active; clicking
-    it empties BOTH layers and restores the full list. **Typing is debounced (t-1cdb feedback):** on
-    the New tab (the busiest one), type a multi-word query at normal speed — every character appears
-    in the box immediately with no trailing lag, and the card list plus the "N of M matches" counter
-    settle once, shortly after you stop, rather than repainting per keystroke. The caret stays where
-    you put it, including when editing in the middle of an existing query. Type a query and, without
-    pausing, immediately click a phase tab or a card field — the click lands normally (no
-    mid-repaint glitch) and the filter is not lost. Type a query and hit ⌘R / reload while the list
+    it empties BOTH layers and restores the full list. **Typing repaints only the
+    results (t-1cdb feedback, t-f934):** on the New tab (the busiest one), type a multi-word query at
+    normal speed: every character appears in the box, and after each pause of 120 ms only the "N of M
+    matches" counter, the `×` and the results change. The field itself is never replaced, so caret and
+    selection stay where you put them, also when editing in the middle of a query. Cards that keep
+    matching do not flicker; the drag handles go with the first letter and return with an empty box.
+    Type a query and, without pausing, click a phase tab or **New Story**: the first click opens it,
+    and the typed filter is applied. Type a query and hit ⌘R / reload while the list
     is still settling — the query comes back after the reload.
 15. **Loop-row toggle survives ⌘J (t-2e35, t-9c3f) — UNTESTED, manual F5 only:** (1) spawn a
     loop and click its sidebar row → its terminal shows. (2) Press ⌘J to hide the panel, then click
@@ -2337,3 +2346,12 @@ and likewise cannot be verified headless.
 90. **Restart hint on the settings page (t-f934): UNTESTED in the F5 host (headless session).** The
     same change shows a warning banner above the Models table naming the aliases; it clears with a
     restart while the page stays open, and nothing shows while no Orchestrator terminal exists.
+91. **Typing in the board's search field loses no letter (t-f934): UNTESTED in the F5 host (headless
+    session).**
+    - On the busiest tab type a long query at normal speed, once with the cards folded and once with
+      story sections open: every letter arrives and the field does not lag.
+    - Type an accent as a dead key and wait half a second before the letter: one accented letter.
+    - ⌘F followed at once by typing: the first letter is in the field, after the text already there.
+    - Right after the last key click a phase tab, then the same with **New Story**: the first click works.
+    - Let a loop write the board while you type: no letter is lost, and the held refresh arrives once the
+      field loses the focus.

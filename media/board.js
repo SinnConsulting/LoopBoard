@@ -149,12 +149,9 @@
   let pendingRender = false;
   let gateInFlight = false;
   let reorderDrag = null;
-  let searchOpen = true;
   let userQuery = saved.userQuery || '';
   let viewQuery = typeof saved.viewQuery === 'string' ? saved.viewQuery : null;
   function effectiveQuery() { return viewQuery === null ? userQuery : viewQuery; }
-  let searchNeedsFocus = false;
-  let searchCaret = null;
   let searchRepaintTimer = null;
   const SEARCH_REPAINT_DELAY_MS = 120;
   function cancelSearchRepaint() {
@@ -416,16 +413,17 @@
       || (t.goals || '').toLowerCase().includes(q)
       || (t.approach || '').toLowerCase().includes(q);
   }
+  function isFiltered() { return !!effectiveQuery().trim(); }
   function matchesQuery(t) { return taskMatches(t, effectiveQuery()); }
   function filterList(list) {
     return effectiveQuery().trim() ? list.filter(matchesQuery) : list;
   }
   function openSearch() {
     if (!board || board.todoMissing || composerOpen) return;
-    searchOpen = true;
-    searchNeedsFocus = true;
-    searchCaret = effectiveQuery().length;
-    render();
+    const input = document.getElementById('search-input');
+    if (!input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
   }
   function resetSearch() {
     userQuery = '';
@@ -433,8 +431,6 @@
   }
   function clearView() {
     viewQuery = null;
-    searchNeedsFocus = false;
-    searchCaret = null;
   }
 
   function phaseAttention(key) {
@@ -514,6 +510,7 @@
     const scrollPane = root.querySelector('.pane');
     const scrollTop = scrollPane ? scrollPane.scrollTop : 0;
     const activeField = captureActiveField();
+    const activeSearch = captureActiveSearch();
     const activeToastBtn = captureActiveToastBtn();
     cleanCloses = [];
     root.textContent = '';
@@ -524,21 +521,12 @@
     const paneEl = renderPane(scrollTop);
     root.append(renderTopbar(), paneEl, renderToasts());
     paneEl.scrollTop = scrollTop;
+    if (activeSearch) restoreActiveSearch(activeSearch);
     if (activeToastBtn) restoreActiveToastBtn(activeToastBtn);
     requestAnimationFrame(() => {
       root.querySelectorAll('textarea.field').forEach(autoGrow);
     });
-    if (searchOpen && searchNeedsFocus) {
-      searchNeedsFocus = false;
-      requestAnimationFrame(() => {
-        const si = document.getElementById('search-input');
-        if (!si) return;
-        si.focus();
-        if (searchCaret != null) { try { si.setSelectionRange(searchCaret, searchCaret); } catch (e) {  } }
-      });
-    } else if (activeField) {
-      requestAnimationFrame(() => restoreActiveField(activeField));
-    }
+    if (activeField) requestAnimationFrame(() => restoreActiveField(activeField));
     if (composerOpen && composerNeedsFocus) {
       composerNeedsFocus = false;
       const caret = composerCaret;
@@ -571,6 +559,18 @@
     if (!el) return;
     el.focus();
     if (a.start != null) { try { el.setSelectionRange(a.start, a.end); } catch (e) {  } }
+  }
+
+  function captureActiveSearch() {
+    const el = document.activeElement;
+    if (!el || el.id !== 'search-input' || !document.hasFocus()) return null;
+    return { start: el.selectionStart, end: el.selectionEnd, direction: el.selectionDirection };
+  }
+  function restoreActiveSearch(a) {
+    const input = document.getElementById('search-input');
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(a.start, a.end, a.direction);
   }
 
   function captureActiveToastBtn() {
@@ -622,32 +622,92 @@
     input.addEventListener('input', (e) => {
       userQuery = e.target.value;
       viewQuery = null;
-      searchCaret = e.target.selectionStart;
-      searchNeedsFocus = true;
       cancelSearchRepaint();
       searchRepaintTimer = setTimeout(() => {
         searchRepaintTimer = null;
         saveState();
-        render();
+        repaintSearch(input);
       }, SEARCH_REPAINT_DELAY_MS);
     });
     input.addEventListener('blur', () => {
       if (searchRepaintTimer === null) return;
       cancelSearchRepaint();
-      searchNeedsFocus = false;
       saveState();
-      render();
+      repaintSearch(input);
     });
-    const count = effectiveQuery().trim()
-      ? h('span', { class: 'search-count muted-11' }, shownCount + ' of ' + totalCount + ' match' + (shownCount === 1 ? '' : 'es'))
-      : h('span', { class: 'search-count muted-11' }, 'Searching this tab');
-    const clear = effectiveQuery().trim()
-      ? h('button', {
-          class: 'icon-btn search-clear', type: 'button', 'aria-label': 'Clear filter', title: 'Clear filter',
-          onclick: () => { resetSearch(); saveState(); render(); },
-        }, h('span', { class: 'codicon codicon-close' }))
-      : null;
-    return h('div', { class: 'search-bar' }, input, count, clear);
+    const bar = h('div', { class: 'search-bar' }, input, h('span', { class: 'search-count muted-11' }));
+    updateSearchStatus(bar, shownCount, totalCount);
+    return bar;
+  }
+  function updateSearchStatus(bar, shownCount, totalCount) {
+    const filtered = isFiltered();
+    bar.querySelector('.search-count').textContent = filtered
+      ? shownCount + ' of ' + totalCount + ' match' + (shownCount === 1 ? '' : 'es')
+      : 'Searching this tab';
+    const clear = bar.querySelector('.search-clear');
+    if (clear && !filtered) clear.remove();
+    if (!clear && filtered) {
+      bar.append(h('button', {
+        class: 'icon-btn search-clear', type: 'button', 'aria-label': 'Clear filter', title: 'Clear filter',
+        onclick: () => { resetSearch(); saveState(); render(); },
+      }, h('span', { class: 'codicon codicon-close' })));
+    }
+  }
+
+  function renderResults(list, full) {
+    const results = h('div', { class: 'results', 'data-filtered': String(isFiltered()) });
+    if (phase === 'done') {
+      results.append(renderDone(list));
+      return results;
+    }
+    const cards = h('div', { class: 'cards' }, list.map(renderListed));
+    if (reorderableTab(phase)) wireReorderDrop(cards);
+    results.append(cards);
+    updateEmptyNote(results, list, full);
+    return results;
+  }
+  function renderListed(t) { return t.isDraft ? renderDraft(t) : renderCard(t); }
+  function updateEmptyNote(results, list, full) {
+    const cards = results.querySelector('.cards');
+    if (cards.previousElementSibling) cards.previousElementSibling.remove();
+    if (list.length) return;
+    results.insertBefore(h('div', { class: 'muted-11' },
+      full.length ? 'No matches in this tab for “' + effectiveQuery().trim() + '”.' : 'Nothing here.'), cards);
+  }
+
+  function repaintSearch(input) {
+    const full = board.phases[phase] || [];
+    const list = filterList(full);
+    updateSearchStatus(input.parentNode, list.length, full.length);
+    const results = document.querySelector('.results');
+    let built;
+    if (phase === 'done' || results.dataset.filtered !== String(isFiltered())) {
+      built = [renderResults(list, full)];
+      results.replaceWith(built[0]);
+    } else {
+      built = syncCards(results.querySelector('.cards'), list);
+      updateEmptyNote(results, list, full);
+    }
+    for (const el of built) el.querySelectorAll('textarea.field').forEach(autoGrow);
+    repaintToasts();
+  }
+  function syncCards(cards, list) {
+    const wanted = new Set(list.map((t) => t.id));
+    for (const card of Array.from(cards.children)) if (!wanted.has(card.dataset.task)) card.remove();
+    const built = [];
+    let at = cards.firstElementChild;
+    for (const t of list) {
+      if (at && at.dataset.task === t.id) { at = at.nextElementSibling; continue; }
+      const card = renderListed(t);
+      cards.insertBefore(card, at);
+      built.push(card);
+    }
+    return built;
+  }
+  function repaintToasts() {
+    const old = document.querySelector('.toasts');
+    const drawn = Array.from(old.children).map((el) => el.dataset.id).join();
+    if (drawn !== toasts.map((t) => t.id).join()) old.replaceWith(renderToasts());
   }
 
   function renderTopbar() {
@@ -718,17 +778,7 @@
       inner.append(h('div', { class: 'pane-explainer' }, meta.explainer));
       const full = board.phases[phase] || [];
       const list = filterList(full);
-      if (searchOpen) inner.append(renderSearchBar(list.length, full.length));
-      if (phase === 'done') {
-        inner.append(renderDone(list));
-      } else {
-        const cards = h('div', { class: 'cards' });
-        if (full.length === 0) inner.append(h('div', { class: 'muted-11' }, 'Nothing here.'));
-        else if (list.length === 0) inner.append(h('div', { class: 'muted-11' }, 'No matches in this tab for “' + effectiveQuery().trim() + '”.'));
-        for (const t of list) cards.append(t.isDraft ? renderDraft(t) : renderCard(t));
-        if (reorderableTab(phase)) wireReorderDrop(cards);
-        inner.append(cards);
-      }
+      inner.append(renderSearchBar(list.length, full.length), renderResults(list, full));
     }
     pane.append(inner);
     return pane;
@@ -2427,8 +2477,6 @@
       overviewSelected = false;
       if (search != null) {
         viewQuery = search;
-        searchNeedsFocus = false;
-        searchCaret = null;
       } else if (taskId) {
         resetSearch();
       } else {
