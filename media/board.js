@@ -1810,6 +1810,13 @@
     return h('span', { class: 'chip', 'data-qchip': '1' }, s.label);
   }
 
+  function dependencyState(dep, phases, colors) {
+    if (dep.phase === 'done') return { label: 'Done', color: null, icon: 'check', unmet: false };
+    const meta = phases.find((p) => p.key === dep.phase);
+    if (!meta) return { label: 'not found', color: null, icon: 'warning', unmet: true };
+    return { label: dep.draft ? 'Draft' : meta.label, color: colors[meta.key], icon: null, unmet: true };
+  }
+
   function renderChips(t) {
     const chips = h('div', { class: 'chips' });
     chips.append(idChip(t.id));
@@ -1824,19 +1831,18 @@
     }
     for (const link of t.links || []) chips.append(linkAnchor(link));
     for (const dep of t.dependsOn || []) {
+      const state = dependencyState(dep, PHASE_META, TAG_PHASE_COLOR);
+      const tip = 'Filter to ' + dep.id + ' (' + state.label + ')';
       chips.append(h('button', {
-        class: 'chip dep' + (dep.met ? '' : ' unmet'), type: 'button',
-        title: 'Filter to ' + dep.id, 'aria-label': 'Filter to ' + dep.id,
+        class: 'chip dep' + (state.unmet ? ' unmet' : ''), type: 'button', title: tip, 'aria-label': tip,
         onclick: () => {
-          if (dep.met) { revealTask(dep.id, 'done', false, 'task:' + dep.id); return; }
-          let foundPhase = null;
-          for (const key in (board.phases || {})) {
-            if ((board.phases[key] || []).some((c) => c.id === dep.id)) { foundPhase = key; break; }
-          }
-          if (!foundPhase) { pushToast('warning', dep.id + ' not found'); return; }
-          revealTask(dep.id, foundPhase, false, 'task:' + dep.id);
+          if (!dep.phase) { pushToast('warning', dep.id + ' not found'); return; }
+          revealTask(dep.id, dep.phase, false, 'task:' + dep.id);
         },
-      }, 'depends on ' + dep.id + ' ', h('span', { class: 'codicon codicon-' + (dep.met ? 'check' : 'warning') })));
+      }, 'depends on ' + dep.id + ' ',
+      state.icon ? h('span', { class: 'codicon codicon-' + state.icon }) : null,
+      state.color ? h('span', { class: 'tag-status', style: { background: state.color } }, state.label) : null,
+      state.icon === 'warning' ? ' ' + state.label : null));
     }
     const tags = tagNodes(t, true);
     if (tags) chips.append(tags);

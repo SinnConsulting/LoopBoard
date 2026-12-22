@@ -235,6 +235,12 @@ questions, an HTML-comment template) and `index-unknown.md`:
   ANDs with free text, `is:draft` and `task:<id>`; `media/template-loop.md` carries the `- tags:`
   line and Rule 14's tag sentence within its line budget and names the append-only `.loopboard/tags.md` write.
 
+### Dependency chip state: `test/board-dependency-chip.test.js` (t-f934)
+- The payload tells a DRAFT, New, Backlog, In Progress, Feedback, Review, Done and unknown
+  dependency apart; `met` is true only for an id in `DONE.md`, also one older than the 50 shown.
+- The mapping from state to label, color, icon and border (vm-extracted from `media/board.js` with
+  its real `PHASE_META` and `TAG_PHASE_COLOR`), the tooltip and the click target of every state.
+
 ### Loop-action schedule — `test/schedule.test.js` (t-77d1)
 - `LOOP_ACTIONS` is exactly `start`/`restart`/`stop`, and `isLoopAction` rejects every other
   payload value (the webview's `action` is never trusted).
@@ -484,7 +490,8 @@ New v2 checklist (from REFACTORING.md Phase 8):
     filtering the tab down to just that one card (no more jump-and-scroll). This still works for
     a Done dependency accepted long enough ago to fall outside the newest-50 entries shown on the
     Done tab. A dependency id that exists nowhere on the board still shows the unchanged
-    "<id> not found" warning toast. The chip's tooltip/aria-label reads "Filter to <id>".
+    "<id> not found" warning toast. The chip's tooltip/aria-label reads "Filter to <id> (<state>)"
+    (t-f934), the state being `Draft`, the phase's tab label, `Done` or `not found`.
 19. **Composer attachment size cap (t-5f50):** with a small `loopBoard.maxAttachmentSizeMB` set
     (e.g. 1), drop/paste a file over the cap into the New Story composer → it is rejected
     immediately with an "Attachment is too large (max 1MB)." toast, is NOT added to the pending
@@ -2293,3 +2300,11 @@ and likewise cannot be verified headless.
     - Without `.loopboard/`: only the initialize hint, no add row, nothing created.
     - A hand edit of `LOOP.json` repaints the open page, held while a field has focus.
     - A second window on another folder shows that folder's file, or the add row alone.
+87. **Dependency chip shows the state of its target (t-f934): UNTESTED in the F5 host (headless
+    session).** In a light and in a dark theme, on cards whose dependencies are a DRAFT, New,
+    Backlog, In Progress, Feedback, Review, Done and an id that exists nowhere:
+    - The pill after the id reads `Draft` or the phase's tab label in the tag overview's color for
+      that phase (a Draft in New's), is readable on the chip and does not make the row taller.
+    - Done shows the check icon and no yellow border; the unknown id shows the warning icon and
+      `not found`; every case but Done has the yellow border.
+    - Moving a dependency to another phase repaints the chip and flashes the depending card.
