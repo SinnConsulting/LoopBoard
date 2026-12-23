@@ -46,8 +46,8 @@ module.exports = {
     await rec.hold(1500);
     await rec.click(ui.clearSearch(ctx), { ms: 420 });
 
-    await rec.caption('3', 'Click a tag to see how far the topic is');
-    await rec.click(ui.card(ctx, 't-4f2a').locator('.tagchip-name'), { ms: 500 });
+    await rec.caption('3', '<b>Tags</b> shows how far each topic is');
+    await rec.click(ui.tagsButton(ctx), { ms: 500 });
     await rec.hold(400);
     await rec.light(board.locator('.tag-progress'), 1700);
     await rec.click(board.locator('.tag-pick:has-text("ci")'), { ms: 500 });

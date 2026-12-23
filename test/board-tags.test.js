@@ -118,9 +118,8 @@ test('the overview is closable, takes the place of the columns and is persisted 
   assert.match(code(extractFunction('mainKind')), /if \(overviewTag !== null\) return 'tags';/);
 });
 
-test('the sidebar has ONE Tags entry, only while tags are in use, and no per-tag row', () => {
-  assert.match(sidebar, /const inUse = board\.tagsInUse \|\| \[\];\s*\n\s*if \(inUse\.length\) \{/);
+test('the sidebar has ONE Tags entry, only while a tag is defined or in use, and no per-tag row', () => {
+  assert.match(sidebar, /const tags = \(board\.tags \|\| \[\]\)\.length;\s*\n\s*if \(!tags\) return null;/);
   assert.equal(sidebar.split("type: 'reveal', tag: ''").length - 1, 1, 'one entry that opens the overview');
-  assert.doesNotMatch(code(sidebar), /board\.tags\b/, 'the sidebar never iterates the tag list');
-  assert.doesNotMatch(code(sidebar), /inUse\.(map|forEach)|for \(const \w+ of inUse\)/, 'no row per tag');
+  assert.equal(code(sidebar).split('board.tags').length - 1, 1, 'the sidebar reads the number of tags and never iterates the list');
 });

@@ -522,6 +522,22 @@
             "loopBoardApplies": "live",
             "markdownDescription": "Scroll long In Progress task titles and subagent labels in the sidebar back and forth so the whole text passes by. Off (default) holds them still and truncates them with `…` instead; hover a row for the full text. The OS-level reduced-motion setting is honoured either way."
           },
+          "loopBoard.storyPanel": {
+            "type": "string",
+            "scope": "application",
+            "enum": [
+              "right",
+              "bottom"
+            ],
+            "enumDescriptions": [
+              "The story opens on the right, above the columns (default).",
+              "The story opens at the bottom, above the columns, over the full width."
+            ],
+            "order": 40,
+            "default": "right",
+            "loopBoardApplies": "live",
+            "markdownDescription": "Where a story and the New Story form open on the board: on the `right` (default) or at the `bottom`, above the columns. The button at the top of an opened story switches it too. Drag the edge of the panel to resize it; each position keeps its own size. In a board narrower than 700 px, `right` covers the whole width."
+          },
           "loopBoard.debug": {
             "type": "string",
             "scope": "application",

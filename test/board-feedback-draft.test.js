@@ -64,9 +64,10 @@ test('the headline drops the DRAFT: prefix and attachment links, folds to one li
 test('a titled draft is edited through the one-line editor; the story text is read-only and posts no description patch', () => {
   const draft = block(board, 'function renderDraft(');
   assert.match(draft, /commitPatch\(t\.id, 'title'/);
-  assert.doesNotMatch(draft, /'description'/);
+  const described = draft.split('\n').filter((l) => l.includes("'description'")).map((l) => l.trim());
+  assert.deepEqual(described, ["descEl = desc ? renderReadOnlySection(t, 'description', 'Description', desc) : null;"], 'the only mention is the read-only box');
   assert.match(draft, /renderFeedback\(t\)/);
-  assert.match(draft, /mdToHtml\(desc\)/);
+  assert.match(block(board, 'function renderReadOnlySection('), /mdToHtml\(text\)/);
 });
 
 test('the composer Title: maxlength is one named constant of 96, no limit on the story text', () => {

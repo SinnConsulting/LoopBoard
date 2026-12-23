@@ -40,6 +40,7 @@ vm.runInContext([
   extractBlock('const PHASE_META = [', '[', ']'),
   extractBlock('const TAG_PHASE_COLOR = {', '{', '}'),
   extractBlock('function dependencyState(', '{', '}'),
+  extractBlock('function dependencyChips(', '{', '}'),
   extractBlock('function renderChips(', '{', '}'),
   'this.PHASE_META = PHASE_META; this.TAG_PHASE_COLOR = TAG_PHASE_COLOR;',
 ].join('\n'), ctx);

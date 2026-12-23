@@ -8,7 +8,7 @@ const ui = require('../lib/ui');
 const template = (f) => fs.readFileSync(path.join(ROOT, 'media', f), 'utf8');
 
 module.exports = {
-  viewport: { width: 1000, height: 640 },
+  viewport: { width: 1000, height: 700 },
   workspace: () => ({ files: {} }),
   layout: { sidebar: false, panel: false, feature: 'Getting started' },
   async run(rec, ctx) {

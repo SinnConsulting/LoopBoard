@@ -54,7 +54,7 @@ test("renderReview renders Delivered through renderReadOnlySection as 'delivered
   assert.doesNotMatch(body, /mdToHtml/, 'Delivered is no longer rendered open by renderReview itself');
 });
 
-test('renderCard renders the four story sections read-only, each only when it has text (t-24da)', () => {
+test('renderCard renders the four story sections read-only, and names one without text (t-24da)', () => {
   const body = fnBody('renderCard');
   assert.match(body, /for \(const \[name, label\] of STORY_SECTIONS\) \{\n\s+if \(\(t\[name\] \|\| ''\)\.trim\(\)\) body\.append\(renderReadOnlySection\(t, name, label, t\[name\]\)\);/);
   const ro = fnBody('renderReadOnlySection');
@@ -81,7 +81,7 @@ test('a board refresh is held while text inside the board is selected, and flush
   assert.equal(run({ isCollapsed: false, anchorNode: {} }, inside), false, 'a selection outside #root holds nothing');
   assert.equal(run({ isCollapsed: false, anchorNode: inside }, inside), true, 'a selection inside the board holds');
   assert.equal(run(null, inside), false);
-  assert.ok(code.includes('function holdsRefresh() { return isEditing() || hasBoardSelection(); }'));
+  assert.ok(code.includes('function holdsRefresh() { return isEditing() || hasBoardSelection() || panelDrag !== null; }'));
   assert.match(fnBody('scheduleRender'), /if \(holdsRefresh\(\)\) \{ pendingRender = true; return; \}/);
   assert.ok(code.includes('if (holdsRefresh() && !forceNextBoard) {\n        pendingBoard = incoming;'), 'the board message is held');
   assert.match(fnBody('flushDeferred'), /if \(holdsRefresh\(\)\) return;/);
@@ -98,8 +98,8 @@ test('renderDone renders its sections through renderReadOnlySection; doneDetailB
   for (const [name, label] of [['delivered', 'Delivered'], ['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals'], ['approach', 'Approach']]) {
     assert.ok(body.includes("['" + name + "', '" + label + "', t." + name + ']'), 'Done row carries ' + name);
   }
-  const order = ['delivered', 'goals', 'problem', 'description', 'approach'].map((n) => body.indexOf("['" + n + "',"));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'Delivered → Goals → Problem → Description → Approach');
+  const order = ['delivered', 'problem', 'description', 'goals', 'approach'].map((n) => body.indexOf("['" + n + "',"));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'Delivered → Problem → Description → Goals → Approach');
   assert.ok(!src.includes('doneDetailBlock'), 'doneDetailBlock is neither defined nor called');
   assert.doesNotMatch(body, /textarea|commitPatch|sendPatch/, 'an archived story is read-only');
 });

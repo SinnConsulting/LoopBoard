@@ -41,35 +41,51 @@
     stop: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="8" height="8" rx="1"/></svg>',
   };
 
-  const PHASES = ['new', 'backlog', 'inprogress', 'feedback', 'review'];
-  const WAITS_SHOWN = 6;
-  const WAIT_ICON = { questions: 'comment-discussion', review: 'eye', promote: 'check-all' };
-  function waitingStories() {
-    const all = PHASES.flatMap((key) => board.phases[key] || []);
-    return Object.keys(WAIT_ICON).flatMap((why) => all.filter((t) => t.waitsFor === why));
+  const PHASES = ['new', 'backlog', 'inprogress', 'feedback', 'review', 'done'];
+  function renderAllSet() {
+    return h('div', { class: 'sb-attn-header' }, h('div', { class: 'sb-attn-title clear' }, 'You are all set', h('span', { class: 'codicon codicon-pass' })));
   }
-  function waitsLabel(t) {
-    if (t.waitsFor === 'review') return 'Read and approve';
-    if (t.waitsFor === 'promote') return 'Promote?';
-    const open = t.questions.filter((q) => !q.answered).length;
-    return open + (open === 1 ? ' question' : ' questions');
-  }
-  function renderWaits() {
-    const stories = waitingStories();
-    if (!stories.length) {
-      return h('div', { class: 'sb-attn-header' }, h('div', { class: 'sb-attn-title clear' }, 'You are all set', h('span', { class: 'codicon codicon-pass' })));
+
+  const PHASE_LABEL = { new: 'New', backlog: 'Backlog', inprogress: 'In Progress', feedback: 'Feedback', review: 'Review', done: 'Done' };
+  const WAIT_WORD = { promote: 'ready', questions: 'to answer', review: 'to read' };
+  function renderPhases() {
+    const section = h('div', { class: 'sb-section' },
+      h('button', { class: 'sb-label sb-board', type: 'button', title: 'Show the whole board', onclick: () => vscode.postMessage({ type: 'reveal', columns: 'all' }) },
+        'Board', h('span', { class: 'codicon codicon-chevron-right' })));
+    for (const key of PHASES) {
+      const stories = board.phases[key] || [];
+      const total = key === 'done' ? board.doneTotal : stories.length;
+      const waiting = stories.filter((t) => t.waitsFor).length;
+      const words = Object.keys(WAIT_WORD)
+        .map((why) => [stories.filter((t) => t.waitsFor === why).length, WAIT_WORD[why]])
+        .filter(([n]) => n)
+        .map(([n, word]) => n + ' ' + word).join(' · ');
+      section.append(h('button', {
+        class: 'sb-row click phase-row' + (total ? '' : ' empty'), type: 'button',
+        title: 'Show only ' + PHASE_LABEL[key],
+        'aria-label': PHASE_LABEL[key] + ': ' + (words ? words + ', ' : '') + total + (total === 1 ? ' story' : ' stories'),
+        onclick: () => vscode.postMessage({ type: 'reveal', columns: key }),
+      },
+        h('span', { class: 'phase-name' }, PHASE_LABEL[key]),
+        words ? h('span', { class: 'phase-waits' }, words) : null,
+        words ? h('span', { class: 'phase-waits short' }, waiting + ' /') : null,
+        h('span', { class: 'count' }, String(total)),
+        h('span', { class: 'codicon codicon-chevron-right' })));
     }
-    const section = h('div', { class: 'sb-section attn-list' },
-      h('div', { class: 'sb-label sb-waits' }, 'Waits on you', h('span', { class: 'count' }, String(stories.length))));
-    for (const t of stories.slice(0, WAITS_SHOWN)) {
-      const title = t.title.replace(/^DRAFT:\s*/, '').replace(/\s*\[[^\]]*\]\(\.loopboard\/cache\/[^)\s]+\)/g, '');
-      section.append(h('button', { class: 'attn-row', type: 'button', title: title + '\nClick to open on the board', onclick: () => vscode.postMessage({ type: 'reveal', taskId: t.id, phase: t.phase }) },
-        h('span', { class: 'ico codicon codicon-' + WAIT_ICON[t.waitsFor] }),
-        h('span', { class: 'txt' }, h('span', { class: 'attn-title' }, title), h('span', { class: 'attn-why' }, waitsLabel(t)))));
-    }
-    const more = stories.length - WAITS_SHOWN;
-    if (more > 0) section.append(h('button', { class: 'attn-row more', type: 'button', onclick: () => vscode.postMessage({ type: 'reveal', waiting: true }) }, more + ' more'));
     return section;
+  }
+  function renderTags() {
+    const tags = (board.tags || []).length;
+    if (!tags) return null;
+    return h('div', { class: 'sb-section' },
+      h('div', { class: 'sb-label' }, 'Tags'),
+      h('button', {
+        class: 'sb-row click phase-row tags-row', type: 'button', title: 'Open the tag overview',
+        'aria-label': 'Tag overview: ' + tags, onclick: () => vscode.postMessage({ type: 'reveal', tag: '' }),
+      },
+        h('span', { class: 'phase-name' }, 'Tag overview'),
+        h('span', { class: 'count' }, String(tags)),
+        h('span', { class: 'codicon codicon-chevron-right' })));
   }
 
   const PRESET_MINUTES = [15, 30, 60, 120, 240];
@@ -219,7 +235,10 @@
         h('button', { class: 'btn-primary', type: 'button', onclick: () => vscode.postMessage({ type: 'createFiles' }) },
           'Create TODO.md & DONE.md')));
     } else {
-      sb.append(renderWaits());
+      if (!board.badge.count) sb.append(renderAllSet());
+      sb.append(renderPhases());
+      const tags = renderTags();
+      if (tags) sb.append(tags);
 
       const loops = h('div', { class: 'sb-section' });
       loops.append(h('div', { class: 'sb-label' }, 'Loops'));
@@ -343,17 +362,6 @@
         }
       }
       if (anyAgents) sb.append(agentsSection);
-
-      const inUse = board.tagsInUse || [];
-      if (inUse.length) {
-        const tags = h('div', { class: 'sb-section' });
-        tags.append(h('div', { class: 'sb-label' }, 'Tags'));
-        tags.append(h('button', {
-          class: 'sb-row click', type: 'button', title: 'Open the tag overview',
-          onclick: () => vscode.postMessage({ type: 'reveal', tag: '' }),
-        }, h('span', { class: 'label' }, 'Tag overview'), h('span', { class: 'count' }, inUse.length + (inUse.length === 1 ? ' tag' : ' tags'))));
-        sb.append(tags);
-      }
     }
 
     sb.append(h('div', { class: 'spacer' }));

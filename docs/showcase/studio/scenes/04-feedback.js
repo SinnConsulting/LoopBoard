@@ -30,6 +30,7 @@ module.exports = {
 
     await rec.caption('2', 'Answer it, or take a suggestion with one click');
     await rec.hold(800);
+    await rec.click(ui.questionsHead(ctx, ID), { ms: 400 });
     await rec.click(ui.suggestion(ctx, ID), { ms: 600 });
     await rec.hold(1300);
 

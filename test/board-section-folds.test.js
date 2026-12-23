@@ -15,28 +15,28 @@ function fnBody(name) {
   return code.slice(start, end);
 }
 
-test('story sections with no override start open, only Approach starts folded', () => {
-  assert.ok(code.includes("const STORY_SECTIONS = [['goals', 'Goals'], ['problem', 'Problem'], ['description', 'Description'], ['approach', 'Approach']];"),
+test('story sections with no override start folded', () => {
+  assert.ok(code.includes("const STORY_SECTIONS = [['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals'], ['approach', 'Approach']];"),
     'STORY_SECTIONS lists the four sections in order');
   assert.ok(fnBody('renderReadOnlySection').includes('isSectionCollapsed(t.id, name)'), 'story sections read their fold via isSectionCollapsed');
   const body = fnBody('isSectionCollapsed');
-  assert.ok(/\n\s*return name === 'approach';\s*$/.test(body), 'a section with no override is open, except Approach');
+  assert.ok(/\n\s*return true;\s*$/.test(body), 'a section with no override is folded');
   assert.match(body, /const over = sections\[id\];/, 'folds are kept per story, not per phase');
 });
 
-test('the Open questions panel folds through the same rule and starts open', () => {
+test('the Open questions panel folds through the same rule', () => {
   assert.ok(code.includes("isSectionCollapsed(t.id, 'questions')"), 'the questions panel reads its fold via isSectionCollapsed');
   const body = fnBody('isSectionCollapsed');
-  assert.ok(!/questions|STORY_SECTION_NAMES|\? true :/.test(body), 'no per-name fallback in isSectionCollapsed');
+  assert.ok(!/questions|STORY_SECTION_NAMES|\? true :/.test(body), 'no other per-name fallback in isSectionCollapsed');
   const q = code.slice(code.indexOf('function renderQuestions('));
   assert.ok(q.includes('panel.append(head);\n    if (!qFolded) panel.append(list);'), 'folded panel keeps its head, drops its rows');
   assert.ok(/h\('span', \{ class: 'qa-title' \}, 'Open questions'\), countEl, pendingEl\)/.test(q), 'head shows the count and the re-groom badge');
 });
 
-test('a section fold is one override of one story, written by its own chevron only', () => {
+test('a section fold is one override of one story, written by its own head only', () => {
   const body = fnBody('toggleSection');
   assert.match(body, /sections\[id\]\[name\] = !isSectionCollapsed\(id, name\);/);
   assert.ok(!/delete /.test(body));
-  assert.equal(code.split('toggleSection(').length - 1, 2, 'the definition and the chevron');
+  assert.equal(code.split('toggleSection(').length - 1, 3, 'the definition, the chevron and the Models head');
   assert.doesNotMatch(code, /Collapse all|Expand all|setPhaseCollapsed/);
 });

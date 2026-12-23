@@ -11,7 +11,7 @@ const question = (text, answer = '', suggestions = []) => ({ text, answer, sugge
 const TYPE = 'application/x-loopboard-task';
 const drag = (over) => ({ dataTransfer: { types: [TYPE], files: [], setData() {}, setDragImage() {} }, clientY: 0, ...over });
 const headings = (page) => page.all('.col').map((c) => [c.querySelector('.col-name').textContent, c.querySelector('.phase-count').textContent]);
-const sectionsOf = (page) => page.story.querySelectorAll('.desc-head, .qa-head').map((head) => {
+const sectionsOf = (page) => page.story.querySelectorAll('.desc-head, .qa-head').filter((head) => head.querySelector('.collapse-toggle')).map((head) => {
   const title = head.querySelector('.section-title') || head.querySelector('.qa-title');
   return [title.textContent, head.querySelector('.collapse-toggle').getAttribute('aria-expanded') === 'true'];
 });
@@ -45,12 +45,12 @@ test('six columns in phase order, each with its count and explainer, Done folded
   assert.ok(again.card('t-z'));
 });
 
-test('a small card shows title, id, tags and one status line; the edge follows waitsFor; only Promote? carries a button', () => {
+test('a small card shows title, id, dependencies, tags and one status line; the edge follows waitsFor; only Promote? carries a button', () => {
   const page = openBoard(TASKS(), DONE(), { folds: { done: false } });
   assert.equal(page.card('t-c').querySelector('.card-name').textContent, 'Gamma idea');
   assert.equal(page.card('t-e').querySelector('.card-id').textContent, 't-e');
   assert.equal(page.card('t-e').querySelector('.tagchip').dataset.tag, 'api');
-  const lines = { 't-a': 'Promote?', 't-b': '2 questions', 't-c': 'Will be planned', 't-d': 'Waits for t-a', 't-e': 'In line', 't-f': 'Working', 't-g': 'Answers get folded in', 't-h': 'Read and approve', 't-z': '2026-12-01' };
+  const lines = { 't-a': 'Promote?', 't-b': '2 questions', 't-c': 'Will be planned', 't-d': 'Waits for another story', 't-e': 'In line', 't-f': 'Working', 't-g': 'Answers get folded in', 't-h': 'Read and approve', 't-z': '2026-12-01' };
   for (const [id, text] of Object.entries(lines)) assert.equal(status(page, id), text, id);
   assert.deepEqual(page.all('.card').filter((c) => c.classes.includes('waits')).map((c) => c.dataset.card), ['t-a', 't-b', 't-h']);
   assert.deepEqual(page.all('.card').filter((c) => c.querySelector('.approve-btn')).map((c) => c.dataset.card), ['t-a']);
@@ -83,8 +83,8 @@ test('a card opens the story in the panel through a real button; Close puts the 
   assertSame(page.doc.activeElement, page.card('t-h').querySelector('.card-open'));
 });
 
-test('the sections stand in the agreed order, all open except Approach, for a review, a done and a question story', () => {
-  const wanted = [['Delivered', true], ['Goals', true], ['Problem', true], ['Description', true], ['Approach', false]];
+test('the sections stand in the agreed order, all folded, for a review, a done and a question story', () => {
+  const wanted = [['Delivered', false], ['Problem', false], ['Description', false], ['Goals', false], ['Approach', false]];
   const page = openBoard(TASKS(), DONE(), { folds: { done: false } });
   page.open('t-h');
   assert.deepEqual(sectionsOf(page), wanted);
@@ -92,17 +92,36 @@ test('the sections stand in the agreed order, all open except Approach, for a re
   assert.deepEqual(sectionsOf(page), wanted);
   assert.equal(page.story.querySelectorAll('textarea, input, select').length, 0, 'the archive is read-only');
   page.story.querySelectorAll('.collapse-toggle')[1].dispatch('click');
-  assert.deepEqual(sectionsOf(page)[1], ['Goals', false], 'every section keeps its chevron');
+  assert.deepEqual(sectionsOf(page)[1], ['Problem', true], 'every section keeps its chevron');
   page.open('t-h');
   assert.deepEqual(sectionsOf(page), wanted, 'a fold belongs to one story');
   const asked = openBoard([entry('t-1', 'One', 'feedback', { questions: [question('Q?')], goals: 'G', problem: 'P', description: 'D [a.png](.loopboard/cache/t-1/a.png)', approach: 'A' })]);
   asked.open('t-1');
-  assert.deepEqual(sectionsOf(asked), [['Open questions', true], ['Goals', true], ['Problem', true], ['Description', true], ['Approach', false]]);
+  assert.deepEqual(sectionsOf(asked), [['Open questions', false], ['Problem', false], ['Description', false], ['Goals', false], ['Approach', false], ['Attachments', false]]);
   const body = asked.story.querySelector('.story-body').children.map((c) => c.className || c.textContent.slice(0, 11));
-  assert.deepEqual(body.slice(-3), ['Attachments', 'feedback-wrap', 'model-picks'], 'attachments, feedback, then the model button');
+  assert.deepEqual(body.slice(2), ['model-picks', 'qa-panel', 'feedback-wrap', 'desc-wrap', 'desc-wrap', 'desc-wrap', 'desc-wrap', 'attachments-wrap'], 'what you act on first, then what you read');
+  assert.match(css, /\.story-body > \.feedback-wrap \+ \* \{ margin-top: 26px; \}/, 'a gap between the two');
+  assert.match(css, /\.desc-head > \.collapse-toggle::before[^{]*\{ content: ''; position: absolute; inset: 0;/, 'the whole head folds');
 });
 
-test('the six picks sit behind one Model button and commit from there', () => {
+test('a story groomed without some sections keeps the outline and says which are not written; Done and drafts do not', () => {
+  const page = openBoard([entry('t-1', 'One', 'new', { description: 'D' }), entry('t-2', 'DRAFT: Two', 'new', { isDraft: true })], [entry('t-3', '[x] Three', 'done', { description: 'D' })], { folds: { done: false } });
+  page.open('t-1');
+  const outline = () => page.story.querySelectorAll('.desc-wrap').map((w) => w.querySelector('.section-title').textContent + (w.classes.includes('missing') ? ': ' + w.querySelector('.desc-preview').textContent : ''));
+  assert.deepEqual(outline(), ['Problem: Not written yet', 'Description', 'Goals: Not written yet', 'Approach: Not written yet']);
+  page.open('t-2');
+  assert.deepEqual(outline(), []);
+  page.open('t-3');
+  assert.deepEqual(outline(), ['Description']);
+});
+
+test('the Models head names all three picks, also on hold and without a review', () => {
+  const page = openBoard([entry('t-1', 'One', 'new', { groomer: 'none', model: 'fable', effort: 'high', reviewer: 'none' })]);
+  page.open('t-1');
+  assert.equal(page.story.querySelector('.model-picks-btn .desc-preview').textContent, 'Groom on hold · Work fable high · Review none');
+});
+
+test('the six picks sit behind one Models head and commit from there', () => {
   const page = openBoard(TASKS(), DONE());
   for (const id of ['t-c', 't-h']) {
     page.open(id);
@@ -153,6 +172,7 @@ test('another story starts at the top; a refresh keeps the place of every column
 test('a refresh waits while a field has the focus, then lands with the panel on the same story', () => {
   const page = openBoard(TASKS(), DONE());
   page.open('t-b');
+  page.openQuestions();
   const answer = page.story.querySelector('textarea');
   answer.focus();
   const moved = TASKS();
@@ -280,7 +300,13 @@ test('New Story opens the composer in the panel; it closes on applied, keeps tex
   const page = openBoard(TASKS(), DONE(), { waitingOnly: true, folds: { new: true } });
   page.button('New Story').dispatch('click');
   assert.equal(page.all('.drawer .composer').length, 1);
+  assert.equal(page.all('.composer select').length, 0, 'the picks sit behind the same Models head as on a story');
+  page.all('.composer .model-picks-btn')[0].dispatch('click');
   assert.equal(page.all('.composer select').length, 6);
+  const work = page.all('.composer select').find((s) => s.getAttribute('aria-label') === 'Work effort');
+  work.value = 'xhigh';
+  work.dispatch('change');
+  assert.match(page.all('.composer .desc-preview')[0].textContent, /Work opus xhigh/);
   const area = () => page.all('textarea.composer-area')[0];
   area().value = 'A better search';
   area().dispatch('input');
@@ -308,6 +334,7 @@ test('typed text survives another story, a refresh and coming back: title, answe
   const field = (sel) => page.story.querySelector(sel);
   const type = (sel, text) => { field(sel).value = text; field(sel).dispatch('input'); };
   page.open('t-b');
+  page.openQuestions();
   field('.card-title').dispatch('click');
   type('.card-title-input', 'Beta two');
   type('textarea[data-field="answer"]', 'Because');
@@ -369,6 +396,23 @@ test('a dependency, a reveal and a tag row open the story whatever search or swi
   assert.equal(page.all('.col').length, 6);
 });
 
+test('the Tags button on the board opens the overview and leads back; a defined tag without a story is in the picker', () => {
+  const page = openBoard(TASKS(), DONE());
+  page.send({ type: 'board', board: payload(TASKS(), DONE(), [{ name: 'later', color: null }]) });
+  const button = () => page.all('.tags-toggle')[0];
+  button().dispatch('click');
+  assert.equal(page.saved.overviewTag, 'api', 'a tag in use comes first');
+  assert.equal(button().getAttribute('aria-pressed'), 'true');
+  const picks = page.all('.tag-pick');
+  assert.deepEqual(picks.map((b) => b.textContent), ['api1/2', 'later0/0']);
+  picks[1].dispatch('click');
+  assert.match(page.all('.tag-ov')[0].textContent, /No task carries “later” right now/);
+  button().dispatch('click');
+  assert.equal(page.all('.col').length, 6);
+  const none = openBoard([entry('t-1', 'One', 'new')]);
+  assert.equal(none.all('.tags-toggle').length, 0);
+});
+
 test('typing a search leaves the tag overview for the columns without replacing the field', () => {
   const page = openBoard(TASKS(), DONE(), { overviewTag: 'api' });
   assert.equal(page.all('.tag-ov').length, 1);
@@ -417,6 +461,7 @@ test('a sidebar click on a story that only the held refresh knows opens it, keep
 test('the same click while an answer is being typed keeps the answer, and a story nobody knows still warns', () => {
   const page = openBoard(TASKS(), DONE());
   page.open('t-b');
+  page.openQuestions();
   const answer = page.story.querySelector('textarea');
   answer.focus();
   answer.value = 'Half an ans';
@@ -441,12 +486,10 @@ test('text selected on the board holds the refresh, and the click opens the stor
   assert.equal(page.story.dataset.task, 't-new');
 });
 
-test('reveals from the sidebar: N more turns the switch on, the questions mark searches, New Story opens the composer', () => {
+test('reveals from the sidebar: the questions mark searches, New Story opens the composer', () => {
   const page = openBoard(TASKS(), DONE(), { openId: 't-e', userQuery: 'x' });
-  page.send({ type: 'reveal', waiting: true });
-  assert.deepEqual([page.story, page.input.value, page.ids()], [null, '', ['t-a', 't-b', 't-h']]);
   page.send({ type: 'reveal', search: 'is:unanswered' });
-  assert.deepEqual([page.input.value, page.ids()], ['is:unanswered', ['t-b']]);
+  assert.deepEqual([page.story, page.input.value, page.ids()], [null, 'is:unanswered', ['t-b']]);
   page.send({ type: 'reveal', composer: true });
   assert.equal(page.all('.composer').length, 1);
 });
@@ -488,6 +531,7 @@ test('first steps show only while no phase holds a task and no search is typed; 
 test('a held answer updates the small card in place while the panel keeps the focus', () => {
   const page = openBoard(TASKS(), DONE());
   page.open('t-b');
+  page.openQuestions();
   const area = page.story.querySelector('textarea');
   area.focus();
   area.value = 'Because';
@@ -504,9 +548,11 @@ test('width is one CSS media query: a list with a full-width story below 700 px,
   assert.match(narrow, /\.cols \{ flex-flow: row wrap;/);
   assert.match(narrow, /\.col \{ flex: 0 0 100%;/, 'a phase with stories takes a line of its own');
   assert.match(narrow, /\.col\.bare, \.col\.folded:not\(\[data-phase="done"\]\) \{ flex: 0 0 auto; \}/, 'phases without a visible story share a line');
-  assert.match(narrow, /\.drawer \{ width: 100%;/);
+  assert.match(narrow, /\.stage\.right \.drawer \{ width: 100%; \}/, 'a story on the right covers the whole list');
   assert.match(css, /@media \(min-width: 700px\) \{[^@]*\.col\.folded \{[^}]*width: 38px;/);
-  assert.match(css, /\.drawer \{[^}]*width: 470px; max-width: 100%;/);
+  assert.match(css, /\.drawer \{[^}]*position: absolute;[^}]*width: min\(var\(--panel-size, 470px\), calc\(100% - 48px\)\);/, 'the panel lies above the columns and never hides its own edge');
+  assert.match(css, /\.stage\.bottom \.drawer \{[^}]*height: min\(var\(--panel-size, 340px\), calc\(100% - 48px\)\);/);
+  assert.match(css, /\.stage\.bottom \.results[^}]*padding-bottom: calc\(var\(--panel-size, 0px\) \+ 8px\);/, 'the last card can be scrolled above a panel at the bottom');
   const board = fs.readFileSync(path.resolve(__dirname, '..', 'media', 'board.js'), 'utf8');
   assert.doesNotMatch(board, /innerWidth|matchMedia|ResizeObserver|'resize'/);
 });

@@ -18,6 +18,7 @@ module.exports = {
     await rec.hold(1000);
     await rec.click(ui.openStory(ctx, ID));
     await rec.caption('2', 'Read what was built, with its pull request');
+    await rec.click(ui.deliveredHead(ctx, ID));
     await rec.light(ui.delivered(ctx, ID), 2200);
 
     await rec.caption('3', 'Not quite? Send it back with <b>feedback</b>');

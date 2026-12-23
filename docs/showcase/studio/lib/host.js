@@ -167,6 +167,7 @@ class Host {
     web.helpUrl = 'https://github.com/SinnConsulting/LoopBoard#get-started';
     web.maxAttachmentSizeMB = 10;
     web.sidebarMarquee = false;
+    web.storyPanel = { position: this.settings.storyPanel || 'right', sizes: this.panelSizes || {} };
     return web;
   }
   agent(id, description, model, seconds) {
@@ -265,8 +266,14 @@ class Host {
         await this.toast('info', 'Draft saved. The loop will groom it into a story.');
         await this.post('board', { type: 'draftResult', status: 'applied' });
         return this.refresh();
+      case 'panelPosition':
+        this.settings.storyPanel = msg.position;
+        return this.refresh();
+      case 'panelSize':
+        this.panelSizes = { ...this.panelSizes, [msg.position]: msg.size };
+        return;
       case 'reveal':
-        return this.post('board', { type: 'reveal', taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined, waiting: !!msg.waiting });
+        return this.post('board', { type: 'reveal', taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined, columns: msg.columns });
       case 'settingsPatch': {
         const control = findControl(buildSettingsForm(this.settingsSections()), msg.key);
         const r = control && toConfigPatch(control, msg.value);

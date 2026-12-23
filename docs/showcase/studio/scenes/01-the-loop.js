@@ -53,7 +53,8 @@ module.exports = {
     await term.render(5);
     await rec.caption('3', 'Tested and delivered. <b>You</b> read and decide');
     await rec.click(ui.openStory(ctx, ID), { ms: 600 });
-    await rec.hold(2400);
+    await rec.click(ui.deliveredHead(ctx, ID), { ms: 420 });
+    await rec.light(ui.delivered(ctx, ID), 2000);
 
     await rec.caption('4', '<b>Approve</b> archives it. Merging stays with you');
     await rec.click(ui.approve(ctx, ID), { ms: 600 });

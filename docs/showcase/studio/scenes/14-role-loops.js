@@ -10,7 +10,7 @@ const O = 'orchestrator';
 const FINDING = 'security: the Cookie header is still written to the log (lib/log.ts 48). Redact it.';
 
 module.exports = {
-  viewport: { width: 1000, height: 800 },
+  viewport: { width: 1000, height: 830 },
   workspace: () => ({ files: { ...files([ID]), 'LOOP.json': LOOP_JSON } }),
   layout: { sidebar: true, panel: true, panelHeight: 186, feature: '' },
   setup(host) { Object.assign(host.loop(O), { running: true, context: { used: 96000 } }); },
@@ -55,7 +55,7 @@ module.exports = {
     await term.render(5);
     await rec.caption('3', 'Topic reviewer: its finding lands on the story');
     await rec.click(ui.openStory(ctx, ID), { ms: 500 });
-    await rec.scroll(host.frames.board, ui.feedback(ctx, ID), 500, ui.DRAWER, 120);
+    await rec.click(ui.feedbackHead(ctx, ID), { ms: 420 });
     await rec.light(ui.feedback(ctx, ID), 1900);
 
     await rec.caption('4', 'The Orchestrator sends it back to work. <b>You</b> approve');

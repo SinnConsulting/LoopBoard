@@ -89,6 +89,7 @@
   let board = null;
   let openId = typeof saved.openId === 'string' ? saved.openId : null;
   let folds = saved.folds && typeof saved.folds === 'object' ? saved.folds : {};
+  let onlyPhase = PHASE_META.some((p) => p.key === saved.onlyPhase) ? saved.onlyPhase : null;
   let waitingOnly = saved.waitingOnly === true;
   let overviewTag = typeof saved.overviewTag === 'string' && saved.overviewSelected !== false ? saved.overviewTag : null;
   let lastTag = typeof saved.lastTag === 'string' ? saved.lastTag : '';
@@ -102,6 +103,7 @@
   let composerEffort = saved.composerEffort || '';
   let composerReviewer = saved.composerReviewer || '';
   let composerReviewerEffort = saved.composerReviewerEffort || '';
+  let composerModelsOpen = false;
   let composerNeedsFocus = false;
   let composerCaret = null;
   let composerAttachments = [];
@@ -132,6 +134,8 @@
   let pendingRender = false;
   let gateInFlight = false;
   let reorderDrag = null;
+  let panelDrag = null;
+  const draggedSizes = {};
   let userQuery = typeof saved.userQuery === 'string' ? saved.userQuery : '';
   let focusNext = null;
   let searchRepaintTimer = null;
@@ -147,7 +151,7 @@
     return ui[id];
   }
   function saveState() {
-    vscode.setState({ openId, folds, waitingOnly, overviewTag, lastTag, tagGroups, sections, composerOpen, composerTitle, composerText, composerGroomer, composerModel, composerGroomerEffort, composerEffort, composerReviewer, composerReviewerEffort, userQuery, heldAnswers, rescuedAnswers, rescuedFeedback });
+    vscode.setState({ openId, folds, onlyPhase, waitingOnly, overviewTag, lastTag, tagGroups, sections, composerOpen, composerTitle, composerText, composerGroomer, composerModel, composerGroomerEffort, composerEffort, composerReviewer, composerReviewerEffort, userQuery, heldAnswers, rescuedAnswers, rescuedFeedback });
   }
 
   function canonAnswer(v) {
@@ -268,12 +272,14 @@
       if (!target) continue;
       if (target.kind === 'feedback') {
         rescuedFeedback[t.id] = { field: patch.field, value: patch.value, base: patch.base, itemIndex: patch.itemIndex };
+        unfoldSection(t.id, 'feedback');
       } else {
         const u = getUi(t.id);
         if (!u.answerDrafts) u.answerDrafts = {};
         if (!u.qaEditOpen) u.qaEditOpen = {};
         u.answerDrafts[target.index] = target.text;
         u.qaEditOpen[target.index] = true;
+        unfoldSection(t.id, 'questions');
       }
     }
     for (const taskId of Object.keys(rescuedFeedback)) {
@@ -284,7 +290,9 @@
     saveState();
   }
 
+  function shownPhases() { return onlyPhase === null ? PHASE_META : PHASE_META.filter((p) => p.key === onlyPhase); }
   function isFolded(key) {
+    if (onlyPhase !== null) return key !== onlyPhase;
     return Object.prototype.hasOwnProperty.call(folds, key) ? !!folds[key] : key === 'done';
   }
   function toggleFold(key) {
@@ -295,13 +303,16 @@
   function isSectionCollapsed(id, name) {
     const over = sections[id];
     if (over && Object.prototype.hasOwnProperty.call(over, name)) return !!over[name];
-    return name === 'approach';
+    return true;
   }
   function toggleSection(id, name) {
     if (!sections[id]) sections[id] = {};
     sections[id][name] = !isSectionCollapsed(id, name);
     saveState();
     render();
+  }
+  function unfoldSection(id, name) {
+    if (isSectionCollapsed(id, name)) sections[id] = { ...sections[id], [name]: false };
   }
   function post(msg) {
     vscode.postMessage(msg);
@@ -325,6 +336,7 @@
   function dismissToast(id) {
     toasts = toasts.filter((t) => t.id !== id);
     scheduleRender();
+    if (pendingRender && document.querySelector('.toasts')) repaintToasts();
   }
 
   function isEditing() {
@@ -336,7 +348,7 @@
     const root = document.getElementById('root');
     return !!sel && !sel.isCollapsed && !!root && root.contains(sel.anchorNode);
   }
-  function holdsRefresh() { return isEditing() || hasBoardSelection(); }
+  function holdsRefresh() { return isEditing() || hasBoardSelection() || panelDrag !== null; }
 
   function scheduleRender() {
     if (holdsRefresh()) { pendingRender = true; return; }
@@ -446,6 +458,7 @@
 
   function render() {
     cancelSearchRepaint();
+    panelDrag = null;
     const root = document.getElementById('root');
     const scrolls = captureScrolls(root);
     const focusKey = focusNext || captureFocusKey();
@@ -459,9 +472,13 @@
       root.append(h('div', { class: 'pane-inner muted' }, 'Loading…'));
       return;
     }
-    const stage = h('div', { class: 'stage' }, renderMain(), renderPanel());
+    const panel = renderPanel();
+    const stage = h('div', { class: 'stage ' + panelPosition() }, renderMain(), panel);
+    const edge = panel ? renderPanelEdge(stage, panel) : null;
+    if (edge) stage.insertBefore(edge.el, panel);
     if (!board.todoMissing) root.append(renderTopbar());
     root.append(stage, renderToasts());
+    if (edge) edge.measure();
     root.querySelectorAll('textarea.field').forEach(autoGrow);
     restoreScrolls(root, scrolls);
     if (activeSearch) restoreActiveSearch(activeSearch);
@@ -580,9 +597,10 @@
   }, true);
 
   function renderSearchBar() {
+    const scope = onlyPhase === null ? 'Search all stories' : 'Search in ' + shownPhases()[0].label;
     const input = h('input', {
-      class: 'search-input', id: 'search-input', type: 'text', 'aria-label': 'Search all stories',
-      placeholder: 'Search all stories', title: 'Searches id, title and story text. Also: is:unanswered, is:draft, is:proposal, task:<id>, tag:<name>',
+      class: 'search-input', id: 'search-input', type: 'text', 'aria-label': scope,
+      placeholder: scope, title: 'Searches id, title and story text. Also: is:unanswered, is:draft, is:proposal, task:<id>, tag:<name>',
     });
     input.value = userQuery;
     input.addEventListener('input', (e) => {
@@ -606,8 +624,8 @@
   }
   function updateSearchStatus(bar) {
     const searching = isSearching();
-    const total = PHASE_META.reduce((n, p) => n + phaseList(p.key).length, 0);
-    const shown = PHASE_META.reduce((n, p) => n + filterList(phaseList(p.key)).length, 0);
+    const total = shownPhases().reduce((n, p) => n + phaseList(p.key).length, 0);
+    const shown = shownPhases().reduce((n, p) => n + filterList(phaseList(p.key)).length, 0);
     bar.classList[searching ? 'add' : 'remove']('searching');
     bar.querySelector('.search-count').textContent = searching
       ? shown + ' of ' + total + ' match' + (shown === 1 ? '' : 'es')
@@ -623,9 +641,14 @@
   }
 
   function renderTopbar() {
-    const waiting = board.badge ? board.badge.count : 0;
+    const waiting = onlyPhase !== null ? phaseList(onlyPhase).filter((t) => t.waitsFor).length : board.badge ? board.badge.count : 0;
     return h('div', { class: 'topbar' },
       renderSearchBar(),
+      (board.tags || []).length ? h('button', {
+        class: 'btn-secondary tags-toggle', type: 'button', 'aria-pressed': overviewTag !== null ? 'true' : 'false', 'data-focus': 'tags',
+        'aria-label': 'Tag overview', title: overviewTag !== null ? 'Back to the board' : 'Open the tag overview',
+        onclick: () => { if (overviewTag !== null) closeTagOverview(); else openTagOverview(''); },
+      }, h('span', { class: 'codicon codicon-tag' }), h('span', { class: 'waits-label' }, 'Tags')) : null,
       h('button', {
         class: 'btn-secondary waits-toggle', type: 'button', 'aria-pressed': waitingOnly ? 'true' : 'false', 'data-focus': 'waits',
         'aria-label': 'Waits on you: ' + waiting, title: 'Show only the stories that wait on you',
@@ -675,14 +698,15 @@
   }
 
   function renderColumns() {
-    return h('div', { class: 'cols', 'data-main': 'columns', 'data-scroll': 'columns' }, PHASE_META.map(renderColumn));
+    return h('div', { class: 'cols', 'data-main': 'columns', 'data-scroll': 'columns' }, shownPhases().map(renderColumn));
   }
   function renderColumn(meta) {
     const folded = isFolded(meta.key);
     const column = h('div', { class: 'col' + (folded ? ' folded' : ''), 'data-phase': meta.key },
       h('button', {
-        class: 'col-head', type: 'button', title: meta.explainer, 'aria-expanded': folded ? 'false' : 'true', 'data-focus': 'col:' + meta.key,
-        onclick: () => toggleFold(meta.key),
+        class: 'col-head', type: 'button', title: onlyPhase === null ? meta.explainer : 'Show the whole board',
+        'aria-expanded': onlyPhase !== null ? null : folded ? 'false' : 'true', 'data-focus': 'col:' + meta.key,
+        onclick: () => { if (onlyPhase === null) toggleFold(meta.key); else showPhase('all'); },
       }, h('i', { class: 'col-dot', style: { background: TAG_PHASE_COLOR[meta.key] } }), h('span', { class: 'col-name' }, meta.label), h('span', { class: 'phase-count' })),
       folded ? null : renderResults(meta.key));
     wirePhaseDrop(column, meta.key);
@@ -692,7 +716,7 @@
   function updateCount(column, key) {
     const total = phaseList(key).length;
     const shown = filterList(phaseList(key)).length;
-    column.classList[shown ? 'remove' : 'add']('bare');
+    column.classList[shown || onlyPhase !== null ? 'remove' : 'add']('bare');
     column.querySelector('.phase-count').textContent = shown === total ? String(total) : shown + '/' + total;
   }
   function renderResults(key) {
@@ -760,7 +784,7 @@
           onclick: () => { focusNext = 'panel:close'; openStory(t.id); },
         }, h('span', { class: 'card-name' }, plainTitle(t))),
         dragHandle(t)),
-      h('div', { class: 'card-meta' }, h('span', { class: 'card-id' }, t.id), tagNodes(t, false)),
+      h('div', { class: 'card-meta' }, h('span', { class: 'card-id' }, t.id), dependencyChips(t), tagNodes(t, false)),
       cardStatus(t),
       t.waitsFor === 'promote' ? promoteButton(t, () => commitGate(t, 'promote', true)) : null);
     if (t.phase !== 'done') wireAttachDropAndPaste(card, t.id, t.isDraft ? undefined : (file) => attachToFeedback(t.id, file));
@@ -789,14 +813,88 @@
     if (t.isDraft) return 'Will be planned';
     if (t.feedback.length) return t.phase === 'new' ? 'Feedback gets folded in' : 'Goes back to work';
     if (t.phase === 'backlog') {
-      const dep = (t.dependsOn || []).find((d) => d.phase !== 'done');
-      return dep ? 'Waits for ' + dep.id : 'In line';
+      const unmet = (t.dependsOn || []).filter((d) => d.phase !== 'done').length;
+      return unmet ? 'Waits for ' + (unmet === 1 ? 'another story' : unmet + ' stories') : 'In line';
     }
     return t.questions.length ? 'Answers get folded in' : 'Returns to Backlog';
   }
   function refreshCardStatus(t) {
     const old = document.querySelector('[data-card="' + t.id + '"] .card-status');
     if (old) old.replaceWith(cardStatus(t));
+  }
+
+  const PANEL_SIZE = {
+    right: { size: 470, min: 300, axis: 'clientX', side: 'width', grow: 'ArrowLeft', shrink: 'ArrowRight' },
+    bottom: { size: 340, min: 160, axis: 'clientY', side: 'height', grow: 'ArrowUp', shrink: 'ArrowDown' },
+  };
+  const PANEL_LEAVES = 48;
+  const PANEL_KEY_STEP = 24;
+  function panelPosition() { return board && board.storyPanel && board.storyPanel.position === 'bottom' ? 'bottom' : 'right'; }
+  function panelSize() {
+    const position = panelPosition();
+    return draggedSizes[position] || (board.storyPanel && board.storyPanel.sizes[position]) || PANEL_SIZE[position].size;
+  }
+  function renderPanelEdge(stage, panel) {
+    const position = panelPosition();
+    const spec = PANEL_SIZE[position];
+    const edge = h('div', {
+      class: 'panel-edge', role: 'separator', tabindex: '0', 'aria-label': 'Resize the story panel', 'data-focus': 'panel:edge',
+      'aria-orientation': position === 'right' ? 'vertical' : 'horizontal', title: 'Drag to resize, double-click to reset',
+    });
+    const room = () => stage.getBoundingClientRect()[spec.side] - PANEL_LEAVES;
+    const measure = () => {
+      const max = Math.max(0, Math.round(room()));
+      edge.setAttribute('aria-valuemin', String(Math.min(spec.min, max)));
+      edge.setAttribute('aria-valuemax', String(max));
+      edge.setAttribute('aria-valuenow', String(Math.min(panelSize(), max)));
+    };
+    const resize = (size) => {
+      draggedSizes[position] = Math.round(Math.max(spec.min, Math.min(size, room())));
+      stage.style.setProperty('--panel-size', draggedSizes[position] + 'px');
+      measure();
+    };
+    const keep = () => post({ type: 'panelSize', position, size: draggedSizes[position] });
+    const drawnSize = () => panel.getBoundingClientRect()[spec.side];
+    edge.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      edge.setPointerCapture(e.pointerId);
+      panelDrag = { from: e[spec.axis], size: drawnSize(), moved: false };
+    });
+    edge.addEventListener('pointermove', (e) => {
+      if (!panelDrag) return;
+      panelDrag.moved = true;
+      resize(panelDrag.size + panelDrag.from - e[spec.axis]);
+    });
+    edge.addEventListener('lostpointercapture', () => {
+      if (!panelDrag) return;
+      const moved = panelDrag.moved;
+      panelDrag = null;
+      if (moved) keep();
+      flushDeferred();
+    });
+    edge.addEventListener('dblclick', () => { resize(spec.size); keep(); });
+    edge.addEventListener('keydown', (e) => {
+      if (e.key !== spec.grow && e.key !== spec.shrink) return;
+      e.preventDefault();
+      resize(drawnSize() + (e.key === spec.grow ? PANEL_KEY_STEP : -PANEL_KEY_STEP));
+      keep();
+    });
+    edge.addEventListener('focus', measure);
+    stage.style.setProperty('--panel-size', panelSize() + 'px');
+    return { el: edge, measure };
+  }
+  function panelPositionButton() {
+    const next = panelPosition() === 'right' ? 'bottom' : 'right';
+    const label = next === 'bottom' ? 'Move the panel to the bottom' : 'Move the panel to the right';
+    return h('button', {
+      class: 'icon-btn', type: 'button', 'aria-label': label, title: label, 'data-focus': 'panel:position',
+      onclick: () => {
+        board.storyPanel = { sizes: {}, ...board.storyPanel, position: next };
+        post({ type: 'panelPosition', position: next });
+        render();
+      },
+    }, h('span', { class: 'codicon codicon-layout-' + (next === 'bottom' ? 'panel' : 'sidebar-right') }));
   }
 
   function renderPanel() {
@@ -818,6 +916,7 @@
     return h('div', { class: 'story-head' },
       closePanelButton('Close'),
       storyNav(t.id),
+      panelPositionButton(),
       h('span', { class: 'tag-status', style: { background: TAG_PHASE_COLOR[t.phase] } }, meta.label),
       h('span', { class: 'spacer' }),
       action,
@@ -970,39 +1069,42 @@
         input.click();
       },
     }, '＋ Attach');
-    const reviewEffortSpan = plainComposerSelect('Review effort', composerReviewerEffort, effortDefaultOpt(board && board.defaultReviewerEffort), EFFORT_VALUES, (v) => { composerReviewerEffort = v; saveState(); });
+    const picked = () => { saveState(); models.querySelector('.desc-preview').textContent = modelsSummary(composerRouting()); };
+    const reviewEffortSpan = plainComposerSelect('Review effort', composerReviewerEffort, effortDefaultOpt(board && board.defaultReviewerEffort), EFFORT_VALUES, (v) => { composerReviewerEffort = v; picked(); });
     reviewEffortSpan.querySelector('select').disabled = reviewsNothing(composerReviewer);
+    const models = modelsBox(composerRouting(), composerModelsOpen, 'models:composer', () => { composerModelsOpen = !composerModelsOpen; render(); },
+      h('div', { class: 'card-selects' },
+        modelSelect('Groom with', composerGroomer, groomerDefaultOpt(), (v) => { composerGroomer = v; picked(); }, true),
+        plainComposerSelect('Groom effort', composerGroomerEffort, effortDefaultOpt(board && board.defaultGroomerEffort), EFFORT_VALUES, (v) => { composerGroomerEffort = v; picked(); }),
+        modelSelect('Work with', composerModel, workerDefaultOpt(), (v) => { composerModel = v; picked(); }),
+        plainComposerSelect('Work effort', composerEffort, effortDefaultOpt(board && board.defaultWorkerEffort), EFFORT_VALUES, (v) => { composerEffort = v; picked(); }),
+        plainComposerSelect('Review with', composerReviewer, reviewerDefaultOpt(), reviewerValues(), (v) => {
+          composerReviewer = v; picked();
+          reviewEffortSpan.querySelector('select').disabled = reviewsNothing(v);
+        }),
+        reviewEffortSpan));
     return h('div', { class: 'story composer' },
-      h('div', { class: 'story-head' }, closePanelButton('Close, your text is kept')),
+      h('div', { class: 'story-head' }, closePanelButton('Close, your text is kept'), panelPositionButton()),
       h('div', { class: 'story-body' },
       h('div', { class: 'composer-header' }, 'New story'),
       h('div', { class: 'pane-explainer' }, 'Claude turns it into a problem, a plan and goals.'),
       titleInput,
       area,
       pendingEl,
+      models,
       h('div', { class: 'composer-actions' },
         saveBtn,
         h('button', { class: 'btn-secondary', type: 'button', onclick: closeComposer }, 'Cancel'),
         attachBtn),
-      h('div', { class: 'composer-routing' },
-        modelSelect('Groom with', composerGroomer, groomerDefaultOpt(), (v) => { composerGroomer = v; saveState(); }, true),
-        plainComposerSelect('Groom effort', composerGroomerEffort, effortDefaultOpt(board && board.defaultGroomerEffort), EFFORT_VALUES, (v) => { composerGroomerEffort = v; saveState(); }),
-        modelSelect('Work with', composerModel, workerDefaultOpt(), (v) => { composerModel = v; saveState(); }),
-        plainComposerSelect('Work effort', composerEffort, effortDefaultOpt(board && board.defaultWorkerEffort), EFFORT_VALUES, (v) => { composerEffort = v; saveState(); }),
-        plainComposerSelect('Review with', composerReviewer, reviewerDefaultOpt(), reviewerValues(), (v) => {
-          composerReviewer = v; saveState();
-          reviewEffortSpan.querySelector('select').disabled = reviewsNothing(v);
-        }),
-        reviewEffortSpan),
       h('div', { class: 'muted-11 composer-note' }, 'Saved into the New column as a draft. No formatting needed. ⌘V pastes screenshots.')));
   }
 
   function renderDone(t) {
     const doneSections = [
       ['delivered', 'Delivered', t.delivered],
-      ['goals', 'Goals', t.goals],
       ['problem', 'Problem', t.problem],
       ['description', 'Description', t.description],
+      ['goals', 'Goals', t.goals],
       ['approach', 'Approach', t.approach],
     ].filter(([, , text]) => text && text.trim());
     const body = h('div', { class: 'story-body' },
@@ -1137,9 +1239,10 @@
   };
   function openTagOverview(tag) {
     if (!board) return;
-    const inUse = board.tagsInUse || [];
-    const name = normTag(tag || '') || (inUse.includes(lastTag) ? lastTag : (inUse[0] || ''));
+    const known = (board.tags || []).map((g) => g.name);
+    const name = normTag(tag || '') || (known.includes(lastTag) ? lastTag : ((board.tagsInUse || [])[0] || known[0] || ''));
     if (!name) return;
+    onlyPhase = null;
     overviewTag = name;
     lastTag = name;
     composerOpen = false;
@@ -1161,9 +1264,8 @@
       h('button', { class: 'btn-secondary tag-ov-close', type: 'button', 'aria-label': 'Close tag overview', title: 'Close tag overview', onclick: closeTagOverview }, 'Back to the board')));
     wrap.append(h('div', { class: 'pane-explainer' }, 'Every task carrying this tag, across all phases'));
 
-    const inUse = (board.tags || []).filter((g) => (board.tagsInUse || []).includes(g.name));
     const picker = h('div', { class: 'tag-picker' });
-    for (const g of inUse) {
+    for (const g of board.tags || []) {
       const total = g.open + g.done;
       const pct = total ? Math.round(100 * g.done / total) : 0;
       picker.append(h('button', {
@@ -1210,7 +1312,7 @@
       const folded = !!tagGroups[p.key];
       const group = h('div', { class: 'tag-group', id: 'tag-group-' + p.key });
       group.append(h('button', {
-        class: 'tag-ghead', type: 'button', 'aria-expanded': folded ? 'false' : 'true',
+        class: 'tag-ghead', type: 'button', 'aria-expanded': folded ? 'false' : 'true', 'data-focus': 'group:' + p.key,
         onclick: () => { tagGroups[p.key] = !folded; saveState(); render(); },
       }, h('span', { class: 'tag-caret' }, folded ? '▸' : '▾'),
       h('span', { class: 'tag-status', style: { background: TAG_PHASE_COLOR[p.key] } }, p.label),
@@ -1330,10 +1432,7 @@
     if ((t.description || '').trim()) {
       const paths = extractAttachments(t.description, t.id).map((a) => a.path);
       const desc = paths.length ? stripAttachmentLinks(t.description, paths) : t.description;
-      descEl = desc ? h('div', { class: 'done-detail-text draft-desc', style: { marginTop: '8px' }, html: mdToHtml(desc) }) : null;
-      if (descEl) descEl.querySelectorAll('a[data-mdlink]').forEach((a) => {
-        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); post({ type: 'openLink', url: a.getAttribute('data-mdlink') }); });
-      });
+      descEl = desc ? renderReadOnlySection(t, 'description', 'Description', desc) : null;
     }
 
     const card = h('div', { class: 'story draft' + (u.conflict ? ' conflict' : ''), 'data-task': t.id },
@@ -1346,11 +1445,8 @@
           idChip(t.id),
           holdBadge(t),
           t.added ? h('span', { class: 'chip mono' }, 'added ' + t.added) : null,
+          dependencyChips(t),
           tagNodes(t, true)),
-        t.questions.length || rescuedAnswers[t.id] ? renderQuestions(t) : null,
-        descEl,
-        attachEl,
-        renderFeedback(t),
         modelPicks(t, h('div', { class: 'card-selects' },
           h('span', { class: 'muted-11' }, 'Groom with'),
           groomSel,
@@ -1360,7 +1456,11 @@
           workEffortSelect(t),
           h('span', { class: 'muted-11' }, 'Review with'),
           reviewSelect(t),
-          reviewEffortSelect(t)))));
+          reviewEffortSelect(t))),
+        t.questions.length || rescuedAnswers[t.id] ? renderQuestions(t) : null,
+        renderFeedback(t),
+        descEl,
+        attachEl));
     wireAttachDropAndPaste(card, t.id);
     return card;
   }
@@ -1414,6 +1514,7 @@
       u.feedbackDraft = draft + (draft && !/\s$/.test(draft) ? ' ' : '') + link;
       keepRescuedFeedback(taskId, u.feedbackDraft);
       u.feedbackNeedsFocus = true;
+      unfoldSection(taskId, 'feedback');
       render();
       return;
     }
@@ -1671,9 +1772,10 @@
   function renderAttachmentsArea(t) {
     const items = extractAttachments(t.isDraft ? (t.title || '') + '\n' + (t.description || '') : t.description, t.id);
     if (!items.length) return null;
-    return h('div', { style: { marginTop: '8px' } },
-      h('div', { class: 'muted-11', style: { marginBottom: '4px' } }, 'Attachments'),
-      h('div', { class: 'qa-attachments' }, items.map((it) => attachmentChip(it, t.isDraft ? () => detachAttachment(t.id, it.path) : null))));
+    const folded = isSectionCollapsed(t.id, 'attachments');
+    return h('div', { class: 'attachments-wrap' },
+      countedHead(t.id, 'attachments', 'Attachments', items.length + (items.length === 1 ? ' file' : ' files'), folded ? items.map((it) => it.label).join(', ') : ''),
+      folded ? null : h('div', { class: 'qa-attachments' }, items.map((it) => attachmentChip(it, t.isDraft ? () => detachAttachment(t.id, it.path) : null))));
   }
   function renderFieldAttachmentsArea(text, commit, ownerId) {
     const items = extractAttachments(text, ownerId);
@@ -1778,7 +1880,7 @@
     }
 
     if (t.unparsedLines) {
-      const btn = h('button', { class: 'chip button', type: 'button', onclick: () => { u.unparsedOpen = !u.unparsedOpen; render(); } },
+      const btn = h('button', { class: 'chip button', type: 'button', 'aria-expanded': u.unparsedOpen ? 'true' : 'false', 'data-focus': 'unparsed:' + t.id, onclick: () => { u.unparsedOpen = !u.unparsedOpen; render(); } },
         t.unparsedLines.length + ' unparsed line' + (t.unparsedLines.length === 1 ? '' : 's'), icon(SVG.chevron));
       const chipRow = card.querySelector('.chips');
       chipRow.insertBefore(btn, chipRow.querySelector('.tag-cluster'));
@@ -1793,20 +1895,20 @@
       body.append(h('div', { class: 'working' }, h('span', { class: 'loop-dot on pulse' }), 'Worker is on it · last activity today'));
     }
 
+    body.append(modelPicks(t, selectsRow));
     if (variant === 'feedback' || (variant === 'new' && ((t.questions && t.questions.length) || rescuedAnswers[t.id]))) body.append(renderQuestions(t));
+    body.append(renderFeedback(t));
 
     const reviewEl = variant === 'review' ? renderReview(t) : null;
     if (reviewEl) body.append(reviewEl);
 
     for (const [name, label] of STORY_SECTIONS) {
       if ((t[name] || '').trim()) body.append(renderReadOnlySection(t, name, label, t[name]));
+      else body.append(missingSection(label));
     }
 
     const attArea = renderAttachmentsArea(t);
     if (attArea) body.append(attArea);
-
-    body.append(renderFeedback(t));
-    body.append(modelPicks(t, selectsRow));
 
     return card;
   }
@@ -1821,17 +1923,24 @@
     post({ type: 'gate', taskId: t.id, action });
   }
 
-  function modelPicks(t, row) {
-    const u = getUi(t.id);
-    const model = t.model || (board && board.defaultWorkerModel) || 'opus';
-    const effort = t.effort || (board && board.defaultWorkerEffort) || 'medium';
+  function modelsSummary(r) {
+    const pick = (value, fallback, effort, fallbackEffort) => (value || fallback || 'opus') + ' ' + (effort || fallbackEffort || 'medium');
+    return [
+      'Groom ' + (r.groomer === GROOMER_HOLD ? 'on hold' : pick(r.groomer, board.defaultGroomerModel, r.groomerEffort, board.defaultGroomerEffort)),
+      'Work ' + pick(r.model, board.defaultWorkerModel, r.effort, board.defaultWorkerEffort),
+      'Review ' + (reviewsNothing(r.reviewer) ? NO_REVIEW : pick(r.reviewer, board.defaultReviewerModel, r.reviewerEffort, board.defaultReviewerEffort)),
+    ].join(' · ');
+  }
+  function modelsBox(picks, open, focusKey, toggle, row) {
     return h('div', { class: 'model-picks' },
       h('button', {
-        class: 'btn-secondary model-picks-btn', type: 'button', 'aria-expanded': u.modelsOpen ? 'true' : 'false', 'data-focus': 'models:' + t.id,
-        title: 'Model and effort for planning, building and reviewing this story',
-        onclick: () => { u.modelsOpen = !u.modelsOpen; render(); },
-      }, h('span', { class: 'codicon codicon-settings-gear' }), 'Model: ' + model + ', ' + effort, icon(SVG.chevron)),
-      u.modelsOpen ? row : null);
+        class: 'desc-head model-picks-btn', type: 'button', 'aria-expanded': open ? 'true' : 'false', 'data-focus': focusKey,
+        title: 'Model and effort for planning, building and reviewing this story', onclick: toggle,
+      }, h('span', { class: 'head-mark' }, icon(SVG.chevron)), h('span', { class: 'section-title' }, 'Models'), h('span', { class: 'desc-preview' }, modelsSummary(picks))),
+      open ? row : null);
+  }
+  function modelPicks(t, row) {
+    return modelsBox(t, !isSectionCollapsed(t.id, 'models'), 'models:' + t.id, () => toggleSection(t.id, 'models'), row);
   }
 
   function holdBadge(t) {
@@ -1883,6 +1992,24 @@
     return { label: dep.draft ? 'Draft' : meta.label, color: colors[meta.key], icon: null, unmet: true };
   }
 
+  function dependencyChips(t) {
+    return (t.dependsOn || []).map((dep) => {
+      const state = dependencyState(dep, PHASE_META, TAG_PHASE_COLOR);
+      const tip = 'Open ' + dep.id + ' (' + state.label + ')';
+      return h('button', {
+        class: 'chip dep' + (state.unmet ? ' unmet' : ''), type: 'button', title: tip, 'aria-label': tip,
+        onclick: () => {
+          if (!dep.phase) { pushToast('warning', dep.id + ' not found'); return; }
+          focusNext = 'panel:close';
+          revealTask(dep.id, dep.phase);
+        },
+      }, 'depends on ' + dep.id + ' ',
+      state.icon ? h('span', { class: 'codicon codicon-' + state.icon }) : null,
+      state.color ? h('span', { class: 'tag-status', style: { background: state.color } }, state.label) : null,
+      state.icon === 'warning' ? ' ' + state.label : null);
+    });
+  }
+
   function renderChips(t) {
     const chips = h('div', { class: 'chips' });
     chips.append(idChip(t.id));
@@ -1896,20 +2023,7 @@
       chips.append(h('span', { class: 'chip mono help', title: t.worklog.join(', ') }, t.worklog.length + ' active day' + (t.worklog.length === 1 ? '' : 's')));
     }
     for (const link of t.links || []) chips.append(linkAnchor(link));
-    for (const dep of t.dependsOn || []) {
-      const state = dependencyState(dep, PHASE_META, TAG_PHASE_COLOR);
-      const tip = 'Open ' + dep.id + ' (' + state.label + ')';
-      chips.append(h('button', {
-        class: 'chip dep' + (state.unmet ? ' unmet' : ''), type: 'button', title: tip, 'aria-label': tip,
-        onclick: () => {
-          if (!dep.phase) { pushToast('warning', dep.id + ' not found'); return; }
-          revealTask(dep.id, dep.phase);
-        },
-      }, 'depends on ' + dep.id + ' ',
-      state.icon ? h('span', { class: 'codicon codicon-' + state.icon }) : null,
-      state.color ? h('span', { class: 'tag-status', style: { background: state.color } }, state.label) : null,
-      state.icon === 'warning' ? ' ' + state.label : null));
-    }
+    chips.append(...dependencyChips(t));
     const tags = tagNodes(t, true);
     if (tags) chips.append(tags);
     return chips;
@@ -1922,9 +2036,17 @@
     return h('button', {
       class: 'icon-btn collapse-toggle', type: 'button',
       'aria-expanded': folded ? 'false' : 'true',
-      'aria-label': verb + label, title: verb + label,
+      'aria-label': verb + label, title: verb + label, 'data-focus': 'fold:' + taskId + ':' + name,
       onclick: () => toggleSection(taskId, name),
     }, icon(SVG.chevron));
+  }
+
+  function countedHead(taskId, name, label, count, preview) {
+    return h('div', { class: 'desc-head' },
+      sectionToggle(taskId, name, label.toLowerCase()),
+      h('div', { class: 'section-title' }, label),
+      count ? h('span', { class: 'qa-count' }, count) : null,
+      preview ? h('div', { class: 'desc-preview', title: preview }, preview) : null);
   }
 
   function descPreview(text) {
@@ -1944,8 +2066,12 @@
     return '';
   }
 
-  const STORY_SECTIONS = [['goals', 'Goals'], ['problem', 'Problem'], ['description', 'Description'], ['approach', 'Approach']];
+  const STORY_SECTIONS = [['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals'], ['approach', 'Approach']];
 
+  function missingSection(label) {
+    return h('div', { class: 'desc-wrap missing' },
+      h('div', { class: 'desc-head' }, h('div', { class: 'section-title' }, label), h('div', { class: 'desc-preview' }, 'Not written yet')));
+  }
   function renderReadOnlySection(t, name, label, text) {
     const wrap = h('div', { class: 'desc-wrap' });
     const folded = isSectionCollapsed(t.id, name);
@@ -2253,6 +2379,7 @@
   }
 
   function openFeedbackComposer(u, edit, text) {
+    unfoldSection(u.taskId, 'feedback');
     const pending = (u.feedbackDraft || '').trim();
     if (u.feedbackOpen && pending && pending !== (u.feedbackEdit >= 0 ? u.feedbackBase : '')) {
       u.feedbackNeedsFocus = true;
@@ -2358,14 +2485,23 @@
       u.feedbackBase = rescued.base;
       u.feedbackDraft = rescued.text;
     }
-    const wrap = h('div', { class: 'feedback-wrap' });
+    const folded = isSectionCollapsed(t.id, 'feedback');
+    const typed = u.feedbackOpen && differsFrom(u.feedbackDraft, u.feedbackEdit >= 0 ? u.feedbackBase : '') ? u.feedbackDraft : '';
+    const foldable = items.length > 0 || (u.feedbackOpen && (!folded || !!typed));
+    const wrap = h('div', { class: 'feedback-wrap' + (foldable && folded ? ' folded' : '') });
+    if (foldable) {
+      wrap.append(countedHead(t.id, 'feedback', 'Feedback', items.length ? items.length + (items.length === 1 ? ' entry' : ' entries') : '',
+        !folded ? '' : typed ? 'Not saved: ' + typed : descPreview(items[0])));
+    }
     let editAt = -1;
     if (u.feedbackOpen && u.feedbackEdit >= 0) {
       editAt = items[u.feedbackEdit] === u.feedbackBase ? u.feedbackEdit : items.indexOf(u.feedbackBase);
     }
-    items.forEach((text, i) => wrap.append(i === editAt ? renderFeedbackComposer(t, u) : renderFeedbackRow(t, u, text, i)));
-    if (u.feedbackOpen && editAt < 0) wrap.append(renderFeedbackComposer(t, u));
-    wrap.append(makeGateButton({ class: 'feedback-add', type: 'button' }, () => openFeedbackComposer(u, -1, ''), '＋ Feedback'));
+    if (!folded) {
+      items.forEach((text, i) => wrap.append(i === editAt ? renderFeedbackComposer(t, u) : renderFeedbackRow(t, u, text, i)));
+      if (u.feedbackOpen && editAt < 0) wrap.append(renderFeedbackComposer(t, u));
+    }
+    wrap.append(makeGateButton({ class: 'feedback-add', type: 'button', 'data-focus': foldable ? 'add:' + t.id : 'fold:' + t.id + ':feedback' }, () => openFeedbackComposer(u, -1, ''), '＋ Feedback'));
     return wrap;
   }
 
@@ -2414,14 +2550,14 @@
     } else if (msg.type === 'draftResult') {
       if (!composerSaving) return;
       composerSaving = false;
-      if (msg.status === 'applied') { folds.new = false; resetSearch(); waitingOnly = false; }
+      if (msg.status === 'applied') { folds.new = false; if (onlyPhase !== 'new') onlyPhase = null; resetSearch(); waitingOnly = false; }
       if (msg.status === 'applied') closeComposer();
       else { composerNeedsFocus = true; render(); }
     } else if (msg.type === 'reveal') {
       if (typeof msg.tag === 'string') openTagOverview(msg.tag);
       else if (msg.composer) openComposer();
-      else if (msg.waiting) showColumns('', true);
-      else if (typeof msg.search === 'string') showColumns(msg.search, false);
+      else if (msg.columns) showPhase(msg.columns);
+      else if (typeof msg.search === 'string') showColumns(msg.search, null);
       else if (msg.taskId) revealTask(msg.taskId, msg.phase);
     } else if (msg.type === 'attachStaged' || msg.type === 'attachRemoved') {
       const onStaged = pendingAttach[msg.reqId];
@@ -2462,15 +2598,21 @@
   }
   function stripFlash(t) { const { _flash, ...rest } = t; return rest; }
 
-  function showColumns(query, waiting) {
+  function showColumns(query, phase) {
     if (!board) return;
+    onlyPhase = phase;
     userQuery = query;
-    waitingOnly = waiting;
+    waitingOnly = false;
     overviewTag = null;
     composerOpen = false;
     openId = null;
     saveState();
     render();
+  }
+  function showPhase(key) {
+    const known = PHASE_META.some((p) => p.key === key);
+    if (!known) folds = {};
+    showColumns('', known ? key : null);
   }
   function openStory(taskId) {
     openId = taskId;
@@ -2497,13 +2639,50 @@
     else pushToast('warning', taskId + ' not found');
   }
 
+  function differsFrom(draft, base) { return draft != null && canonAnswer(draft) !== canonAnswer(base); }
+  function unsavedTexts() {
+    if (composerOpen) return composerHasContent() ? [['New Story', composerTitle, composerText]] : [];
+    const t = findBoardTask(openId);
+    const u = getUi(openId);
+    return [
+      ['the title', u.titleDraft, t.title],
+      ['the draft text', u.draftText, t.title],
+      ['the new tag', u.tagDraft, ''],
+      ['the feedback', u.feedbackDraft, u.feedbackEdit >= 0 ? u.feedbackBase : ''],
+      ...Object.keys(u.answerDrafts || {}).filter((i) => t.questions[i])
+        .map((i) => ['answer ' + (Number(i) + 1), u.answerDrafts[i], heldAnswer(t.id, i) || t.questions[i].answer]),
+    ].filter(([, draft, base]) => differsFrom(draft, base));
+  }
+  function unsavedHint(place) {
+    return composerOpen
+      ? 'New Story holds your text. Save Draft keeps it as a story, Cancel discards it, Close leaves it for later.'
+      : 'This story stays open: ' + place + ' is not saved. Save it, or press Escape in its field to discard it.';
+  }
+  let unsavedAtEscape = [];
+  function escapePanel(e) {
+    if (e.defaultPrevented || e.isComposing || !board || (!composerOpen && openId === null)) return;
+    if (e.target.id === 'search-input') return;
+    if (openId !== null && getUi(openId).tagPalette) { getUi(openId).tagPalette = null; render(); return; }
+    if (!unsavedAtEscape.length) { closePanel(); return; }
+    const left = unsavedTexts();
+    if (JSON.stringify(left) !== JSON.stringify(unsavedAtEscape)) return;
+    const hint = unsavedHint(left[0][0]);
+    if (toasts.some((x) => x.text === hint)) return;
+    pushToast('info', hint);
+    repaintToasts();
+  }
+
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { escapePanel(e); return; }
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
       if (!board || board.todoMissing) return;
       e.preventDefault();
       openSearch();
     }
   });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') unsavedAtEscape = board && (composerOpen || openId !== null) ? unsavedTexts() : [];
+  }, true);
 
   function flushDeferred() {
     if (holdsRefresh()) return;

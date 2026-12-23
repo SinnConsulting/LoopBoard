@@ -45,7 +45,8 @@ import { ContextAction, describeThreshold, isStaleSession, sanitizeContextAction
 import { AutoPromoteArm, createArm, evaluateArm } from './autopromote';
 import { currentReleaseUrl, decideWhatsNew, describeWhatsNew, describeWhatsNewOnDemand, RELEASES_URL, WhatsNewSource } from './whatsnew';
 import { WhatsNewPanel } from './whatsnewpanel';
-import { describeRevealTiming, RevealTiming, revealTiming } from './reveal';
+import { sanitizePanelPosition, sanitizePanelSizes, STORY_PANEL_KEY, STORY_PANEL_SIZES_KEY } from './storypanel';
+import { describeRevealRequest, describeRevealTiming, RevealRequest, RevealTiming, revealTiming } from './reveal';
 import {
   decideLove, describeLove, describeLoveChoice, describeLoveLink, describeLoveOpen, loveCardOf, loveCount,
   loveView, parseLoveState, planLoveChoice, serializeLoveState,
@@ -81,7 +82,7 @@ export function explicitLookup(c: vscode.WorkspaceConfiguration): SetLookup {
 
 export class Controller {
   private lastBoard: Board | undefined;
-  private pendingReveal: { taskId?: string; phase?: string; composer?: boolean; search?: string; tag?: string; waiting?: boolean } | undefined;
+  private pendingReveal: RevealRequest | undefined;
   private restartSchedules = new Map<LoopId, RestartSchedule>();
   private restartTimers = new Map<LoopId, ReturnType<typeof setTimeout>>();
   private pendingNudges: NudgeItem[] = [];
@@ -199,6 +200,7 @@ export class Controller {
       autoSyncTemplates: c.get<boolean>('autoSyncTemplates', true),
       autoMigrateSettings: c.get<boolean>('autoMigrateSettings', true),
       sidebarMarquee: c.get<boolean>('sidebarMarquee', false),
+      storyPanel: sanitizePanelPosition(c.get<string>('storyPanel', 'right')),
       nudgeLoops: c.get<boolean>('nudgeLoops', true),
       contextPercent: sanitizeContextPercent(c.get<number>('contextLimit.percent', 35)),
       contextAction: sanitizeContextAction(c.get<string>('contextLimit.action', 'recycle')),
@@ -258,6 +260,7 @@ export class Controller {
     );
     web.maxAttachmentSizeMB = cfg.maxAttachmentSizeMB;
     web.sidebarMarquee = cfg.sidebarMarquee;
+    web.storyPanel = { position: cfg.storyPanel, sizes: sanitizePanelSizes(this.globalState.get<unknown>(STORY_PANEL_SIZES_KEY)) };
     return web;
   }
 
@@ -1224,11 +1227,20 @@ export class Controller {
         return this.onMigrateStale();
       case 'settingsMigrateKey':
         return this.onMigrateOne(String(msg.key ?? ''));
+      case 'panelPosition':
+        await this.writeConfig({ key: STORY_PANEL_KEY, value: sanitizePanelPosition(msg.position) });
+        return this.refresh('panel-position');
+      case 'panelSize': {
+        const sizes = { ...sanitizePanelSizes(this.globalState.get<unknown>(STORY_PANEL_SIZES_KEY)), ...sanitizePanelSizes({ [String(msg.position)]: msg.size }) };
+        this.store.debugLog('verbose', 'panel-size', JSON.stringify(sizes));
+        await this.globalState.update(STORY_PANEL_SIZES_KEY, sizes);
+        return;
+      }
       case 'reveal':
-        this.pendingReveal = { taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined, waiting: !!msg.waiting };
+        this.pendingReveal = { taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined, columns: typeof msg.columns === 'string' ? msg.columns : undefined };
         {
           const timing = this.openBoard();
-          this.store.debugLog('verbose', 'board-reveal', describeRevealTiming(timing));
+          this.store.debugLog('verbose', 'board-reveal', `${describeRevealRequest(this.pendingReveal)}: ${describeRevealTiming(timing)}`);
           if (timing.postNow) this.flushReveal();
         }
         return;

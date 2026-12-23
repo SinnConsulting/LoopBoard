@@ -20,7 +20,7 @@ class FakeElement {
   constructor(tag, doc) {
     Object.assign(this, {
       nodeType: 1, tagName: tag.toUpperCase(), doc, parentNode: null, childNodes: [], attrs: new Map(), listeners: {},
-      style: { setProperty() {}, removeProperty() {} }, scrollTop: 0, scrollLeft: 0, scrollHeight: 0, value: '', selectionStart: 0, selectionEnd: 0, selectionDirection: 'none',
+      style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } }, scrollTop: 0, scrollLeft: 0, scrollHeight: 0, value: '', selectionStart: 0, selectionEnd: 0, selectionDirection: 'none',
       focusCalls: 0, selectionCalls: 0,
     });
     const element = this;
@@ -91,6 +91,7 @@ class FakeElement {
   replaceChild(next, old) { old.replaceWith(next); }
   replaceChildren(...kids) { this.textContent = ''; this.append(...kids); }
   scrollIntoView() {}
+  setPointerCapture() {}
   getBoundingClientRect() { return { top: 0, left: 0, width: 0, height: 0 }; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   dispatch(type, over) {
@@ -193,6 +194,14 @@ function startBoard(state = {}, scripts = ['markdown.js', 'board.js']) {
     column: (phase) => page.all('.col').find((c) => c.dataset.phase === phase),
     card: (id) => page.all('.card').find((c) => c.dataset.card === id) || null,
     open: (id) => page.card(id).querySelector('.card-open').dispatch('click'),
+    escape: (target = page.doc.activeElement) => {
+      const e = { key: 'Escape', target, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      const [bubble, capture] = doc.listeners.keydown;
+      capture(e);
+      for (let n = target; n; n = n.parentNode) for (const fn of n.listeners.keydown || []) fn(e);
+      bubble(e);
+    },
+    openQuestions: () => page.story.querySelector('.qa-head .collapse-toggle').dispatch('click'),
     get story() { return page.all('.story')[0] || null; },
     button: (label) => page.all('button').find((b) => b.textContent === label || b.getAttribute('aria-label') === label) || null,
     take: (type) => posted.filter((m) => m.type === type),

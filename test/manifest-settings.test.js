@@ -371,7 +371,7 @@ test('every key the code reads is still declared in the manifest', () => {
     'loopBoard.orchestrator.model', 'loopBoard.orchestrator.effort', 'loopBoard.orchestrator.groomConcurrency',
     'loopBoard.defaultWorkerModel', 'loopBoard.defaultGroomerModel', 'loopBoard.defaultWorkerEffort',
     'loopBoard.defaultGroomerEffort', 'loopBoard.defaultReviewerModel',
-    'loopBoard.maxAttachmentSizeMB', 'loopBoard.autoSyncTemplates', 'loopBoard.sidebarMarquee',
+    'loopBoard.maxAttachmentSizeMB', 'loopBoard.autoSyncTemplates', 'loopBoard.sidebarMarquee', 'loopBoard.storyPanel',
     'loopBoard.nudgeLoops', 'loopBoard.showWhatsNew', 'loopBoard.autoMigrateSettings',
     'loopBoard.contextLimit.percent', 'loopBoard.contextLimit.action', 'loopBoard.debug',
     'loopBoard.idleStop.enabled', 'loopBoard.idleStop.minutes', 'loopBoard.backup.days',

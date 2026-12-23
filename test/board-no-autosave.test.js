@@ -102,7 +102,7 @@ test('the story sections have no editor left: renderCard reaches them only throu
     assert.ok(!src.includes(placeholder), 'no "' + placeholder + '" placeholder');
   }
   const card = fn('renderCard');
-  assert.match(card, /for \(const \[name, label\] of STORY_SECTIONS\) \{\n\s+if \(\(t\[name\] \|\| ''\)\.trim\(\)\) body\.append\(renderReadOnlySection\(t, name, label, t\[name\]\)\);\n\s+\}/);
+  assert.match(card, /for \(const \[name, label\] of STORY_SECTIONS\) \{\n\s+if \(\(t\[name\] \|\| ''\)\.trim\(\)\) body\.append\(renderReadOnlySection\(t, name, label, t\[name\]\)\);\n\s+else body\.append\(missingSection\(label\)\);\n\s+\}/);
   for (const name of ['problem', 'description', 'goals', 'approach']) {
     assert.ok(!new RegExp('t\\.' + name + '\\b').test(card), 'renderCard reads t.' + name + ' only through the section list');
   }

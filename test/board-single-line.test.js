@@ -170,7 +170,7 @@ test('[G9] createDraft writes the composer copy into the skeleton before seriali
   assert.match(store, /import \{ parseTaskFile, serializeTaskFile, draftIndexParts \} from '\.\/taskfile';/);
   const c = code(draft);
   assert.match(c, /if \(\(t\.description \|\| ''\)\.trim\(\)\) \{/);
-  assert.match(c, /html: mdToHtml\(desc\)/);
+  assert.match(c, /descEl = desc \? renderReadOnlySection\(t, 'description', 'Description', desc\) : null;/);
   assert.match(c, /\n        descEl,/, 'painted in the open draft');
 });
 

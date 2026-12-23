@@ -1,3 +1,4 @@
+import { StoryPanelView } from './storypanel';
 import { workerHead } from './subagents';
 import {
   Board, DoneEntry, Task, Phase, Model, GroomerValue, ReviewerValue, TaskEffort, Effort, LoopId, TaskDefaults,
@@ -105,6 +106,8 @@ export interface WebBoard {
   love?: { count: number; final: boolean; onDemand: boolean; loved: boolean } | null;
   maxAttachmentSizeMB?: number;
   sidebarMarquee?: boolean;
+  storyPanel?: StoryPanelView;
+  doneTotal: number;
   workspaceName: string;
   defaultWorkerModel: Model;
   defaultWorkerEffort: Effort;
@@ -361,6 +364,7 @@ export function toWebviewBoard(
     defaultReviewerEffort: defaults.reviewerEffort,
     models,
     phases,
+    doneTotal: board.done.length,
     tags: tagCatalogue(board),
     tagsInUse: inUse,
     tagOverviews,

@@ -27,6 +27,7 @@ module.exports = {
 
     await rec.caption('2', 'It waits while a question is <b>still open</b>');
     await rec.hold(700);
+    await rec.click(ui.questionsHead(ctx, ID), { ms: 400 });
     await rec.click(ui.suggestion(ctx, ID), { ms: 600 });
     await rec.hold(1100);
 

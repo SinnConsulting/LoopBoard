@@ -9,8 +9,8 @@ const NAME = 'Orchestrator';
 const WIDTH = 420;
 
 module.exports = {
-  viewport: { width: 1000, height: 640 },
-  crop: { x: 48, y: 35, width: WIDTH, height: 605 },
+  viewport: { width: 1000, height: 720 },
+  crop: { x: 48, y: 35, width: WIDTH, height: 685 },
   workspace: () => ({ files: files([ID], { overrides: { [ID]: ['phase: inprogress', 'model: opus', 'effort: high'] } }) }),
   layout: { panel: false, feature: '', sidebarWidth: WIDTH, band: { left: 48, width: WIDTH, bare: true } },
   setup(host) {

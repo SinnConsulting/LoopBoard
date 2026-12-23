@@ -125,7 +125,8 @@ questions, an HTML-comment template) and `index-unknown.md`:
 ### Sidebar reveal timing — `test/reveal.test.js` (t-7440)
 - `revealTiming`: a new panel and an existing hidden panel defer the reveal to the webview's
   `ready`; only an existing visible panel posts it now. `describeRevealTiming` gives the verbose
-  `board-reveal` line (`posted now` / `deferred to ready` + reason). The controller's routing and
+  `board-reveal` line (`posted now` / `deferred to ready` + reason), after what was opened
+  (`describeRevealRequest`: story id, `phase <key>`, `whole board`, `tag overview`, `New Story`, search). The controller's routing and
   `BoardPanel.show` reading `panel.visible` before `reveal()` are pinned over the source text; the
   live first click is item 62 (untested).
 
@@ -134,7 +135,7 @@ questions, an HTML-comment template) and `index-unknown.md`:
   and the sidebar show the same number.
 - The whole `media/board.js` and `media/sidebar.js` run in a `vm` on the fake DOM of
   `test/board-page.js`: columns with counts and folds, small cards and their status line, the panel
-  with its section order and defaults, the Model button, previous and next, place kept over a refresh,
+  with its section order and defaults, the Models box, previous and next, place kept over a refresh,
   a held refresh, a story that changes phase or vanishes, one gate at a time, reorder by drag and by
   key, the drop on another column, the switch, one search, the composer over a refusal, a visit
   elsewhere and a reload, typed text over all of it, a refused title, every way that opens a story,
@@ -142,6 +143,20 @@ questions, an HTML-comment template) and `index-unknown.md`:
 - `test/board-cards-start.test.js`: `loopBoard.cardsStartCollapsed` is gone and the settings cleanup
   removes a stored value.
 - Widths, heights, the native drag and the look need a browser: item 93.
+
+### Story panel and board section: `test/board-panel.test.js`, `test/sidebar-waits.test.js` (t-bad9)
+- A phase from the sidebar, the position from the setting and from the button, resizing by drag, key and
+  double-click with its limits, its minimum, maximum and current size for screen readers, a refresh held
+  during a drag, tolerant reading of stored sizes, the counts per phase, Done with the total of the
+  whole archive. The look and the real drag need a browser: item 93.
+
+### Story boxes, Escape, dependency chips and tag colors: `test/board-story-boxes.test.js`, `test/board-escape.test.js`, `test/board-card-chips.test.js` (t-bad9)
+- Every box folds, Feedback, Attachments and a draft's Description too, with a count or preview, the
+  choice kept per story and the focus kept on the head; adding feedback opens the editor in one step.
+- Escape closes, keeps unsaved text and names it, also from a clean field and in the New Story form.
+- A small card and the opened story draw the same dependency chips; a tag has its color from `tags.md`
+  on cards, in the story, on Done and in the overview, and is grey only without one.
+- A file dropped from the Finder and the look of the boxes need a real window: item 93.
 
 ### Recorder and role-loop examples: `test/showcase-host.test.js`, `test/role-loop-examples.test.js` (t-bad9)
 - The recorder's mini host draws exactly the extension's loops and answers every loop message found in
@@ -540,8 +555,8 @@ New v2 checklist (from REFACTORING.md Phase 8):
     count (the count stays); answering the LAST question makes the badge appear immediately with no
     board refresh, and un-answering a row hides it again. A Feedback card never shows the badge,
     however many of its answers are filled, and a New card with a blank answer never shows it.
-23. **Top bar (t-bad9, replaces the t-c3b7 heading and last-synced slot):** search, **Waits on you**
-    and **New Story** in one row at every width; no project name, no "last synced", no tabs.
+23. **Top bar (t-bad9, replaces the t-c3b7 heading and last-synced slot):** search, **Tags** (while a tag
+    is defined or in use), **Waits on you** and **New Story** in one row at every width; no project name, no "last synced", no tabs.
 
 24. **Scheduled loop actions (t-77d1):** LEFT-click still acts immediately on all three row
     buttons — ▶ spawns, ♻ disposes and respawns, ■ disposes — and opens no popover. RIGHT-click a
@@ -739,8 +754,8 @@ and likewise cannot be verified headless.
     Docker suite does not cover any of it — this checklist is the acceptance path, exactly as for
     t-col1 / t-7411 / t-7679. On a **New** card that has open questions:
 
-    **Default (t-bad9):** with no saved section state every section of an opened story is OPEN except
-    **Approach**, each with a chevron in its header.
+    **Default (t-bad9):** with no saved section state every section of an opened story is folded,
+    **Open questions** too, each with a chevron in its header.
 
     **Independent fold:** click the Description chevron → only that section folds; the questions
     panel and the rest of the story are untouched. Same in reverse for the Open questions chevron: its
@@ -1185,7 +1200,7 @@ and likewise cannot be verified headless.
     `DETAIL_SECTIONS`, `media/board.css`) and cannot reach it, so this checklist is the acceptance
     path.
     - On any non-draft card the three sections render in file order — **Problem, Description,
-      Goals** — each with the t-aee3 chevron, an uppercase section title, and (when folded) a
+      Goals**: each with the t-aee3 chevron, a section title, and (when folded) a
       one-line preview: the first non-empty line, markdown stripped, which for Goals is the first
       bullet. Empty sections still show their header plus the italic `Add a problem statement…` /
       `Add a description…` / `Add goals…` affordance.
@@ -1206,10 +1221,10 @@ and likewise cannot be verified headless.
       `.loopboard/tasks/<id>.md` — `debug.log` shows one `patch` line naming the field and
       `.loopboard/TODO.md` is byte-for-byte unchanged on disk. The file on disk shows the section
       in canonical order (Problem above Description, Goals below it).
-    - The sections start open except Approach (t-bad9); each section's own chevron folds it, and the
+    - The sections start folded (t-bad9); each section's own chevron folds it, and the
       fold survives a panel hide/reveal (`vscode.setState`).
     - The search matches text that appears only in Problem or only in Goals.
-    - **Done:** an opened archived story shows Delivered, Goals, Problem and Description read-only
+    - **Done:** an opened archived story shows Delivered, Problem, Description and Goals read-only
       (only the sections that exist), each markdown-rendered with clickable links.
     - **No backfill:** an existing task file without the two sections opens with both empty and its
       `TODO.md` entry untouched; a task file that already had a hand-written `## Problem` at the
@@ -1379,8 +1394,8 @@ and likewise cannot be verified headless.
 
 51. **Which sections start open (t-bad9, replaces the t-d5f2 item): UNTESTED in the live webview.**
     `isSectionCollapsed` is pinned by `test/board-section-folds.test.js`, order and defaults by
-    `test/board-flow.test.js`. Open a story in each phase: Open questions, Delivered, Goals, Problem and
-    Description are open, **Approach** is folded to its one-line preview. A fold set by a chevron
+    `test/board-flow.test.js`. Open a story in each phase: every section, Open questions too,
+    is folded to its one-line preview, and the boxes use the full width. A fold set by a chevron
     survives a loop write, another activity-bar view and a window reload, and touches no other story.
 
 52. **Multi-line text safety (t-c4d1) — UNTESTED in the live webview:** the host rule, the writer
@@ -1677,10 +1692,10 @@ and likewise cannot be verified headless.
     `loopBoard.debug` to `verbose` and keep `.loopboard/debug.log` open.
     - With the board (a) closed, (b) open but hidden behind another editor tab, and (c) open and
       visible, ONE click on the sidebar's **New Story** opens the board with the composer in
-      the panel on the right and its textarea focused. The log shows `board-reveal` with
-      `deferred to ready (new panel)`, `deferred to ready (hidden panel)` and
-      `posted now (visible panel)` respectively.
-    - In (b), a story under **Waits on you** also opens in the panel on the first click.
+      the panel, at the right or at the bottom as `loopBoard.storyPanel` says, and its textarea focused.
+      The log shows `board-reveal` with `New Story: deferred to ready (new panel)`, `New Story: deferred to
+      ready (hidden panel)` and `New Story: posted now (visible panel)` respectively.
+    - In (b), a story under **In Progress** also opens in the panel on the first click.
 63. **Show some love: the sidebar's thank-you card (t-b6fa) — UNTESTED in the live webview:** the
     decision (first at 10, "Maybe later" once at +25, links keep the card, never again after a
     dismissal), the three host
@@ -1840,16 +1855,16 @@ and likewise cannot be verified headless.
       with free text and with `is:draft`.
     - Done cards: their tags show as read-only chips (no dot menu, no ×, no ＋ tag); a chip name
       still opens the overview.
-    - Sidebar: the Tags section is absent while no active or Done task carries a tag (even with a
-      non-empty `tags.md`), and appears as ONE "Tag overview" entry with the number of tags in use —
-      no row, swatch, count or highlight per tag.
+    - Sidebar: a **Tags** section between Board and Loops with ONE row, **Tag overview**, and the number of tags, while `tags.md` or a task holds
+      one; no row, swatch or highlight per tag. The board's **Tags** button shows under the same rule,
+      opens the overview and, pressed again, leads back; below 700 px it is only its icon.
     - Overview: that entry opens the overview in place of the columns (the last-chosen
       tag, else the first in use); a chip name on an active card and on a Done card opens that
       tag's. It shows a tag picker with a swatch, a thin bar and `done/total` per tag (click
       switches the tag), `% done` and "`D` of `T` tasks done · `O` open", one bar segmented by
       phase with a legend whose entries jump to their group, and one collapsible group per
       non-empty phase in pipeline order (id, DRAFT marker, title, other tag pills, unanswered
-      count, model badge). A row click opens the story on the right beside the overview. The open
+      count, model badge). A row click opens the story in the panel over the overview. The open
       overview, the folded groups and the last-chosen tag survive a webview reload; **Back to the
       board** or typing a search leads back to the columns.
     - A groomer that coins a tag appends `- <name>` to `.loopboard/tags.md`; the board picks it up
@@ -1957,7 +1972,7 @@ and likewise cannot be verified headless.
     `test/board-review-feedback.test.js`, `test/board-reorder.test.js`; the store and controller
     IO below cannot run in the Docker suite. Keep `TODO.md` and the task's `tasks/<id>.md` open.
     - On a non-draft card in each of New, Backlog, In Progress, Feedback and Review, Problem,
-      Description, Goals and Approach show in that order, each only when it has text, folded to a
+      Description, Goals and Approach show in that order, one without text as "Not written yet", folded to a
       preview. Opened, clicking the text opens no editor and toggles nothing; there is no textarea,
       Save, `Add a ...` placeholder or ＋ Attach. A DRAFT card's text editor is unchanged and its
       Description copy stays read-only.
@@ -1968,7 +1983,7 @@ and likewise cannot be verified headless.
     - Keep text selected while a loop (or a hand edit) writes `TODO.md`: the selection survives and
       the board does not repaint; click elsewhere to release it and the change appears within a
       moment. With nothing selected and no field focused, a write repaints at once.
-    - An opened Done story shows Delivered, Goals, Problem, Description, Approach (those present).
+    - An opened Done story shows Delivered, Problem, Description, Goals, Approach (those present).
     - Drop a file on a small groomed card: the story opens and its feedback composer opens holding
       the `[name](.loopboard/cache/<id>/...)` link with Save enabled; the file is under
       `.loopboard/cache/<id>/`, while `TODO.md` and `tasks/<id>.md` are unchanged on disk. Save →
@@ -2106,9 +2121,9 @@ and likewise cannot be verified headless.
     Source text is pinned in `test/board-feedback-draft.test.js` and `test/question-status.test.js`.
     - A Feedback card shows Groom with and Groom effort before Work with, On hold last; a pick
       writes `groomer:` / `groomer-effort:`.
-    - Routing picks in every phase (t-2362 second review feedback, behind one button since t-bad9, also
+    - Routing picks in every phase (t-2362 second review feedback, in one folded box since t-bad9, also
       UNTESTED in the F5 host): an opened story in each of New, Backlog, In Progress, Feedback and
-      Review shows, behind its Model button, Groom with, Groom effort, Work with, Work effort, Review
+      Review shows, behind its Models head, Groom with, Groom effort, Work with, Work effort, Review
       with, Review effort, one pair per row; a small card and an archived story show none. On a Backlog,
       In Progress and Review story a Groom with pick writes `groomer:` and a Groom effort pick
       `groomer-effort:` to that entry only (the default option removes the key); the hold badge stays
@@ -2296,11 +2311,11 @@ and likewise cannot be verified headless.
     heights were measured in the recorder's Chromium, not in VS Code. In a dark and in a light theme:
     - At about 980 px editor width all six columns show without sideways scrolling, Done as a strip;
       between 700 and 930 px the columns scroll sideways; each column scrolls on its own.
-    - Drag the editor below 700 px: the phases stand below each other, an opened story covers the list,
-      Close leads back to the same place. At 330 px nothing scrolls sideways and no button covers a
+    - Drag the editor below 700 px: the phases stand below each other, a story opened on the right covers the
+      list, one at the bottom only its lower part, Close leads back to the same place. At 330 px nothing scrolls sideways and no button covers a
       title. Phases without a story share small headings above the first one, which starts near the top
       even when only Review holds a story; a click on such a heading still folds and unfolds.
-    - Put the cursor into the search field, let a loop add a story, click it under **Waits on you**: it
+    - Put the cursor into the search field, let a loop claim a story, click it under **In Progress**: it
       opens, the typed text and the cursor stay, and no "not found" message follows.
     - Click, Enter and Space on a card open the story; Tab reaches card, tag, grip and Promote with a
       visible focus ring; Close puts the focus back on the card.
@@ -2312,17 +2327,39 @@ and likewise cannot be verified headless.
       writes: nothing repaints until you leave the field, then every column and the panel keep their place.
     - Hide the board behind another editor and reload the window with a story open, a column folded, a
       search typed and the switch on: all of it comes back.
-    - Sidebar: at most six stories under **Waits on you**, then "N more", which turns the switch on; the
-      number equals the switch and the LoopBoard icon; the loop rows look as before; no phase list.
+    - Sidebar: no list of waiting stories; "You are all set" only while nothing waits. The yellow numbers
+      add up to the switch and the LoopBoard icon; the loop rows look as before.
+    - Sidebar **Board** section: six phases with counts, Done with the whole archive and never waiting, words such as `1 ready` in yellow, `1 /` before
+      the count below 270 px. With the board tab closed, a phase row opens it showing only that
+      column and "Search in <phase>"; the **Board** heading, or a click on the column's own heading,
+      shows the whole board again, Done folded.
+    - Escape closes the opened story, also right after a click on its card. With unsaved text a first
+      Escape in the field discards the text, elsewhere it only shows a hint that names the unsaved text. An open select or tag
+      palette takes the Escape first.
+    - An opened story shows Models, Open questions and Feedback, then a gap and the sections. A click
+      anywhere on a head folds and unfolds it; Save All beside the questions still saves.
+    - An opened story is one stack of equal boxes, in a dark and in a light theme; a groomed story without
+      Problem, Goals or Approach names them with "Not written yet". Feedback, attachments, a draft's
+      Description and Models share the look; Enter or Space on a head folds it and keeps the focus there.
+    - Small cards show their "depends on" chips and colored tags as the opened story does; a click on a chip
+      opens the dependency. A tag without a color in `tags.md` is grey, as in the old layout.
+    - Story panel: drag its edge at the right and at the bottom; it lies above the columns, which do not move, up
+      to 48 px before the other side. At the bottom the last card of a long column scrolls into view.
+      The button beside previous and next moves it at once and changes `loopBoard.storyPanel`; the
+      settings page moves it too. Close the tab, reopen it, reload the window: position and both sizes
+      are kept. Double-click resets, arrow keys on the focused edge resize. Below 700 px a story on the
+      right covers the list without an edge, at the bottom only its lower part.
     - An empty workspace shows the five steps; they are gone after the first draft.
-94. **Role-loop examples in a live window (t-bad9): UNTESTED through `/loop`.** About 70 minutes, uses
-    your own Claude usage. In a new folder with `git init` and `LoopBoard: Initialize Workspace`:
+94. **Role-loop examples in a live window (t-bad9): UNTESTED through `/loop`.** Up to two and a half
+    hours for the two scheduled passes and the restart, mostly waiting; uses your own Claude usage. In a new folder with `git init` and `LoopBoard: Initialize Workspace`:
     - Copy `docs/examples/role-loops/news-fetch/` to `.claude/skills/news-fetch/`, its `feeds.txt` to
       `news/feeds.txt`, and the `news` entry of the example `LOOP.json` to `.loopboard/LOOP.json`. Press ▶
       on **News radar** and confirm Claude's question whether you trust the folder.
-    - The first pass fills `news/digest.md` and `.loopboard/loops/news.md`. After the first scheduled pass
-      (30 minutes) `last pass` has moved. Press ♻: the new session says `not due` and changes neither file.
-      Wait for the next scheduled pass (30 minutes): `last pass` moves again.
+    - The first pass fills `news/digest.md` and `.loopboard/loops/news.md`. Then wait until
+      `last pass` in the state file moves. Only such a pass counts: a scheduled pass can come early, then
+      it says `not due` and changes nothing because fewer than 25 minutes have passed, or up to 15 minutes
+      late, so one counted pass takes about 70 minutes in the worst case.
+    - Press ♻: the new session says `not due` and changes neither file. Wait again until `last pass` moves.
     - `grep -oE '\]\(https?://[^)]+\)' news/digest.md | sort | uniq -d` prints nothing: no link twice.
     - The topic reviewer leaves `TODO.md` byte-identical for a clean delivery and writes task, commit and
       result to its state file; a finding appears as one `feedback:` line and the Orchestrator reworks the
@@ -2332,3 +2369,25 @@ and likewise cannot be verified headless.
 95. **README and pictures (t-bad9): needs a human eye.** Read `README.md` on GitHub's branch view before
     the merge. Its pictures load from `main`, so check them there after the merge, and on the Marketplace
     page after the release.
+96. **Cmd+J flickers and the terminal panel stays (t-bad9): cause NOT proven, needs a human at the
+    keyboard.** Set `loopBoard.debug` to `info`, start the Orchestrator so that its terminal is open, and
+    run `Developer: Toggle Keyboard Shortcuts Troubleshooting` (it writes every key press and the command it
+    ran to the Output panel's **Window** log; the same lines are in `window.log` under
+    `Developer: Open Logs Folder`). Press Cmd+J about 20 times in each place, two seconds apart, and note
+    how often the panel flickers or stays:
+    1. the cursor in the board (first in the search field, then after a click on a card);
+    2. the cursor in the LoopBoard sidebar (click a phase row first);
+    3. the cursor in a text editor;
+    4. the cursor in the Orchestrator's terminal;
+    5. the cursor in another extension's or VS Code's own webview, for example a Markdown preview;
+    6. the same as 5 with LoopBoard disabled for this workspace.
+    7. When it happens, note the time and compare: two `workbench.action.togglePanel` lines a few
+       milliseconds apart for ONE key press mean the press ran twice in VS Code. One line, and a
+       `loop-recycle`, `loop-spawn` or `loop-reveal` line in `.loopboard/debug.log` within a second, mean
+       LoopBoard showed the terminal again. Neither means a third cause.
+    8. Separately, without any key press: with the Orchestrator's terminal as the only one, press ♻. The
+       panel closes and opens again, because VS Code hides the panel when the last terminal closes
+       (`terminal.integrated.hideOnLastClosed`, on by default) and LoopBoard shows the new terminal
+       400 ms later.
+    Flickers in 1, 2 and 5 but not in 3 and 4, and still in 6, are VS Code's double key handling in
+    webviews on macOS (microsoft/vscode#109702 is the same symptom), not a LoopBoard bug.

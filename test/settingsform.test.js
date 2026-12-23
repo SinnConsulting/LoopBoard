@@ -200,7 +200,7 @@ test('the real manifest renders as the three agreed sections', () => {
   );
   assert.deepEqual(
     form.sections.find((s) => s.title === 'Board & Workspace').controls.map((c) => c.key),
-    ['loopBoard.maxAttachmentSizeMB', 'loopBoard.autoSyncTemplates', 'loopBoard.sidebarMarquee', 'loopBoard.debug', 'loopBoard.showWhatsNew', 'loopBoard.autoMigrateSettings', 'loopBoard.backup.days']
+    ['loopBoard.maxAttachmentSizeMB', 'loopBoard.autoSyncTemplates', 'loopBoard.sidebarMarquee', 'loopBoard.storyPanel', 'loopBoard.debug', 'loopBoard.showWhatsNew', 'loopBoard.autoMigrateSettings', 'loopBoard.backup.days']
   );
 });
 

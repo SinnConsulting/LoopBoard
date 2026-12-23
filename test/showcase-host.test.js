@@ -13,7 +13,7 @@ const { LOOP_JSON } = require(path.join(studio, 'lib', 'roles.js'));
 const { pickNames, runPool, describeFailures } = require(path.join(studio, 'lib', 'run.js'));
 const { LOOPS } = require('../out-test/model.js');
 const { parseRoleLoops, roleLoopEntries } = require('../out-test/roleloops.js');
-const { openSidebar } = require('./board-page.js');
+const { openSidebar, startBoard } = require('./board-page.js');
 
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
 const newHost = () => new Host({ files: { ...files(['t-4f2a', 't-5e61', 't-a13f', 't-7b3e']), 'LOOP.json': LOOP_JSON } });
@@ -72,6 +72,24 @@ test('a click in the real sidebar on the mini host payload is a message the mini
   assert.equal(host.webBoard().loops.find((l) => l.id === 'news').running, true);
 });
 
+test('the mini host keeps the position and the size of the story panel, and answers what the board sends for them', async () => {
+  const host = newHost();
+  assert.deepEqual(host.webBoard().storyPanel, { position: 'right', sizes: {} });
+  const page = startBoard({ openId: 't-4f2a' });
+  page.send({ type: 'board', board: host.webBoard() });
+  page.posted.length = 0;
+  page.button('Move the panel to the bottom').dispatch('click');
+  page.all('.stage')[0].getBoundingClientRect = () => ({ width: 1000, height: 600 });
+  page.all('.panel-edge')[0].dispatch('dblclick');
+  assert.deepEqual(page.posted.map((m) => m.type), ['panelPosition', 'panelSize']);
+  for (const msg of page.posted) await host.receive('board', msg);
+  assert.deepEqual(host.webBoard().storyPanel, { position: 'bottom', sizes: { bottom: 340 } });
+  const phase = [];
+  host.post = async (frame, msg) => { phase.push([frame, msg.type, msg.columns]); };
+  await host.receive('sidebar', { type: 'reveal', columns: 'review' });
+  assert.deepEqual(phase, [['board', 'reveal', 'review']]);
+});
+
 test('an error in the mini host fails the scene that caused it', async () => {
   const host = newHost();
   host.track(host.receive('board', { type: 'nonsense' }));
@@ -128,7 +146,11 @@ test('a failing scene does not stop the others, and every failure is named', asy
   assert.match(record, /if \(failed\.length\) \{\n\s*console\.error\(describeFailures\(failed, names\.length\)\);\n\s*process\.exitCode = 1;/);
 });
 
-test('no scene or article clicks a phase tab, sets a state of the tab layout or reads a loop by its model', () => {
+test('no scene or article clicks a phase tab, sets a state of the tab layout or reads a loop by its model; every locator has a user', () => {
+  for (const [name] of Object.entries(require(path.join(studio, 'lib', 'ui.js')))) {
+    const users = ['scenes', 'articles'].flatMap((dir) => fs.readdirSync(path.join(studio, dir)).map((f) => read('docs', 'showcase', 'studio', dir, f)));
+    assert.ok(users.some((text) => text.includes('ui.' + name)), 'lib/ui.js: ' + name + ' has a user');
+  }
   for (const dir of ['scenes', 'articles']) {
     for (const f of fs.readdirSync(path.join(studio, dir))) {
       const text = read('docs', 'showcase', 'studio', dir, f);

@@ -40,6 +40,7 @@ module.exports = {
     await rec.hold(900);
     await rec.click(ui.openStory(ctx, id), { ms: 500 });
     await rec.caption('3', 'It <b>asks</b> what it cannot decide');
+    await rec.click(ui.questionsHead(ctx, id), { ms: 400 });
     await rec.light(ui.questions(ctx, id), 1900);
     await rec.click(ui.suggestion(ctx, id), { ms: 600 });
     await rec.caption('4', 'One click answers it');
