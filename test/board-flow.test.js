@@ -380,6 +380,67 @@ test('typing a search leaves the tag overview for the columns without replacing 
   assert.equal(page.saved.overviewTag, null);
 });
 
+test('a phase without a visible story is marked bare and keeps its heading and count, also during a search', () => {
+  const page = openBoard([entry('t-1', 'One', 'review')]);
+  const bare = () => page.all('.col.bare').map((c) => c.dataset.phase);
+  assert.deepEqual(bare(), ['new', 'backlog', 'inprogress', 'feedback', 'done']);
+  assert.ok(page.all('.col').every((c) => c.querySelector('.col-head') && c.querySelector('.phase-count').textContent !== ''));
+  page.input.focus();
+  page.type('nothing like this');
+  assert.ok(bare().includes('review'));
+  page.type('one');
+  assert.ok(!bare().includes('review'));
+});
+
+test('a sidebar click on a story that only the held refresh knows opens it, keeps the typed text and warns of nothing', () => {
+  const later = [...TASKS(), entry('t-new', 'Fresh from disk', 'new')];
+  const page = openBoard(TASKS(), DONE());
+  page.input.focus();
+  page.key('alp');
+  page.input.setSelectionRange(1, 2);
+  page.send({ type: 'board', board: payload(later, DONE()) });
+  assert.equal(page.card('t-new'), null, 'the refresh is held');
+  page.send({ type: 'reveal', taskId: 't-new', phase: 'new' });
+  assert.equal(page.story.dataset.task, 't-new');
+  assertSame(page.doc.activeElement, page.input, 'the cursor stays in the search field');
+  assert.deepEqual([page.input.value, page.input.selectionStart, page.input.selectionEnd], ['alp', 1, 2]);
+  page.send({ type: 'board', board: payload(TASKS(), DONE()) });
+  assert.equal(page.story.dataset.task, 't-new', 'the next refresh is held again');
+  page.send({ type: 'board', board: payload(later, DONE()) });
+  page.input.blur();
+  page.doc.listeners.focusout.forEach((fn) => fn());
+  page.tick(50);
+  assert.equal(page.all('.toast').length, 0);
+  assert.equal(page.story.dataset.task, 't-new');
+});
+
+test('the same click while an answer is being typed keeps the answer, and a story nobody knows still warns', () => {
+  const page = openBoard(TASKS(), DONE());
+  page.open('t-b');
+  const answer = page.story.querySelector('textarea');
+  answer.focus();
+  answer.value = 'Half an ans';
+  answer.dispatch('input');
+  page.send({ type: 'board', board: payload([...TASKS(), entry('t-new', 'Fresh', 'new')], DONE()) });
+  page.send({ type: 'reveal', taskId: 't-new', phase: 'new' });
+  assert.equal(page.story.dataset.task, 't-new');
+  page.open('t-b');
+  assert.equal(page.story.querySelector('textarea').value, 'Half an ans');
+  page.send({ type: 'reveal', taskId: 't-none', phase: 'new' });
+  assert.equal(page.story.dataset.task, 't-b');
+  assert.match(page.all('.toast')[0].textContent, /t-none not found/);
+});
+
+test('text selected on the board holds the refresh, and the click opens the story all the same', () => {
+  const page = openBoard(TASKS(), DONE());
+  const selected = { isCollapsed: false, anchorNode: page.card('t-a') };
+  page.doc.getSelection = () => selected;
+  page.send({ type: 'board', board: payload([...TASKS(), entry('t-new', 'Fresh', 'new')], DONE()) });
+  assert.equal(page.card('t-new'), null);
+  page.send({ type: 'reveal', taskId: 't-new', phase: 'new' });
+  assert.equal(page.story.dataset.task, 't-new');
+});
+
 test('reveals from the sidebar: N more turns the switch on, the questions mark searches, New Story opens the composer', () => {
   const page = openBoard(TASKS(), DONE(), { openId: 't-e', userQuery: 'x' });
   page.send({ type: 'reveal', waiting: true });
@@ -440,7 +501,9 @@ test('a held answer updates the small card in place while the panel keeps the fo
 test('width is one CSS media query: a list with a full-width story below 700 px, no script that measures', () => {
   const at = css.indexOf('@media (max-width: 699px) {');
   const narrow = css.slice(at, css.indexOf('\n}', at));
-  assert.match(narrow, /\.cols \{ flex-direction: column;/);
+  assert.match(narrow, /\.cols \{ flex-flow: row wrap;/);
+  assert.match(narrow, /\.col \{ flex: 0 0 100%;/, 'a phase with stories takes a line of its own');
+  assert.match(narrow, /\.col\.bare, \.col\.folded:not\(\[data-phase="done"\]\) \{ flex: 0 0 auto; \}/, 'phases without a visible story share a line');
   assert.match(narrow, /\.drawer \{ width: 100%;/);
   assert.match(css, /@media \(min-width: 700px\) \{[^@]*\.col\.folded \{[^}]*width: 38px;/);
   assert.match(css, /\.drawer \{[^}]*width: 470px; max-width: 100%;/);

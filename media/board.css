@@ -536,16 +536,19 @@ textarea { resize: vertical; }
   .col.folded .phase-count { min-width: 0; padding: 4px 1px; }
 }
 @media (max-width: 699px) {
-  .topbar { padding: 8px 10px; }
+  .topbar { padding: 6px 10px; }
   .topbar .tb-new { padding: 0 7px; }
   .tb-new-label { display: none; }
   .search-bar.searching ~ .waits-toggle .waits-label { display: none; }
-  .cols { flex-direction: column; gap: 4px; padding: 8px; overflow-x: hidden; overflow-y: auto; }
-  .col { flex: none; min-width: 0; }
-  .col-head { padding: 6px 10px; }
+  .cols { flex-flow: row wrap; align-content: flex-start; gap: 3px; padding: 4px 8px 8px; overflow-x: hidden; overflow-y: auto; }
+  .col { flex: 0 0 100%; min-width: 0; }
+  .col-head { padding: 3px 10px; }
   .results { overflow: visible; padding-top: 2px; }
-  .col:has(.cards:empty) .col-head { padding: 1px 10px; font-weight: 400; }
-  .results:has(.cards:empty) { display: none; }
+  .col.bare, .col.folded:not([data-phase="done"]) { flex: 0 0 auto; }
+  .col.bare .col-head, .col.folded:not([data-phase="done"]) .col-head { gap: 3px; height: 16px; padding: 0 4px; font-size: 10.5px; line-height: 16px; }
+  .col.bare .col-head { font-weight: 400; }
+  .col.bare .phase-count, .col.folded:not([data-phase="done"]) .phase-count { min-width: 0; padding: 0 3px; font-size: 10px; line-height: 12px; }
+  .col.bare .results { display: none; }
   .pane-inner { padding: 14px 12px; }
   .drawer { width: 100%; border-left: none; }
   .story-body { padding: 12px 14px 20px; }

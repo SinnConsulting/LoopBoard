@@ -692,6 +692,7 @@
   function updateCount(column, key) {
     const total = phaseList(key).length;
     const shown = filterList(phaseList(key)).length;
+    column.classList[shown ? 'remove' : 'add']('bare');
     column.querySelector('.phase-count').textContent = shown === total ? String(total) : shown + '/' + total;
   }
   function renderResults(key) {
@@ -1418,11 +1419,12 @@
     }
     openFeedbackComposer(u, -1, link);
   }
-  function findBoardTask(taskId) {
-    if (!board) return null;
-    for (const key in board.phases) for (const t of board.phases[key]) if (t.id === taskId) return t;
+  function findIn(source, taskId) {
+    if (!source) return null;
+    for (const key in source.phases) for (const t of source.phases[key]) if (t.id === taskId) return t;
     return null;
   }
+  function findBoardTask(taskId) { return findIn(board, taskId); }
   function applyAttachedMirror(taskId, msg) {
     const t = findBoardTask(taskId);
     if (!t) return;
@@ -2489,6 +2491,7 @@
   }
   function revealTask(taskId, phase) {
     if (!board) return;
+    if (!findBoardTask(taskId) && findIn(pendingBoard, taskId)) applyBoard(pendingBoard);
     if (findBoardTask(taskId)) { openStory(taskId); return; }
     if (phase === 'done') pushToast('info', taskId + ' is done. The board loads the newest 50 done stories, this one is in DONE.md.');
     else pushToast('warning', taskId + ' not found');
