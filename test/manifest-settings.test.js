@@ -1,11 +1,4 @@
 'use strict';
-// Manifest invariants for `contributes.configuration` (t-sgrp).
-//
-// These are the goals 1–3 backstop: the section layout, the (now empty) Beta area and — the one that
-// matters for security — `"scope": "application"` on EVERY key. Without the scope assertion a
-// future setting added without a scope would quietly fall back to `window` and become settable from
-// a cloned repo's `.vscode/settings.json`, which is exactly the door this story closed. The check
-// has no exception list on purpose: a new key fails the suite rather than opening it.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,26 +16,11 @@ const entries = () => {
   return out;
 };
 
-// t-2047 graduated the delegation pair out of Beta; t-0e99 removed both (delegation is always on,
-// and `loopBoard.defaultReviewerModel` replaced the review switch). The settings migration panel
-// is what still knows the old ids (src/settingsmigrate.ts).
 const REMOVED_KEYS = [
   'loopBoard.delegateWork', 'loopBoard.delegateReview',
   ...['opus', 'sonnet', 'fable'].flatMap((m) => ['model', 'effort', 'groomConcurrency'].map((f) => `loopBoard.models.${m}.${f}`)),
 ];
 
-// WHEN a changed setting takes effect. `restart` = frozen into the spawn command, so a running loop
-// keeps what it was spawned with; `live` = read on demand. There is no third class: every
-// `getConfiguration` call in `src/` sits inside a closure taken at use time, so nothing is frozen at
-// activation and no setting needs a window reload.
-//
-// This list is the SPAWN-COMMAND reality, hand-kept against `src/loop.ts`: `buildClaudeBase`
-// (permissionMode, the orchestrator's `--model` and `--effort`), `buildLoopCommand` (interval,
-// grooming cap, the enabled task models with their effort ranges and the five per-task defaults,
-// t-0e99) and the terminal env (`aliasEnv`: each model id) are the only places a setting is baked in.
-// Adding a setting to package.json without classifying it — or classifying one this list does not
-// know — turns the suite red, which is the whole point: an absent marker on the settings page is
-// then information ("this one is live"), never an oversight.
 const RESTART_KEYS = [
   'loopBoard.permissionMode',
   'loopBoard.loopInterval',
@@ -51,9 +29,6 @@ const RESTART_KEYS = [
   'loopBoard.defaultWorkerEffort', 'loopBoard.defaultReviewerModel', 'loopBoard.defaultReviewerEffort',
   ...['opus', 'sonnet', 'fable', 'haiku'].flatMap((m) => ['enabled', 'modelId', 'minEffort', 'maxEffort'].map((f) => `loopBoard.models.${m}.${f}`)),
 ];
-// The one sentence every `restart` description ends with, so the NATIVE settings editor — which
-// cannot render the page's marker — states the same fact in the same words. Imported, not retyped:
-// it is the same constant the page and the grid note are built from.
 const { APPLIES_RESTART_SENTENCE } = require('../out-test/settingsform.js');
 
 test('the three sections are declared in the agreed order', () => {
@@ -107,9 +82,6 @@ test('orders are renumbered in tens and unique within their section', () => {
 });
 
 test('no Beta section exists and no shipped key carries a Beta marker (t-2047)', () => {
-  // The last two Beta keys graduated; the empty section was deleted rather than left drawn as an
-  // empty heading. The tag-driven rendering stays for future betas and is covered by a synthetic
-  // manifest in test/settingsform.test.js. A new beta must re-add all three markers together.
   assert.ok(
     !sections.some((s) => /beta|experimental/i.test(s.title)),
     'a Beta section is declared again — add its keys, markers and tests together'
@@ -153,8 +125,6 @@ test('t-0e99 declares the orchestrator, the five defaults and per model its togg
     assert.deepEqual(all[`loopBoard.models.${m}.maxEffort`].enum, efforts, m);
     assert.equal(all[`loopBoard.models.${m}.maxEffort`].default, m === 'opus' ? 'xhigh' : 'max', m);
   }
-  // Role defaults (owner decision 2026-10-14, the owner's own settings page): groomer, worker and
-  // reviewer Opus; every role default sits on a model that ships ON.
   assert.equal(all['loopBoard.defaultGroomerModel'].default, 'opus');
   assert.equal(all['loopBoard.defaultWorkerModel'].default, 'opus');
   assert.equal(all['loopBoard.defaultReviewerModel'].default, 'opus');
@@ -170,11 +140,10 @@ test('t-0e99 declares the orchestrator, the five defaults and per model its togg
     }, `${m}: the host fallback equals the manifest default`);
   }
   for (const [key, prop] of Object.entries(all)) {
-    if (key === 'loopBoard.permissionMode') continue; // `--permission-mode auto` is the CLI's own mode
+    if (key === 'loopBoard.permissionMode') continue;
     assert.ok(!(prop.enum || []).includes('auto'), `${key} still offers auto`);
     assert.ok(!/`auto`/.test(prop.markdownDescription), `${key} still describes auto`);
   }
-  // Every one of them is application-scoped (asserted for all keys above) and lives in section 1.
   const first = Object.keys(sections[0].properties);
   for (const key of [...Object.keys(all).filter((k) => k.startsWith('loopBoard.orchestrator.') || k.startsWith('loopBoard.models.'))]) {
     assert.ok(first.includes(key), `${key} must sit in ${sections[0].title}`);
@@ -204,7 +173,6 @@ test('new defaults: context limit 35 (t-2047), an Opus review subagent by defaul
   assert.equal(all['loopBoard.contextLimit.percent'].default, 35);
   assert.equal(all['loopBoard.contextLimit.action'].default, 'recycle');
   assert.equal(all['loopBoard.defaultReviewerModel'].default, 'opus');
-  // Each description says which state is the default.
   assert.match(all['loopBoard.contextLimit.percent'].markdownDescription, /`35` \(default\)/);
   assert.match(all['loopBoard.defaultReviewerModel'].markdownDescription, /`none`: no review subagent/);
   assert.match(all['loopBoard.defaultReviewerModel'].markdownDescription, /Any model \(default `opus`\)/);
@@ -212,8 +180,6 @@ test('new defaults: context limit 35 (t-2047), an Opus review subagent by defaul
 });
 
 test('with every setting unset, the spawn names the shipped defaults and a loop trips at 35%', () => {
-  // What the host hands the pure modules when nothing is set: the manifest defaults, fed through the
-  // real prompt builder and the real trip rule.
   const all = Object.fromEntries(entries().map((e) => [e.key, e.prop]));
   const { buildLoopCommand } = require('../out-test/loop.js');
   const { sanitizeContextPercent, shouldTrip } = require('../out-test/context.js');
@@ -236,15 +202,9 @@ test('with every setting unset, the spawn names the shipped defaults and a loop 
   assert.equal(shouldTrip(34, threshold, 's1', undefined), false, 'not below 35%');
 });
 
-// t-2047 decision 2: the host `c.get('<key>', <fallback>)` calls live in vscode-touching modules the
-// Docker suite cannot import, so they are read as source text and pinned to the manifest default.
-// VSCode returns the manifest default for an unset key; the fallback only matters if the
-// declaration goes missing — and must then say the same thing.
 test('every host c.get fallback for the t-2047 keys equals its manifest default', () => {
   const all = Object.fromEntries(entries().map((e) => [e.key, e.prop]));
   const src = (f) => fs.readFileSync(path.join(root, 'src', f), 'utf8');
-  // t-0e99 removed the extension.ts delegate fallbacks; the orchestrator and per-task defaults
-  // are pinned against src/model.ts in the test above.
   const cases = [
     ['controller.ts', 'contextLimit.percent'],
   ];
@@ -272,7 +232,6 @@ test('the idle-stop pair ships in Agent Setup after nudgeLoops, off by default (
   assert.equal(enabled.order, 90);
   assert.equal(minutes.order, 100);
   const keys = Object.entries(agent.properties).sort((a, b) => a[1].order - b[1].order).map(([k]) => k);
-  // t-0e99 removed the delegation pair that sat between them.
   const at = keys.indexOf('loopBoard.nudgeLoops');
   assert.deepEqual(keys.slice(at + 1, at + 3), ['loopBoard.idleStop.enabled', 'loopBoard.idleStop.minutes']);
   for (const prop of [enabled, minutes]) {
@@ -280,12 +239,10 @@ test('the idle-stop pair ships in Agent Setup after nudgeLoops, off by default (
     assert.equal(prop.scope, 'application');
   }
   assert.equal(minutes.loopBoardDependsOn, 'loopBoard.idleStop.enabled');
-  // Both descriptions name the 30 s warning and the ■-equivalent stop.
   for (const prop of [enabled, minutes]) {
     assert.match(prop.markdownDescription, /30 seconds/);
     assert.match(prop.markdownDescription, /■/);
   }
-  // The host fallbacks say the same as the manifest (read as source text, as above).
   const src = fs.readFileSync(path.join(root, 'src', 'controller.ts'), 'utf8');
   for (const [key, prop] of [['idleStop.enabled', enabled], ['idleStop.minutes', minutes]]) {
     const escaped = key.replace(/\./g, '\\.');
@@ -293,26 +250,11 @@ test('the idle-stop pair ships in Agent Setup after nudgeLoops, off by default (
     assert.equal(hits.length, 1, `expected exactly one c.get('${key}', …) in src/controller.ts`);
     assert.deepEqual(JSON.parse(hits[0][1].trim()), prop.default, `c.get('${key}', ${hits[0][1].trim()}) disagrees with the manifest`);
   }
-  // …and the pure sanitizer's fallback is the manifest default too.
   const { DEFAULT_IDLE_MINUTES } = require('../out-test/idle.js');
   assert.equal(DEFAULT_IDLE_MINUTES, minutes.default);
 });
 
 test('no property id is a prefix of another — a scalar key can never have a child key', () => {
-  // The trap this exists for (found in a user's VSCode log, shipped in v3.7.0 as
-  // `loopBoard.delegateWork.review`):
-  //
-  //   Conflict in settings file … Ignoring loopBoard.delegateWork.review as loopBoard.delegateWork is true
-  //
-  // VSCode stores settings as a flat map but resolves them as a TREE, so a key holding a scalar
-  // cannot also be an object with children. Declare both `x` and `x.y` and VSCode silently DROPS
-  // the user's `x.y` whenever `x` is set — i.e. exactly when `x.y` would have mattered — and the
-  // code's `get(x.y, default)` falls back to the default with nothing to show for it. Neither the
-  // manifest, the settings UI nor `make check` said a word; only the log did.
-  //
-  // Dotted NAMESPACES are fine and stay fine: `loopBoard.contextLimit.percent` /
-  // `loopBoard.contextLimit.action` and `loopBoard.models.<slot>.<field>` have no scalar
-  // `loopBoard.contextLimit` or `loopBoard.models` property above them, which is the whole rule.
   const declared = entries().map((e) => e.key);
   for (const parent of declared) {
     for (const child of declared) {
@@ -329,8 +271,6 @@ test('no property id is a prefix of another — a scalar key can never have a ch
 });
 
 test('a declared dependency names a real boolean setting', () => {
-  // `loopBoardDependsOn` replaced the old `x` + `x.y` name derivation, which the prefix rule above
-  // has just made impossible. A reference that no longer resolves would grey a row forever.
   const all = Object.fromEntries(entries().map((e) => [e.key, e.prop]));
   for (const { key, prop } of entries()) {
     if (prop.loopBoardDependsOn === undefined) continue;
@@ -341,15 +281,11 @@ test('a declared dependency names a real boolean setting', () => {
       `${key} depends on ${prop.loopBoardDependsOn}, which is not a boolean — only a toggle can gate a row`
     );
   }
-  // The one real dependency since t-0e99 removed the delegation pair, asserted by name so a rename
-  // cannot quietly drop it: the minutes are meaningless while the idle stop is off.
   assert.equal(all['loopBoard.idleStop.minutes'].loopBoardDependsOn, 'loopBoard.idleStop.enabled');
   assert.deepEqual(entries().filter((e) => e.prop.loopBoardDependsOn).map((e) => e.key), ['loopBoard.idleStop.minutes']);
 });
 
 test('a key the code still reads as a legacy fallback is never redeclared, so it cannot shadow its successor', () => {
-  // t-0e99: `resolveOrchestrator` / `resolveTaskDefaults` read the old slot keys and `delegateReview`
-  // until the migration is applied. Declaring them again would put them back on the settings page.
   const declared = new Set(entries().map((e) => e.key));
   for (const key of ['loopBoard.models.opus.model', 'loopBoard.models.opus.effort', 'loopBoard.models.opus.groomConcurrency', 'loopBoard.delegateReview']) {
     assert.ok(!declared.has(key), `${key} must stay undeclared`);
@@ -381,13 +317,11 @@ test('every property says WHEN a change takes effect — exactly one valid class
 test('the classification matches the spawn command, in both directions', () => {
   const declared = entries().map((e) => e.key);
   const restart = entries().filter((e) => e.prop.loopBoardApplies === 'restart').map((e) => e.key);
-  // Direction 1: nothing frozen into the spawn command is marked live.
   assert.deepEqual(
     [...restart].sort(), [...RESTART_KEYS].sort(),
     'the `restart` set and src/loop.ts disagree — a setting is either newly frozen into the spawn ' +
     'command or no longer is'
   );
-  // Direction 2: no stale entry for a key that no longer exists.
   for (const key of RESTART_KEYS) {
     assert.ok(declared.includes(key), `${key} is classified but no longer declared in the manifest`);
   }
@@ -407,9 +341,6 @@ test('every restart property ends with the one standard sentence, and no live on
         !prop.markdownDescription.includes(APPLIES_RESTART_SENTENCE),
         `${key} is live but carries the restart sentence`
       );
-      // The other half of the same trap: a live description must not grow its own ad-hoc phrasing
-      // of the fact. `afterTask` and `contextLimit.*` legitimately talk about RESTARTING LOOPS as a
-      // feature, which is why the check is on the marker's wording, not on the word "restart".
       assert.ok(
         !/(♻|▶)\s*\)?\s*$/.test(prop.markdownDescription.trim()),
         `${key} is live but its description ends on a ▶/♻ note — say it with loopBoardApplies instead`
@@ -419,17 +350,11 @@ test('every restart property ends with the one standard sentence, and no live on
 });
 
 test('the grid may speak for its keys: the classification it claims is the real one (t-0e99)', () => {
-  // The grid replaces the generic rows for the orchestrator, the defaults and the model toggles, so
-  // ONE header note stands in for their markers. It reads "orchestrator · models · defaults apply …",
-  // which is only true while every one of them is `restart` (all of them ride the spawn command).
   const all = Object.fromEntries(entries().map((e) => [e.key, e.prop]));
   const { MODEL_GRID_KEYS } = require('../out-test/settingsform.js');
   for (const key of MODEL_GRID_KEYS) assert.equal(all[key].loopBoardApplies, 'restart', key);
 });
 
-// t-cffc: the effort default is stated twice: the manifest (what the settings page and the native
-// editor show as the default) and the `'low'` fallbacks in src/model.ts / src/loop.ts (what a
-// spawn actually passes to `--effort` when the key is unset). Pin both to the same level.
 test('the orchestrator effort defaults to low, matching the resolveOrchestrator / buildClaudeBase fallback', () => {
   const all = Object.fromEntries(entries().map((e) => [e.key, e.prop]));
   const { resolveOrchestrator } = require('../out-test/model.js');
@@ -440,8 +365,6 @@ test('the orchestrator effort defaults to low, matching the resolveOrchestrator 
 });
 
 test('every key the code reads is still declared in the manifest', () => {
-  // Cheap drift guard: a section rename that dropped a property would otherwise only show up at
-  // runtime, as a setting that silently reverts to its hard-coded fallback.
   const declared = new Set(entries().map((e) => e.key));
   for (const key of [
     'loopBoard.permissionMode', 'loopBoard.loopInterval',
@@ -449,7 +372,7 @@ test('every key the code reads is still declared in the manifest', () => {
     'loopBoard.defaultWorkerModel', 'loopBoard.defaultGroomerModel', 'loopBoard.defaultWorkerEffort',
     'loopBoard.defaultGroomerEffort', 'loopBoard.defaultReviewerModel',
     'loopBoard.maxAttachmentSizeMB', 'loopBoard.autoSyncTemplates', 'loopBoard.sidebarMarquee',
-    'loopBoard.cardsStartCollapsed', 'loopBoard.nudgeLoops', 'loopBoard.showWhatsNew', 'loopBoard.autoMigrateSettings',
+    'loopBoard.nudgeLoops', 'loopBoard.showWhatsNew', 'loopBoard.autoMigrateSettings',
     'loopBoard.contextLimit.percent', 'loopBoard.contextLimit.action', 'loopBoard.debug',
     'loopBoard.idleStop.enabled', 'loopBoard.idleStop.minutes', 'loopBoard.backup.days',
     ...['opus', 'sonnet', 'fable', 'haiku'].flatMap((m) => ['enabled', 'modelId', 'minEffort', 'maxEffort'].map((f) => `loopBoard.models.${m}.${f}`)),
@@ -466,22 +389,8 @@ test('the sidebar marquee is an opt-in live boolean in Board & Workspace, off by
   assert.equal(prop.default, false, 'the sidebar must hold still unless the human opts in');
   assert.equal(prop.scope, 'application');
   assert.equal(prop.loopBoardApplies, 'live');
-  // Sits right after the order-20 slot, which the template-sync toggle holds (the pulse toggle it
-  // was placed next to became loopBoard.autoSyncTemplates in t-4dce).
   const keys = Object.entries(board.properties).sort((a, b) => a[1].order - b[1].order).map(([k]) => k);
   assert.equal(keys.indexOf('loopBoard.sidebarMarquee'), keys.indexOf('loopBoard.autoSyncTemplates') + 1);
-});
-
-test('the card start state is a live boolean in Board & Workspace, collapsed by default (t-c8fd)', () => {
-  const board = sections.find((s) => s.title === 'LoopBoard: Board & Workspace');
-  const prop = board.properties['loopBoard.cardsStartCollapsed'];
-  assert.ok(prop, 'loopBoard.cardsStartCollapsed must be declared in Board & Workspace');
-  assert.equal(prop.type, 'boolean');
-  assert.equal(prop.default, true, 'cards start collapsed unless the human opts out');
-  assert.equal(prop.scope, 'application');
-  assert.equal(prop.loopBoardApplies, 'live');
-  // The host reads it with the same fallback the manifest declares.
-  assert.match(fs.readFileSync(path.join(root, 'src', 'controller.ts'), 'utf8'), /get<boolean>\('cardsStartCollapsed', true\)/);
 });
 
 test('template auto-sync is a live boolean in Board & Workspace, on by default (t-4dce)', () => {
@@ -542,7 +451,6 @@ test("the What's New tab is a live boolean in Board & Workspace, on by default (
   assert.equal(prop.default, true, 'the tab opens after an update unless the human opts out');
   assert.equal(prop.scope, 'application');
   assert.equal(prop.loopBoardApplies, 'live');
-  // The host reads it with the same fallback the manifest declares.
   assert.match(fs.readFileSync(path.join(root, 'src', 'controller.ts'), 'utf8'), /get<boolean>\('showWhatsNew', true\)/);
 });
 
@@ -551,8 +459,6 @@ test('the dropped sidebar pulse toggle is no longer declared anywhere (t-4dce)',
 });
 
 test('the host reads explicitly-set values from USER settings only, never a workspace (t-0e99)', () => {
-  // The legacy slot keys and `delegateReview` are undeclared now, so VSCode no longer applies
-  // `scope: application` to them; the lookup itself must refuse a repo's `.vscode/settings.json`.
   const src = fs.readFileSync(path.join(root, 'src', 'controller.ts'), 'utf8');
   const start = src.indexOf('export function explicitLookup(');
   const body = src.slice(start, src.indexOf('\n}\n', start));

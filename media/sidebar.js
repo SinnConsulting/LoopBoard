@@ -41,10 +41,36 @@
     stop: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="8" height="8" rx="1"/></svg>',
   };
 
-  const PHASES = [
-    { key: 'new', label: 'New' }, { key: 'backlog', label: 'Backlog' }, { key: 'inprogress', label: 'In Progress' },
-    { key: 'feedback', label: 'Feedback' }, { key: 'review', label: 'Review' }, { key: 'done', label: 'Done' },
-  ];
+  const PHASES = ['new', 'backlog', 'inprogress', 'feedback', 'review'];
+  const WAITS_SHOWN = 6;
+  const WAIT_ICON = { questions: 'comment-discussion', review: 'eye', promote: 'check-all' };
+  function waitingStories() {
+    const all = PHASES.flatMap((key) => board.phases[key] || []);
+    return Object.keys(WAIT_ICON).flatMap((why) => all.filter((t) => t.waitsFor === why));
+  }
+  function waitsLabel(t) {
+    if (t.waitsFor === 'review') return 'Read and approve';
+    if (t.waitsFor === 'promote') return 'Promote?';
+    const open = t.questions.filter((q) => !q.answered).length;
+    return open + (open === 1 ? ' question' : ' questions');
+  }
+  function renderWaits() {
+    const stories = waitingStories();
+    if (!stories.length) {
+      return h('div', { class: 'sb-attn-header' }, h('div', { class: 'sb-attn-title clear' }, 'You are all set', h('span', { class: 'codicon codicon-pass' })));
+    }
+    const section = h('div', { class: 'sb-section attn-list' },
+      h('div', { class: 'sb-label sb-waits' }, 'Waits on you', h('span', { class: 'count' }, String(stories.length))));
+    for (const t of stories.slice(0, WAITS_SHOWN)) {
+      const title = t.title.replace(/^DRAFT:\s*/, '').replace(/\s*\[[^\]]*\]\(\.loopboard\/cache\/[^)\s]+\)/g, '');
+      section.append(h('button', { class: 'attn-row', type: 'button', title: title + '\nClick to open on the board', onclick: () => vscode.postMessage({ type: 'reveal', taskId: t.id, phase: t.phase }) },
+        h('span', { class: 'ico codicon codicon-' + WAIT_ICON[t.waitsFor] }),
+        h('span', { class: 'txt' }, h('span', { class: 'attn-title' }, title), h('span', { class: 'attn-why' }, waitsLabel(t)))));
+    }
+    const more = stories.length - WAITS_SHOWN;
+    if (more > 0) section.append(h('button', { class: 'attn-row more', type: 'button', onclick: () => vscode.postMessage({ type: 'reveal', waiting: true }) }, more + ' more'));
+    return section;
+  }
 
   const PRESET_MINUTES = [15, 30, 60, 120, 240];
   let restartDraft = null;
@@ -157,7 +183,7 @@
     return h('button', {
       class: 'loop-mark', type: 'button',
       title: waiting ? 'Reveal the ' + l.name + ' terminal' : 'Open the cards with unanswered questions on the board',
-      onclick: () => vscode.postMessage(waiting ? { type: 'revealTerminal', loop: l.id } : { type: 'reveal', phase: board.badge.feedbackUnanswered > 0 ? 'feedback' : 'new', search: 'is:unanswered' }),
+      onclick: () => vscode.postMessage(waiting ? { type: 'revealTerminal', loop: l.id } : { type: 'reveal', search: 'is:unanswered' }),
     }, h('span', { class: 'codicon codicon-' + (waiting ? 'comment-unresolved' : 'comment-discussion') }), l.mark.label);
   }
 
@@ -186,7 +212,6 @@
     const root = document.getElementById('root');
     if (!board) { paint(root, h('div', { class: 'sb-section' }, 'Loading…')); return; }
     const sb = h('div', { class: 'sb' });
-    const b = board.badge;
 
     if (board.todoMissing) {
       sb.append(h('div', { class: 'setup-wrap' },
@@ -194,64 +219,8 @@
         h('button', { class: 'btn-primary', type: 'button', onclick: () => vscode.postMessage({ type: 'createFiles' }) },
           'Create TODO.md & DONE.md')));
     } else {
-      const header = h('div', { class: 'sb-attn-header' });
-      if (b.count > 0) {
-        header.append(h('div', { class: 'sb-attn-title' }, h('span', { class: 'attn-dot pulse' }), b.count + ' - Items require your attention'));
-      } else {
-        header.append(h('div', { class: 'sb-attn-title clear' }, 'You are all set', h('span', { class: 'codicon codicon-pass' })));
-      }
-      sb.append(header);
+      sb.append(renderWaits());
 
-      function soleId(phaseKey, match) {
-        const tasks = (board.phases[phaseKey] || []).filter(match);
-        return tasks.length === 1 ? tasks[0].id : null;
-      }
-
-      const list = h('div', { class: 'attn-list sb-section' });
-      const rows = [];
-      if (b.feedbackUnanswered > 0) {
-        rows.push({ icon: 'comment-discussion', text: b.feedbackUnanswered + ' unanswered question' + (b.feedbackUnanswered === 1 ? '' : 's') + ' (Feedback)', phase: 'feedback', search: 'is:unanswered' });
-      }
-      if (b.newUnanswered > 0) {
-        rows.push({ icon: 'issues', text: b.newUnanswered + ' unanswered question' + (b.newUnanswered === 1 ? '' : 's') + ' (New)', phase: 'new', search: 'is:unanswered' });
-      }
-      if (b.reviewCount > 0) {
-        const id = soleId('review', () => true);
-        rows.push({ icon: 'eye', text: b.reviewCount + ' task' + (b.reviewCount === 1 ? '' : 's') + ' awaiting review' + (id ? ' (' + id + ')' : ''), phase: 'review', search: '' });
-      }
-      if (b.newCount > 0) {
-        const id = soleId('new', (t) => !t.isDraft);
-        rows.push({ icon: 'check-all', text: b.newCount + ' proposal' + (b.newCount === 1 ? '' : 's') + ' to approve' + (id ? ' (' + id + ')' : ''), phase: 'new', search: 'is:proposal' });
-      }
-      if (b.draftCount > 0) {
-        rows.push({ icon: 'wand', text: b.draftCount + ' draft' + (b.draftCount === 1 ? '' : 's') + ' will be groomed', phase: 'new', search: 'is:draft' });
-      }
-      for (const r of rows) {
-        list.append(h('button', { class: 'attn-row', type: 'button', onclick: () => vscode.postMessage({ type: 'reveal', phase: r.phase, search: r.search }) },
-          h('span', { class: 'ico codicon codicon-' + r.icon }), h('span', { class: 'txt' }, r.text)));
-      }
-      if (rows.length) sb.append(list);
-
-      const counts = h('div', { class: 'sb-section' });
-      counts.append(h('div', { class: 'sb-label' }, 'Phases'));
-      for (const p of PHASES) {
-        counts.append(h('button', { class: 'sb-row click', type: 'button', onclick: () => vscode.postMessage({ type: 'reveal', phase: p.key }) },
-          h('span', { class: 'label' }, p.label), h('span', { class: 'count' }, String((board.phases[p.key] || []).length))));
-      }
-      sb.append(counts);
-
-      const inUse = board.tagsInUse || [];
-      if (inUse.length) {
-        const tags = h('div', { class: 'sb-section' });
-        tags.append(h('div', { class: 'sb-label' }, 'Tags'));
-        tags.append(h('button', {
-          class: 'sb-row click', type: 'button', title: 'Open the tag overview',
-          onclick: () => vscode.postMessage({ type: 'reveal', tag: '' }),
-        }, h('span', { class: 'label' }, 'Tag overview'), h('span', { class: 'count' }, inUse.length + (inUse.length === 1 ? ' tag' : ' tags'))));
-        sb.append(tags);
-      }
-
-      sb.append(h('div', { class: 'divider' }));
       const loops = h('div', { class: 'sb-section' });
       loops.append(h('div', { class: 'sb-label' }, 'Loops'));
       for (const l of board.loops) {
@@ -374,6 +343,17 @@
         }
       }
       if (anyAgents) sb.append(agentsSection);
+
+      const inUse = board.tagsInUse || [];
+      if (inUse.length) {
+        const tags = h('div', { class: 'sb-section' });
+        tags.append(h('div', { class: 'sb-label' }, 'Tags'));
+        tags.append(h('button', {
+          class: 'sb-row click', type: 'button', title: 'Open the tag overview',
+          onclick: () => vscode.postMessage({ type: 'reveal', tag: '' }),
+        }, h('span', { class: 'label' }, 'Tag overview'), h('span', { class: 'count' }, inUse.length + (inUse.length === 1 ? ' tag' : ' tags'))));
+        sb.append(tags);
+      }
     }
 
     sb.append(h('div', { class: 'spacer' }));
@@ -386,7 +366,7 @@
         h('button', { class: 'sb-link', type: 'button', 'aria-label': 'Open extension settings', title: 'Open LoopBoard settings', onclick: () => vscode.postMessage({ type: 'openSettings' }) }, 'Settings'),
         h('span', { class: 'sb-sep sb-help', 'aria-hidden': 'true' }, '|'),
         h('button', { class: 'sb-link sb-help', type: 'button', 'aria-label': 'Open LoopBoard help', title: 'Open LoopBoard help', onclick: () => vscode.postMessage({ type: 'openLink', url: board.helpUrl }) }, 'Help')),
-      board.todoMissing ? null : h('button', { class: 'btn-primary', type: 'button', onclick: () => vscode.postMessage({ type: 'reveal', phase: 'new', composer: true }) }, 'New Story')));
+      board.todoMissing ? null : h('button', { class: 'btn-primary', type: 'button', onclick: () => vscode.postMessage({ type: 'reveal', composer: true }) }, 'New Story')));
     paint(root, sb);
     setupMarquees();
     if (burst) playLoveBurst();

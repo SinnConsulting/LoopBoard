@@ -104,7 +104,7 @@ test('each state maps to its label, color, icon and border', () => {
   assert.equal(new Set(Object.values(TAG_PHASE_COLOR)).size, PHASE_META.length);
 });
 
-test('the chip draws the state, names it for screen readers and filters to the target', () => {
+test('the chip draws the state, names it for screen readers and opens the target', () => {
   const chips = renderChips({ id: 't-waits', dependsOn: dependencies() }).kids.slice(1);
   assert.equal(chips.length, CASES.length);
   for (const [i, chip] of chips.entries()) {
@@ -112,7 +112,7 @@ test('the chip draws the state, names it for screen readers and filters to the t
     const [text, ...rest] = chip.kids;
     assert.equal(text, 'depends on ' + id + ' ');
     assert.equal(chip.props.class, phase === 'done' ? 'chip dep' : 'chip dep unmet', id);
-    assert.equal(chip.props.title, 'Filter to ' + id + ' (' + label + ')');
+    assert.equal(chip.props.title, 'Open ' + id + ' (' + label + ')');
     assert.equal(chip.props['aria-label'], chip.props.title);
     if (phase === 'done') {
       assert.deepEqual(rest.map((k) => k.props.class), ['codicon codicon-check']);
@@ -129,6 +129,6 @@ test('the chip draws the state, names it for screen readers and filters to the t
     chip.props.onclick();
     assert.deepEqual(calls, [phase === null
       ? ['toast', 'warning', id + ' not found']
-      : ['reveal', id, phase, false, 'task:' + id]]);
+      : ['reveal', id, phase]]);
   }
 });

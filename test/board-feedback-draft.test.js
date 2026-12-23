@@ -44,13 +44,14 @@ test('no Feedback copy says the worker resumes; the tooltip and placeholder name
   assert.match(q, /The groomer folds the answers into the story once all are answered, then the task returns to Backlog\./);
 });
 
-test('a draft card shows Review with and Review effort after Work effort; headline sits in the head row', () => {
+test('a draft card shows Review with and Review effort after Work effort; headline is the small card title', () => {
   const draft = block(board, 'function renderDraft(');
   assert.ok(draft.indexOf('workEffortSelect(t)') < draft.indexOf('reviewSelect(t)'));
   assert.ok(draft.indexOf('reviewSelect(t)') < draft.indexOf('reviewEffortSelect(t)'));
-  const head = draft.slice(draft.indexOf("class: 'draft-head-row'"), draft.indexOf('tagNodes(t, true)'));
-  assert.match(head, /draft-headline/);
-  assert.match(head, /title: draftHeadline\(t\)/);
+  assert.match(block(board, 'function plainTitle('), /t\.isDraft \? draftHeadline\(t\)/);
+  const small = block(board, 'function renderSmallCard(');
+  assert.match(small, /class: 'card-open', type: 'button', title: plainTitle\(t\)/);
+  assert.match(small, /h\('span', \{ class: 'card-name' \}, plainTitle\(t\)\)/);
 });
 
 test('the headline drops the DRAFT: prefix and attachment links, folds to one line', () => {
@@ -81,9 +82,10 @@ test('the Title rides both draft messages, is kept in webview state, and Cancel 
   assert.match(board, /post\(\{ type: 'createDraft', title, text: t/);
   assert.match(board, /let composerTitle = saved\.composerTitle \|\| '';/);
   assert.match(board, /composerOpen, composerTitle, composerText/);
-  assert.match(block(board, 'function closeComposer()'), /composerTitle = '';/);
-  const cancel = board.slice(board.indexOf("'Cancel'") - 260, board.indexOf("'Cancel'"));
-  assert.match(cancel, /composerTitle = '';/);
+  assert.match(block(board, 'function clearComposer()'), /composerTitle = '';/);
+  assert.match(block(board, 'function closeComposer()'), /clearComposer\(\);/);
+  const cancel = board.slice(board.indexOf("'Cancel'") - 60, board.indexOf("'Cancel'"));
+  assert.match(cancel, /onclick: closeComposer/);
   assert.match(block(board, 'function composerHasContent()'), /composerTitle\.trim\(\)\.length > 0 \|\| composerText\.trim\(\)\.length > 0/);
 });
 
@@ -93,10 +95,10 @@ test('the host reads the Title and still answers draftResult', () => {
   assert.match(fn, /createDraft\(text, today\(\), this\.draftRouting\(msg\), title\)/);
 });
 
-test('a long draft title cannot widen the card: the head column and body title are width-bounded', () => {
+test('a long draft title cannot widen the card: the small card title and the story title are width-bounded', () => {
   const css = fs.readFileSync(path.join(root, 'media', 'board.css'), 'utf8');
-  assert.match(css, /\.draft-head-main \{ min-width: 0; \}/);
-  assert.match(css, /\.draft-headline \{[^}]*min-width: 0;[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
+  assert.match(css, /\.card-open \{[^}]*min-width: 0;/);
+  assert.match(css, /\.card-name \{[^}]*-webkit-line-clamp: 3;[^}]*overflow: hidden;[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/);
   assert.match(css, /\.draft-text-btn \{[^}]*min-width: 0;[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/);
-  assert.match(board, /class: 'draft-head-main'/);
+  assert.match(board, /class: 'card-open'/);
 });

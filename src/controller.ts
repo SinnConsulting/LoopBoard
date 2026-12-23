@@ -81,7 +81,7 @@ export function explicitLookup(c: vscode.WorkspaceConfiguration): SetLookup {
 
 export class Controller {
   private lastBoard: Board | undefined;
-  private pendingReveal: { taskId?: string; phase?: string; composer?: boolean; search?: string; tag?: string } | undefined;
+  private pendingReveal: { taskId?: string; phase?: string; composer?: boolean; search?: string; tag?: string; waiting?: boolean } | undefined;
   private restartSchedules = new Map<LoopId, RestartSchedule>();
   private restartTimers = new Map<LoopId, ReturnType<typeof setTimeout>>();
   private pendingNudges: NudgeItem[] = [];
@@ -199,7 +199,6 @@ export class Controller {
       autoSyncTemplates: c.get<boolean>('autoSyncTemplates', true),
       autoMigrateSettings: c.get<boolean>('autoMigrateSettings', true),
       sidebarMarquee: c.get<boolean>('sidebarMarquee', false),
-      cardsStartCollapsed: c.get<boolean>('cardsStartCollapsed', true),
       nudgeLoops: c.get<boolean>('nudgeLoops', true),
       contextPercent: sanitizeContextPercent(c.get<number>('contextLimit.percent', 35)),
       contextAction: sanitizeContextAction(c.get<string>('contextLimit.action', 'recycle')),
@@ -259,7 +258,6 @@ export class Controller {
     );
     web.maxAttachmentSizeMB = cfg.maxAttachmentSizeMB;
     web.sidebarMarquee = cfg.sidebarMarquee;
-    web.cardsStartCollapsed = cfg.cardsStartCollapsed;
     return web;
   }
 
@@ -1227,7 +1225,7 @@ export class Controller {
       case 'settingsMigrateKey':
         return this.onMigrateOne(String(msg.key ?? ''));
       case 'reveal':
-        this.pendingReveal = { taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined };
+        this.pendingReveal = { taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined, waiting: !!msg.waiting };
         {
           const timing = this.openBoard();
           this.store.debugLog('verbose', 'board-reveal', describeRevealTiming(timing));

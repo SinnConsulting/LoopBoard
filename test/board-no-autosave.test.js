@@ -1,29 +1,13 @@
 'use strict';
-// Where there is a Save button there is no auto-save (t-4877; reverses t-471a's click-outside
-// commit and t-aee3's commit-on-collapse). media/board.js is a webview asset the Docker suite never
-// loads, so — like test/board-patch-echo.test.js — the wiring is pinned as SOURCE-TEXT invariants.
-// The live behaviour (click elsewhere, fold, refocus) is VERIFICATION.md item 61, UNTESTED.
-// t-e347 amends two assertions here (owner-approved): one document-level capture-phase pointerdown
-// is admitted, and each editor gains one clean-close range; its own pins live in
-// test/board-clean-close.test.js.
-//
-// The four card editors with a Save button: the title (renderCard's commitTitle), the DRAFT text
-// (renderDraft's commitDraft, not the New-story composer's own commitDraft), the answer rows
-// (renderQuestions' commitAnswer) and the feedback composer (renderFeedbackComposer's
-// commitFeedback). The story-section editor (renderDetailSection's commitSection) is gone: the
-// groomed story is read-only on the board (t-24da, human decision).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'media', 'board.js'), 'utf8');
-// Code lines only, so prose comments neither fail a guard nor satisfy one.
 const code = (text) => text.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
 const src = code(source);
 
-// From `marker` to the brace that closes the first `{` at or after it. Braces inside these blocks
-// only appear balanced, so plain depth counting is exact.
 function block(text, marker, from) {
   const start = text.indexOf(marker, from || 0);
   assert.ok(start >= 0, 'expected ' + JSON.stringify(marker) + ' in media/board.js');
@@ -43,7 +27,6 @@ const EDITORS = [
   { fn: 'renderFeedbackComposer', commit: 'commitFeedback' },
 ];
 
-// Every code line of `body` naming `id`, minus its own definition.
 function uses(body, id) {
   const re = new RegExp('\\b' + id + '\\b');
   return body.split('\n').filter((l) => re.test(l) && !l.includes('const ' + id + ' = ')).map((l) => l.trim());
@@ -53,14 +36,11 @@ test('no click-outside path saves: the registry is gone and no commit rides a bl
   assert.doesNotMatch(src, /\bsetActiveEditor\b|\bclearActiveEditor\b|\bactiveEditor\b/, 'the t-471a registry is gone');
   const docListeners = src.split('\n').filter((l) => /\bdocument\.addEventListener\(/.test(l));
   assert.ok(docListeners.length > 0, 'the guard is looking at real listeners');
-  // t-e347 (owner-approved amendment): exactly ONE document-level outside-click listener — the
-  // capture-phase pointerdown that closes a CLEAN editor — and it commits nothing.
   const outside = docListeners.filter((l) => /'(pointerdown|mousedown|click|pointerup)'/.test(l)).map((l) => l.trim());
   assert.deepEqual(outside, ["document.addEventListener('pointerdown', (e) => {"], 'one document-level outside-click listener');
   const pointerdown = block(src, "document.addEventListener('pointerdown'");
   assert.match(src.slice(pointerdown.end), /^, true\);/, 'it listens in the capture phase');
   assert.doesNotMatch(pointerdown.text, /commit|sendPatch|stageRow|maybeFlush|flushAnswers/, 'it commits nothing');
-  // The one document focusout listener only flushes a deferred board; it commits nothing.
   const focusout = block(src, "document.addEventListener('focusout'").text;
   assert.doesNotMatch(focusout, /commit|sendPatch|stageRow|maybeFlush/);
   const hook = /'(blur|focusout|focus|focusin|pointerdown|mousedown)'|\bon(blur|focusout|focus|pointerdown|mousedown)\b/;
@@ -97,23 +77,16 @@ test('each commit is called only from its Save, ⌘S, Enter, Accept, chip × and
     got.forEach((l, i) => assert.match(l, expect[e.commit][i], e.fn + ': unexpected ' + e.commit + ' site'));
   }
 
-  // Enter commits only the single-line answer and DRAFT, inside their Enter branch.
   for (const [name, id] of [['renderDraft', 'commitDraft'], ['renderQuestions', 'commitAnswer']]) {
     assert.match(block(fn(name), "if (e.key === 'Enter') {").text, new RegExp('if \\(!e\\.shiftKey\\) ' + id + '\\(\\);'));
   }
-  // The bare commitAnswer() is the answer's attach callback.
   assert.match(block(fn('renderQuestions'), "wireFieldAttach(ta, t.id, 'answer', i, (path, filename) => {").text, /commitAnswer\(\);/);
-  // The Save All registry never calls a row's commit: it stages and flushes once.
   assert.doesNotMatch(fn('renderQuestions'), /\bc\.commit\(/);
   assert.match(fn('renderQuestions'), /onclick: \(\) => \{ commits\.filter\(\(c\) => c\.isDirty\(\)\)\.forEach\(\(c\) => c\.stage\(\)\); maybeFlush\(\); updateSaveAll\(\); \},/);
-  // Suggestion Accept is reached only from its own button.
   assert.deepEqual(uses(fn('renderQuestions'), 'acceptSuggestion').length, 1);
   assert.match(uses(fn('renderQuestions'), 'acceptSuggestion')[0], /^\}, acceptSuggestion, s\)\);$/);
 });
 
-// t-24da replaces the t-4877 case "the Problem/Description/Goals chevron folds without saving and
-// keeps the unsaved text": the section editor it pinned is removed by human decision. What stays
-// is the chevron that commits nothing; what is pinned now is that no story-section editor is left.
 test('the story sections have no editor left: renderCard reaches them only through renderReadOnlySection, and the chevron commits nothing', () => {
   assert.doesNotMatch(src, /\bcommitOpenEditor\b/, 'commitOpenEditor is gone');
   const toggle = fn('sectionToggle');
@@ -129,24 +102,22 @@ test('the story sections have no editor left: renderCard reaches them only throu
     assert.ok(!src.includes(placeholder), 'no "' + placeholder + '" placeholder');
   }
   const card = fn('renderCard');
-  assert.match(card, /for \(const \[name, label\] of STORY_SECTIONS\) \{\n\s+if \(\(t\[name\] \|\| ''\)\.trim\(\)\) card\.append\(renderReadOnlySection\(t, name, label, t\[name\]\)\);\n\s+\}/);
+  assert.match(card, /for \(const \[name, label\] of STORY_SECTIONS\) \{\n\s+if \(\(t\[name\] \|\| ''\)\.trim\(\)\) body\.append\(renderReadOnlySection\(t, name, label, t\[name\]\)\);\n\s+\}/);
   for (const name of ['problem', 'description', 'goals', 'approach']) {
     assert.ok(!new RegExp('t\\.' + name + '\\b').test(card), 'renderCard reads t.' + name + ' only through the section list');
   }
-  // No path in the board sends a story-section patch.
   for (const field of ['description', 'problem', 'goals', 'approach']) {
     assert.doesNotMatch(src, new RegExp("(commitPatch|sendPatch)\\([^\\n]*'" + field + "'"), 'no ' + field + ' patch');
   }
 });
 
 test('a click outside leaves every edited editor open: drafts and editing flags clear only in commit, Escape or the clean close', () => {
-  // Every line anywhere in media/board.js that CLEARS `name` must sit inside one of `allowed`.
   const clears = (name) => {
     const re = new RegExp('\\b' + name + '(\\[[^\\]]*\\])? = (null|false|\'\'|undefined)(?!\\w)|delete [\\w.]*\\b' + name + '\\[');
     const out = [];
     let at = 0;
     for (const l of src.split('\n')) {
-      if (re.test(l)) out.push({ line: l.trim(), at: at + l.search(re) }); // offset of the clear itself
+      if (re.test(l)) out.push({ line: l.trim(), at: at + l.search(re) });
       at += l.length + 1;
     }
     return out;
@@ -160,16 +131,12 @@ test('a click outside leaves every edited editor open: drafts and editing flags 
       for (const h of hits) assert.ok(within(h, ranges), label + ': ' + n + ' cleared outside commit/Escape: ' + h.line);
     }
   };
-  // The editor's own Escape branch: the first `if (e.key === 'Escape') {` after its commit, and it
-  // must be the one that clears `needle` (so a different editor's Escape can never stand in).
   const escBranch = (commitMarker, fnName, needle) => {
     const r = range("if (e.key === 'Escape') {", range(commitMarker, src.indexOf('function ' + fnName + '(')).start);
     assert.ok(r.text.includes(needle), fnName + ': its Escape branch clears ' + needle);
     return r;
   };
   const commitOf = (marker, fnName) => range(marker, src.indexOf('function ' + fnName + '('));
-  // t-e347 (owner-approved amendment): exactly one clean-close range per editor — its
-  // registerCleanClose call (clean test + close), inside that editor's own renderer.
   const cleanCloseOf = (fnName, container) => {
     const f = range('function ' + fnName + '(');
     const r = range('registerCleanClose(' + container + ',', f.start);
@@ -183,18 +150,13 @@ test('a click outside leaves every edited editor open: drafts and editing flags 
   check(['draftText', 'editingDraft'],
     [commitOf('const commitDraft = () => {', 'renderDraft'), escBranch('const commitDraft = () => {', 'renderDraft', 'u.draftText = null'),
       cleanCloseOf('renderDraft', 'draftEditor')], 'DRAFT');
-  // Answers: the row commit (stageRow) and the set write it leads to (flushAnswers, reached only via
-  // maybeFlush — i.e. a Save, Save All, ⌘S, Enter, Accept, chip × or attach), plus Escape.
   check(['answerDrafts', 'qaEditOpen'],
     [commitOf('const stageRow = () => {', 'renderQuestions'), commitOf('const flushAnswers = (raw) => {', 'renderQuestions'),
       escBranch('const stageRow = () => {', 'renderQuestions', 'delete u.answerDrafts[i]'),
       cleanCloseOf('renderQuestions', 'item')], 'answer');
   assert.deepEqual(uses(fn('renderQuestions'), 'flushAnswers'), ['if (values.every((v) => v.trim().length > 0)) flushAnswers(values);']);
-  // The row's own edit/cancel link toggles its editor; that explicit click is the only other writer.
   const toggles = src.split('\n').filter((l) => /qaEditOpen\[i\] = !/.test(l)).map((l) => l.trim());
   assert.deepEqual(toggles, ["editBtn.addEventListener('click', () => { u.qaEditOpen[i] = !u.qaEditOpen[i]; setCollapsed(!u.qaEditOpen[i]); });"]);
-  // Feedback: cleared only by closeFeedbackComposer, which only its commit, its Escape and its clean
-  // close call.
   check(['feedbackDraft', 'feedbackOpen'], [range('function closeFeedbackComposer(')], 'feedback');
   const closers = src.split('\n').filter((l) => /closeFeedbackComposer\(u\)/.test(l) && !/function closeFeedbackComposer/.test(l));
   assert.equal(closers.length, 3, 'closeFeedbackComposer has exactly three callers');
@@ -219,6 +181,5 @@ test('the title editor takes focus once, when it opens — not on every render',
   assert.equal(arms.length, 1, 'armed in exactly one place');
   assert.match(arms[0], /class: 'card-title', type: 'button', onclick: \(\) => \{ u\.editingTitle = true; u\.titleDraft = t\.title; u\.titleNeedsFocus = true; render\(\); \}/,
     'armed where the title editor opens');
-  // Same one-shot idiom as the DRAFT editor.
   assert.match(fn('renderDraft'), /if \(u\.draftNeedsFocus\) \{ u\.draftNeedsFocus = false; requestAnimationFrame\(\(\) => ta\.focus\(\)\); \}/);
 });

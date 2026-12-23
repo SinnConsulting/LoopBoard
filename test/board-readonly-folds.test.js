@@ -1,8 +1,4 @@
 'use strict';
-// Read-only folds (t-c7e3): Delivered on a Review card and the four sections of an opened Done row
-// fold like the story sections. media/board.js is a webview asset the Docker suite never loads, so
-// — like test/board-section-folds.test.js — these invariants are asserted over the SOURCE TEXT.
-// The rendered result is a VERIFICATION.md item.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,7 +7,6 @@ const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname, '..', 'media', 'board.js'), 'utf8');
 const code = src.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
 
-// Body of a top-level-in-IIFE `function <name>(...) { ... }`, up to its closing `  }` line.
 function fnBody(name) {
   const start = code.indexOf('function ' + name + '(');
   assert.ok(start >= 0, 'expected function ' + name + ' in media/board.js');
@@ -20,7 +15,6 @@ function fnBody(name) {
   return code.slice(start, end);
 }
 
-// The `if (folded) { ... }` branch of a function body, up to its closing `    }` line.
 function foldedBranch(body) {
   const start = body.indexOf('if (folded) {');
   assert.ok(start >= 0, 'expected an `if (folded) {` branch');
@@ -36,7 +30,6 @@ test('renderReadOnlySection folds through isSectionCollapsed with a sectionToggl
   assert.match(body, /h\('div', \{ class: 'desc-head' \},\s*sectionToggle\(t\.id, name, label\.toLowerCase\(\)\),\s*h\('div', \{ class: 'section-title' \}, label\)\)/,
     'the head is a desc-head holding the sectionToggle chevron and the label');
   assert.ok(body.includes("h('div', { class: 'desc-wrap' })"), 'the fold is a desc-wrap like the story sections');
-  // Read-only: no editor, no patch.
   assert.doesNotMatch(body, /textarea|commitPatch|sectionEditing|data-field/, 'no editor in a read-only fold');
 });
 
@@ -47,10 +40,8 @@ test('folded, renderReadOnlySection appends only the head plus a descPreview pre
   assert.match(branch, /head\.append\(h\('div', \{ class: 'desc-preview', title: preview \}, preview\)\)/, 'preview is TEXT on the head');
   assert.match(branch, /wrap\.append\(head\);\s*return wrap;\s*$/, 'folded: the head alone goes into the wrap, then return');
   assert.doesNotMatch(branch, /mdToHtml|html:/, 'folded must not render markdown');
-  // Nothing else reaches the wrap before the fold decision.
   const beforeFold = body.slice(0, body.indexOf('if (folded) {'));
   assert.doesNotMatch(beforeFold, /wrap\.append|mdToHtml/, 'nothing is appended or rendered before the fold check');
-  // Open: the markdown body with the openLink wiring.
   const open = body.slice(body.indexOf('if (folded) {') + branch.length);
   assert.ok(open.includes("h('div', { class: 'done-detail-text', html: mdToHtml(text) })"), 'open renders the markdown body');
   assert.ok(open.includes("a[data-mdlink]") && open.includes("type: 'openLink'"), 'open wires links to openLink');
@@ -65,9 +56,7 @@ test("renderReview renders Delivered through renderReadOnlySection as 'delivered
 
 test('renderCard renders the four story sections read-only, each only when it has text (t-24da)', () => {
   const body = fnBody('renderCard');
-  assert.match(body, /for \(const \[name, label\] of STORY_SECTIONS\) \{\n\s+if \(\(t\[name\] \|\| ''\)\.trim\(\)\) card\.append\(renderReadOnlySection\(t, name, label, t\[name\]\)\);/);
-  // Selectable text: the read-only body carries no click handler besides links, no tabindex/role
-  // view, and only the grip handle is draggable.
+  assert.match(body, /for \(const \[name, label\] of STORY_SECTIONS\) \{\n\s+if \(\(t\[name\] \|\| ''\)\.trim\(\)\) body\.append\(renderReadOnlySection\(t, name, label, t\[name\]\)\);/);
   const ro = fnBody('renderReadOnlySection');
   assert.doesNotMatch(ro, /onclick|tabindex|role:/, 'no click-to-edit view');
   assert.equal((ro.match(/addEventListener\(/g) || []).length, 1, 'the only listener is the link click');
@@ -109,10 +98,8 @@ test('renderDone renders its sections through renderReadOnlySection; doneDetailB
   for (const [name, label] of [['delivered', 'Delivered'], ['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals'], ['approach', 'Approach']]) {
     assert.ok(body.includes("['" + name + "', '" + label + "', t." + name + ']'), 'Done row carries ' + name);
   }
-  // Delivered first, then Problem → Description → Goals → Approach (t-24da adds the last).
-  const order = ['delivered', 'problem', 'description', 'goals', 'approach'].map((n) => body.indexOf("['" + n + "',"));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'Delivered → Problem → Description → Goals → Approach');
+  const order = ['delivered', 'goals', 'problem', 'description', 'approach'].map((n) => body.indexOf("['" + n + "',"));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'Delivered → Goals → Problem → Description → Approach');
   assert.ok(!src.includes('doneDetailBlock'), 'doneDetailBlock is neither defined nor called');
-  // The row's own chevron stays transient and chevron-only.
-  assert.ok(body.includes('u.doneOpen = !u.doneOpen'));
+  assert.doesNotMatch(body, /textarea|commitPatch|sendPatch/, 'an archived story is read-only');
 });

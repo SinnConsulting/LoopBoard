@@ -171,7 +171,7 @@ test('[G9] createDraft writes the composer copy into the skeleton before seriali
   const c = code(draft);
   assert.match(c, /if \(\(t\.description \|\| ''\)\.trim\(\)\) \{/);
   assert.match(c, /html: mdToHtml\(desc\)/);
-  assert.match(c, /isCollapsedCard \? null : descEl,/, 'painted on the expanded draft card');
+  assert.match(c, /\n        descEl,/, 'painted in the open draft');
 });
 
 test('composer focus restore targets the description textarea, not the Title input', () => {

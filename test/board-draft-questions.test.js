@@ -1,8 +1,4 @@
 'use strict';
-// t-0e99 owner bug: a DRAFT whose groom wrote `question:` sub-bullets but kept the DRAFT: title
-// showed no questions on the board. The parser and the payload always carried them (pinned here);
-// the draft card never drew them. media/board.js is a webview asset the Docker suite never loads,
-// so its half is pinned by source text; what the card draws is a VERIFICATION.md manual item.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -41,5 +37,5 @@ test('the draft card renders the questions panel whenever the draft carries ques
   const board = fs.readFileSync(path.resolve(__dirname, '..', 'media', 'board.js'), 'utf8');
   const start = board.indexOf('  function renderDraft(t) {');
   const draft = board.slice(start, board.indexOf('\n  function ', start + 1));
-  assert.match(draft, /isCollapsedCard \|\| !\(t\.questions\.length \|\| rescuedAnswers\[t\.id\]\) \? null : renderQuestions\(t\)/);
+  assert.match(draft, /t\.questions\.length \|\| rescuedAnswers\[t\.id\] \? renderQuestions\(t\) : null/);
 });

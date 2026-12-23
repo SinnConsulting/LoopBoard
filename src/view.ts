@@ -1,7 +1,7 @@
 import { workerHead } from './subagents';
 import {
   Board, DoneEntry, Task, Phase, Model, GroomerValue, ReviewerValue, TaskEffort, Effort, LoopId, TaskDefaults,
-  TagEntry, normalizeTag, resolveWorker, ResolvedModel,
+  TagEntry, normalizeTag, resolveWorker, ResolvedModel, GROOMER_HOLD,
 } from './model';
 
 export interface WebDependency {
@@ -40,7 +40,10 @@ export interface WebTask {
   delivered: string | null;
   unparsedLines: string[] | null;
   autoPromote: boolean;
+  waitsFor: WaitsFor;
 }
+
+export type WaitsFor = 'questions' | 'review' | 'promote' | null;
 
 export interface LoopStatus {
   id: LoopId;
@@ -102,7 +105,6 @@ export interface WebBoard {
   love?: { count: number; final: boolean; onDemand: boolean; loved: boolean } | null;
   maxAttachmentSizeMB?: number;
   sidebarMarquee?: boolean;
-  cardsStartCollapsed?: boolean;
   workspaceName: string;
   defaultWorkerModel: Model;
   defaultWorkerEffort: Effort;
@@ -129,11 +131,20 @@ export interface ConcurrencyStatus {
 
 export interface BadgeInfo {
   count: number;
-  newCount: number;
-  draftCount: number;
+  questions: number;
+  review: number;
+  promote: number;
   feedbackUnanswered: number;
-  reviewCount: number;
   newUnanswered: number;
+}
+
+export function waitsFor(t: Task): WaitsFor {
+  const open = t.questions.some((q) => q.answer.trim().length === 0);
+  if (open && (t.phase === 'new' || t.phase === 'feedback')) return 'questions';
+  if (t.feedback.length > 0) return null;
+  if (t.phase === 'review') return 'review';
+  if (t.phase === 'new' && !t.isDraft && t.questions.length === 0 && t.groomer !== GROOMER_HOLD) return 'promote';
+  return null;
 }
 
 function doneIdSet(board: Board): Set<string> {
@@ -178,6 +189,7 @@ function taskToWeb(t: Task, doneIds: Set<string>, activeTasks: ReadonlyMap<strin
     delivered: t.delivered ?? null,
     unparsedLines: t.unknownLines.length ? t.unknownLines.map((l) => l.replace(/^\s*- ?/, '').trim()) : null,
     autoPromote: armed.has(t.id),
+    waitsFor: waitsFor(t),
   };
 }
 
@@ -211,6 +223,7 @@ function doneEntryToWeb(e: DoneEntry, doneIds: Set<string>): WebTask {
     delivered: e.delivered ?? null,
     unparsedLines: e.unknownLines.length ? e.unknownLines.map((l) => l.replace(/^\s*- ?/, '').trim()) : null,
     autoPromote: false,
+    waitsFor: null,
   };
 }
 
@@ -273,22 +286,15 @@ export function describeQuestionsMark(badge: BadgeInfo): string {
 }
 
 export function computeBadge(board: Board): BadgeInfo {
-  const newCount = board.tasks.filter((t) => t.phase === 'new' && !t.isDraft).length;
-  const draftCount = board.tasks.filter((t) => t.phase === 'new' && t.isDraft).length;
-  const feedbackUnanswered = board.tasks.filter(
-    (t) => t.phase === 'feedback' && t.questions.some((q) => q.answer.trim().length === 0)
-  ).length;
-  const reviewCount = board.tasks.filter((t) => t.phase === 'review').length;
-  const newUnanswered = board.tasks.filter(
-    (t) => t.phase === 'new' && t.questions.some((q) => q.answer.trim().length === 0)
-  ).length;
+  const waits = board.tasks.map((t) => ({ phase: t.phase, why: waitsFor(t) })).filter((w) => w.why !== null);
+  const of = (why: WaitsFor, phase?: Phase) => waits.filter((w) => w.why === why && (!phase || w.phase === phase)).length;
   return {
-    count: newCount + draftCount + feedbackUnanswered + reviewCount,
-    newCount,
-    draftCount,
-    feedbackUnanswered,
-    reviewCount,
-    newUnanswered,
+    count: waits.length,
+    questions: of('questions'),
+    review: of('review'),
+    promote: of('promote'),
+    feedbackUnanswered: of('questions', 'feedback'),
+    newUnanswered: of('questions', 'new'),
   };
 }
 

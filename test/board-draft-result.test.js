@@ -38,10 +38,10 @@ test('a repaint while saving rebuilds the composer in the saving state', () => {
 });
 
 test('closeComposer lives at board scope and clears the saving mark; Cancel clears it too', () => {
-  assert.match(board, /\n  function closeComposer\(\) \{ composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting\(\); composerAttachments = \[\]; phase = 'new'; resetSearch\(\); saveState\(\); render\(\); \}/);
+  assert.match(board, /\n  function clearComposer\(\) \{ composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting\(\); composerAttachments = \[\]; \}\n  function closeComposer\(\) \{ composerOpen = false; clearComposer\(\); saveState\(\); render\(\); \}/);
   assert.ok(!composer.includes('const closeComposer'), 'no inner copy the listener cannot reach');
   assert.match(composer, /if \(e\.key === 'Escape'\) \{ e\.preventDefault\(\); closeComposer\(\); return; \}/, 'Escape as today');
-  assert.match(composer, /onclick: \(\) => \{ composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting\(\); composerAttachments = \[\]; saveState\(\); render\(\); \} \}, 'Cancel'\)/);
+  assert.match(composer, /onclick: closeComposer \}, 'Cancel'\)/);
 });
 
 test('the message listener handles draftResult and closes the composer only on applied', () => {

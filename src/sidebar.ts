@@ -1,4 +1,3 @@
-// Activity-bar sidebar summary (WebviewViewProvider).
 import * as vscode from 'vscode';
 import { renderHtml } from './webview';
 import { BadgeInfo } from './view';
@@ -39,7 +38,7 @@ export class SidebarProvider implements vscode.WebviewViewProvider {
       badge.count > 0
         ? {
             value: badge.count,
-            tooltip: `${badge.newCount} to approve · ${badge.draftCount} draft${badge.draftCount === 1 ? '' : 's'} will be groomed · ${badge.feedbackUnanswered} awaiting your answer · ${badge.reviewCount} to review`,
+            tooltip: `Waits on you: ${badge.questions} to answer · ${badge.review} to review · ${badge.promote} to promote`,
           }
         : undefined;
   }

@@ -87,9 +87,10 @@
 
   const saved = vscode.getState() || {};
   let board = null;
-  let phase = saved.phase || 'new';
-  let overviewTag = typeof saved.overviewTag === 'string' ? saved.overviewTag : null;
-  let overviewSelected = !!saved.overviewSelected && overviewTag !== null;
+  let openId = typeof saved.openId === 'string' ? saved.openId : null;
+  let folds = saved.folds && typeof saved.folds === 'object' ? saved.folds : {};
+  let waitingOnly = saved.waitingOnly === true;
+  let overviewTag = typeof saved.overviewTag === 'string' && saved.overviewSelected !== false ? saved.overviewTag : null;
   let lastTag = typeof saved.lastTag === 'string' ? saved.lastTag : '';
   let tagGroups = saved.tagGroups && typeof saved.tagGroups === 'object' ? saved.tagGroups : {};
   let composerOpen = !!saved.composerOpen;
@@ -109,36 +110,18 @@
   let heldAnswers = saved.heldAnswers && typeof saved.heldAnswers === 'object' ? saved.heldAnswers : {};
   let rescuedAnswers = saved.rescuedAnswers && typeof saved.rescuedAnswers === 'object' ? saved.rescuedAnswers : {};
   let rescuedFeedback = saved.rescuedFeedback && typeof saved.rescuedFeedback === 'object' ? saved.rescuedFeedback : {};
-  let collapsedDefault = migrateCollapsedDefault(saved);
-  let collapsed = migrateCollapsed(saved);
-  let appliedCardsCollapsed = typeof saved.appliedCardsCollapsed === 'boolean' ? saved.appliedCardsCollapsed : null;
-  let sections = saved.sections && typeof saved.sections === 'object' ? saved.sections : {};
-  function migrateCollapsedDefault(s) {
+  let sections = readSections(saved.sections);
+  function readSections(stored) {
     const out = {};
-    if (s.collapsedDefault && typeof s.collapsedDefault === 'object') {
-      for (const k of Object.keys(s.collapsedDefault)) out[k] = !!s.collapsedDefault[k];
-      return out;
+    if (!stored || typeof stored !== 'object') return out;
+    for (const id of Object.keys(stored)) {
+      const names = stored[id];
+      if (names && typeof names === 'object' && Object.values(names).every((v) => typeof v === 'boolean')) out[id] = names;
     }
-    if (s.collapsedDefault) for (const p of PHASE_META) out[p.key] = true;
-    return out;
-  }
-  function migrateCollapsed(s) {
-    const out = {};
-    const src = s.collapsed;
-    if (!src || typeof src !== 'object') return out;
-    const nested = Object.keys(src).some((k) => src[k] && typeof src[k] === 'object');
-    if (nested) {
-      for (const k of Object.keys(src)) {
-        if (src[k] && typeof src[k] === 'object') out[k] = Object.assign({}, src[k]);
-      }
-      return out;
-    }
-    for (const p of PHASE_META) out[p.key] = Object.assign({}, src);
     return out;
   }
   let toasts = [];
   let toastSeq = 1;
-  let lastSyncTs = Date.now();
   let flashSet = new Set();
   let pendingBoard = null;
   let forceNextBoard = false;
@@ -149,9 +132,8 @@
   let pendingRender = false;
   let gateInFlight = false;
   let reorderDrag = null;
-  let userQuery = saved.userQuery || '';
-  let viewQuery = typeof saved.viewQuery === 'string' ? saved.viewQuery : null;
-  function effectiveQuery() { return viewQuery === null ? userQuery : viewQuery; }
+  let userQuery = typeof saved.userQuery === 'string' ? saved.userQuery : '';
+  let focusNext = null;
   let searchRepaintTimer = null;
   const SEARCH_REPAINT_DELAY_MS = 120;
   function cancelSearchRepaint() {
@@ -165,7 +147,7 @@
     return ui[id];
   }
   function saveState() {
-    vscode.setState({ phase, overviewTag, overviewSelected, lastTag, tagGroups, collapsedDefault, collapsed, appliedCardsCollapsed, sections, composerOpen, composerTitle, composerText, composerGroomer, composerModel, composerGroomerEffort, composerEffort, composerReviewer, composerReviewerEffort, userQuery, viewQuery, heldAnswers, rescuedAnswers, rescuedFeedback });
+    vscode.setState({ openId, folds, waitingOnly, overviewTag, lastTag, tagGroups, sections, composerOpen, composerTitle, composerText, composerGroomer, composerModel, composerGroomerEffort, composerEffort, composerReviewer, composerReviewerEffort, userQuery, heldAnswers, rescuedAnswers, rescuedFeedback });
   }
 
   function canonAnswer(v) {
@@ -269,6 +251,11 @@
     rescuedFeedback[taskId].value = value;
     saveState();
   }
+  function reopenTitle(t, value) {
+    const u = getUi(t.id);
+    if (t.isDraft) { u.editingDraft = true; u.draftText = value; }
+    else { u.editingTitle = true; u.titleDraft = value; }
+  }
   function applyRescues(incoming) {
     const queue = refusedPatches;
     refusedPatches = [];
@@ -276,6 +263,7 @@
       let t = null;
       for (const key in incoming.phases) t = t || (incoming.phases[key] || []).find((x) => x.id === patch.taskId) || null;
       if (!t) continue;
+      if (patch.field === 'title') { reopenTitle(t, patch.value); continue; }
       const target = rescueTarget(patch, t.feedback);
       if (!target) continue;
       if (target.kind === 'feedback') {
@@ -296,59 +284,24 @@
     saveState();
   }
 
-  function phaseDefaultCollapsed() {
-    if (Object.prototype.hasOwnProperty.call(collapsedDefault, phase)) return !!collapsedDefault[phase];
-    return !(board && board.cardsStartCollapsed === false);
+  function isFolded(key) {
+    return Object.prototype.hasOwnProperty.call(folds, key) ? !!folds[key] : key === 'done';
   }
-  function applyCardsStartSetting(value) {
-    const v = value !== false;
-    if (appliedCardsCollapsed === v) return false;
-    const first = appliedCardsCollapsed === null;
-    appliedCardsCollapsed = v;
-    if (!first) {
-      for (const p of PHASE_META) {
-        collapsedDefault[p.key] = v;
-        collapsed[p.key] = {};
-      }
-    }
-    return true;
-  }
-  function phaseOverrides() {
-    if (!collapsed[phase]) collapsed[phase] = {};
-    return collapsed[phase];
-  }
-  function isCollapsed(id) {
-    const over = collapsed[phase];
-    return over && Object.prototype.hasOwnProperty.call(over, id) ? over[id] : phaseDefaultCollapsed();
-  }
-  function toggleCollapse(id) {
-    phaseOverrides()[id] = !isCollapsed(id);
+  function toggleFold(key) {
+    folds[key] = !isFolded(key);
     saveState();
     render();
   }
   function isSectionCollapsed(id, name) {
-    const over = sections[phase] && sections[phase][id];
+    const over = sections[id];
     if (over && Object.prototype.hasOwnProperty.call(over, name)) return !!over[name];
-    return true;
+    return name === 'approach';
   }
   function toggleSection(id, name) {
-    if (!sections[phase]) sections[phase] = {};
-    if (!sections[phase][id]) sections[phase][id] = {};
-    sections[phase][id][name] = !isSectionCollapsed(id, name);
+    if (!sections[id]) sections[id] = {};
+    sections[id][name] = !isSectionCollapsed(id, name);
     saveState();
     render();
-  }
-  function setPhaseCollapsed(value) {
-    collapsedDefault[phase] = value;
-    collapsed[phase] = {};
-    saveState();
-    render();
-  }
-  function collapseAll() {
-    setPhaseCollapsed(true);
-  }
-  function expandAll() {
-    setPhaseCollapsed(false);
   }
   function post(msg) {
     vscode.postMessage(msg);
@@ -413,34 +366,21 @@
       || (t.goals || '').toLowerCase().includes(q)
       || (t.approach || '').toLowerCase().includes(q);
   }
-  function isFiltered() { return !!effectiveQuery().trim(); }
-  function matchesQuery(t) { return taskMatches(t, effectiveQuery()); }
+  function matchesQuery(t) { return taskMatches(t, userQuery); }
+  function isSearching() { return !!userQuery.trim(); }
+  function isFiltered() { return isSearching() || waitingOnly; }
   function filterList(list) {
-    return effectiveQuery().trim() ? list.filter(matchesQuery) : list;
+    return isFiltered() ? list.filter((t) => matchesQuery(t) && (!waitingOnly || t.waitsFor)) : list;
   }
+  function phaseList(key) { return (board && board.phases[key]) || []; }
   function openSearch() {
-    if (!board || board.todoMissing || composerOpen) return;
+    if (!board || board.todoMissing) return;
     const input = document.getElementById('search-input');
     if (!input) return;
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
   }
-  function resetSearch() {
-    userQuery = '';
-    clearView();
-  }
-  function clearView() {
-    viewQuery = null;
-  }
-
-  function phaseAttention(key) {
-    if (!board) return false;
-    const list = board.phases[key] || [];
-    if (key === 'new') return list.some((t) => !t.isDraft);
-    if (key === 'feedback') return list.some((t) => t.questions.some((q) => !q.answered));
-    if (key === 'review') return list.length > 0;
-    return false;
-  }
+  function resetSearch() { userQuery = ''; }
 
   function defaultOpt(model) { return 'default (' + (model || 'opus') + ')'; }
   function workerDefaultOpt() { return defaultOpt(board && board.defaultWorkerModel); }
@@ -507,8 +447,9 @@
   function render() {
     cancelSearchRepaint();
     const root = document.getElementById('root');
-    const scrollPane = root.querySelector('.pane');
-    const scrollTop = scrollPane ? scrollPane.scrollTop : 0;
+    const scrolls = captureScrolls(root);
+    const focusKey = focusNext || captureFocusKey();
+    focusNext = null;
     const activeField = captureActiveField();
     const activeSearch = captureActiveSearch();
     const activeToastBtn = captureActiveToastBtn();
@@ -518,14 +459,14 @@
       root.append(h('div', { class: 'pane-inner muted' }, 'Loading…'));
       return;
     }
-    const paneEl = renderPane(scrollTop);
-    root.append(renderTopbar(), paneEl, renderToasts());
-    paneEl.scrollTop = scrollTop;
+    const stage = h('div', { class: 'stage' }, renderMain(), renderPanel());
+    if (!board.todoMissing) root.append(renderTopbar());
+    root.append(stage, renderToasts());
+    root.querySelectorAll('textarea.field').forEach(autoGrow);
+    restoreScrolls(root, scrolls);
     if (activeSearch) restoreActiveSearch(activeSearch);
     if (activeToastBtn) restoreActiveToastBtn(activeToastBtn);
-    requestAnimationFrame(() => {
-      root.querySelectorAll('textarea.field').forEach(autoGrow);
-    });
+    if (focusKey) restoreFocusKey(focusKey);
     if (activeField) requestAnimationFrame(() => restoreActiveField(activeField));
     if (composerOpen && composerNeedsFocus) {
       composerNeedsFocus = false;
@@ -538,6 +479,31 @@
         if (caret != null) { try { ta.setSelectionRange(caret, caret); } catch (e) {  } }
       });
     }
+  }
+
+  function captureScrolls(root) {
+    const out = {};
+    root.querySelectorAll('[data-scroll]').forEach((el) => {
+      out[el.getAttribute('data-scroll')] = { top: el.scrollTop, left: el.scrollLeft };
+    });
+    return out;
+  }
+  function restoreScrolls(root, scrolls) {
+    root.querySelectorAll('[data-scroll]').forEach((el) => {
+      const at = scrolls[el.getAttribute('data-scroll')];
+      if (!at) return;
+      el.scrollTop = at.top;
+      el.scrollLeft = at.left;
+    });
+  }
+  function captureFocusKey() {
+    const el = document.activeElement;
+    return el && el.getAttribute && document.hasFocus() ? el.getAttribute('data-focus') : null;
+  }
+  function restoreFocusKey(key) {
+    let el = document.querySelector('[data-focus="' + key + '"]');
+    if (el && el.disabled) el = document.querySelector('[data-focus="panel:close"]');
+    if (el) el.focus({ preventScroll: true });
   }
 
   function captureActiveField() {
@@ -557,7 +523,7 @@
     if (a.qindex != null) sel += '[data-qindex="' + a.qindex + '"]';
     const el = document.querySelector(sel);
     if (!el) return;
-    el.focus();
+    el.focus({ preventScroll: true });
     if (a.start != null) { try { el.setSelectionRange(a.start, a.end); } catch (e) {  } }
   }
 
@@ -613,15 +579,14 @@
     cleanSwaps = cleanSwaps.concat(closing.filter((ed) => cleanSwaps.indexOf(ed) < 0));
   }, true);
 
-  function renderSearchBar(shownCount, totalCount) {
+  function renderSearchBar() {
     const input = h('input', {
-      class: 'search-input', id: 'search-input', type: 'text', 'aria-label': 'Filter tasks in this tab',
-      placeholder: 'Filter this tab by id, title or story text…',
+      class: 'search-input', id: 'search-input', type: 'text', 'aria-label': 'Search all stories',
+      placeholder: 'Search all stories', title: 'Searches id, title and story text. Also: is:unanswered, is:draft, is:proposal, task:<id>, tag:<name>',
     });
-    input.value = effectiveQuery();
+    input.value = userQuery;
     input.addEventListener('input', (e) => {
       userQuery = e.target.value;
-      viewQuery = null;
       cancelSearchRepaint();
       searchRepaintTimer = setTimeout(() => {
         searchRepaintTimer = null;
@@ -635,74 +600,143 @@
       saveState();
       repaintSearch(input);
     });
-    const bar = h('div', { class: 'search-bar' }, input, h('span', { class: 'search-count muted-11' }));
-    updateSearchStatus(bar, shownCount, totalCount);
+    const bar = h('div', { class: 'search-bar' }, input, h('span', { class: 'search-count muted-11', role: 'status' }));
+    updateSearchStatus(bar);
     return bar;
   }
-  function updateSearchStatus(bar, shownCount, totalCount) {
-    const filtered = isFiltered();
-    bar.querySelector('.search-count').textContent = filtered
-      ? shownCount + ' of ' + totalCount + ' match' + (shownCount === 1 ? '' : 'es')
-      : 'Searching this tab';
+  function updateSearchStatus(bar) {
+    const searching = isSearching();
+    const total = PHASE_META.reduce((n, p) => n + phaseList(p.key).length, 0);
+    const shown = PHASE_META.reduce((n, p) => n + filterList(phaseList(p.key)).length, 0);
+    bar.classList[searching ? 'add' : 'remove']('searching');
+    bar.querySelector('.search-count').textContent = searching
+      ? shown + ' of ' + total + ' match' + (shown === 1 ? '' : 'es')
+      : '';
     const clear = bar.querySelector('.search-clear');
-    if (clear && !filtered) clear.remove();
-    if (!clear && filtered) {
+    if (clear && !searching) clear.remove();
+    if (!clear && searching) {
       bar.append(h('button', {
-        class: 'icon-btn search-clear', type: 'button', 'aria-label': 'Clear filter', title: 'Clear filter',
+        class: 'icon-btn search-clear', type: 'button', 'aria-label': 'Clear search', title: 'Clear search',
         onclick: () => { resetSearch(); saveState(); render(); },
       }, h('span', { class: 'codicon codicon-close' })));
     }
   }
 
-  function renderResults(list, full) {
-    const results = h('div', { class: 'results', 'data-filtered': String(isFiltered()) });
-    if (phase === 'done') {
-      results.append(renderDone(list));
-      return results;
-    }
-    const cards = h('div', { class: 'cards' }, list.map(renderListed));
-    if (reorderableTab(phase)) wireReorderDrop(cards);
-    results.append(cards);
-    updateEmptyNote(results, list, full);
-    return results;
-  }
-  function renderListed(t) { return t.isDraft ? renderDraft(t) : renderCard(t); }
-  function updateEmptyNote(results, list, full) {
-    const cards = results.querySelector('.cards');
-    if (cards.previousElementSibling) cards.previousElementSibling.remove();
-    if (list.length) return;
-    results.insertBefore(h('div', { class: 'muted-11' },
-      full.length ? 'No matches in this tab for “' + effectiveQuery().trim() + '”.' : 'Nothing here.'), cards);
+  function renderTopbar() {
+    const waiting = board.badge ? board.badge.count : 0;
+    return h('div', { class: 'topbar' },
+      renderSearchBar(),
+      h('button', {
+        class: 'btn-secondary waits-toggle', type: 'button', 'aria-pressed': waitingOnly ? 'true' : 'false', 'data-focus': 'waits',
+        'aria-label': 'Waits on you: ' + waiting, title: 'Show only the stories that wait on you',
+        onclick: () => { waitingOnly = !waitingOnly; saveState(); render(); },
+      }, h('span', { class: 'waits-dot' + (waiting ? '' : ' none') }), h('span', { class: 'waits-label' }, 'Waits on you'), h('span', { class: 'waits-count' }, String(waiting))),
+      h('button', { class: 'btn-primary tb-new', type: 'button', 'aria-label': 'New Story', title: 'New Story', onclick: openComposer },
+        h('span', { class: 'codicon codicon-add' }), h('span', { class: 'tb-new-label' }, 'New Story')));
   }
 
-  function repaintSearch(input) {
-    const full = board.phases[phase] || [];
-    const list = filterList(full);
-    updateSearchStatus(input.parentNode, list.length, full.length);
-    const results = document.querySelector('.results');
-    let built;
-    if (phase === 'done' || results.dataset.filtered !== String(isFiltered())) {
-      built = [renderResults(list, full)];
-      results.replaceWith(built[0]);
+  function mainKind() {
+    if (board.todoMissing) return 'setup';
+    if (overviewTag !== null) return 'tags';
+    if (!isSearching() && PHASE_META.every((p) => !phaseList(p.key).length)) return 'steps';
+    return 'columns';
+  }
+  function renderMain() {
+    const kind = mainKind();
+    if (kind === 'columns') return renderColumns();
+    const pane = h('div', { class: 'pane', 'data-main': kind, 'data-scroll': kind });
+    const inner = h('div', { class: 'pane-inner' });
+    if (kind === 'setup') {
+      inner.append(h('div', { class: 'pane-title' }, 'No LoopBoard workspace yet'));
+      inner.append(h('div', { class: 'pane-explainer' }, 'This workspace has no .loopboard/ tracker. Initialize it to scaffold TODO.md, LOOP.md and tasks/ and get started.'));
+      inner.append(h('button', { class: 'btn-primary', type: 'button', style: { width: 'auto', padding: '0 16px' }, onclick: () => post({ type: 'createFiles' }) },
+        'Initialize LoopBoard workspace'));
     } else {
-      built = syncCards(results.querySelector('.cards'), list);
-      updateEmptyNote(results, list, full);
+      inner.append(kind === 'tags' ? renderTagOverview() : renderFirstSteps());
     }
-    for (const el of built) el.querySelectorAll('textarea.field').forEach(autoGrow);
+    pane.append(inner);
+    return pane;
+  }
+
+  const FIRST_STEPS = [
+    ['Write a story', 'Press New Story and describe what you want in plain words.'],
+    ['Start the loop', 'Press ▶ beside Orchestrator in the sidebar. Claude turns your text into a plan.'],
+    ['Answer its questions', 'They appear on the story, often with a suggested answer to click.'],
+    ['Promote', 'Happy with the plan? Promote moves it to Backlog and Claude builds it.'],
+    ['Review and approve', 'Read what was delivered. Send it back with feedback, or approve it.'],
+  ];
+  function renderFirstSteps() {
+    return h('div', { class: 'first-steps' },
+      h('div', { class: 'first-steps-title' }, 'From idea to reviewed code in five steps'),
+      h('ol', {}, FIRST_STEPS.map(([title, text], i) => h('li', {},
+        h('span', { class: 'first-steps-no' }, String(i + 1)),
+        h('div', {}, h('b', {}, title), h('div', { class: 'muted-11' }, text))))),
+      h('button', { class: 'btn-primary', type: 'button', onclick: openComposer }, 'New Story'));
+  }
+
+  function renderColumns() {
+    return h('div', { class: 'cols', 'data-main': 'columns', 'data-scroll': 'columns' }, PHASE_META.map(renderColumn));
+  }
+  function renderColumn(meta) {
+    const folded = isFolded(meta.key);
+    const column = h('div', { class: 'col' + (folded ? ' folded' : ''), 'data-phase': meta.key },
+      h('button', {
+        class: 'col-head', type: 'button', title: meta.explainer, 'aria-expanded': folded ? 'false' : 'true', 'data-focus': 'col:' + meta.key,
+        onclick: () => toggleFold(meta.key),
+      }, h('i', { class: 'col-dot', style: { background: TAG_PHASE_COLOR[meta.key] } }), h('span', { class: 'col-name' }, meta.label), h('span', { class: 'phase-count' })),
+      folded ? null : renderResults(meta.key));
+    wirePhaseDrop(column, meta.key);
+    updateCount(column, meta.key);
+    return column;
+  }
+  function updateCount(column, key) {
+    const total = phaseList(key).length;
+    const shown = filterList(phaseList(key)).length;
+    column.querySelector('.phase-count').textContent = shown === total ? String(total) : shown + '/' + total;
+  }
+  function renderResults(key) {
+    const list = filterList(phaseList(key));
+    const cards = h('div', { class: 'cards' }, list.map(renderSmallCard));
+    if (reorderable(key)) wireReorderDrop(cards, key);
+    const results = h('div', { class: 'results', 'data-filtered': String(isFiltered()), 'data-scroll': 'col:' + key }, cards, h('div', { class: 'col-note muted-11' }));
+    updateNote(results, key, list);
+    return results;
+  }
+  function updateNote(results, key, list) {
+    const total = phaseList(key).length;
+    results.querySelector('.col-note').textContent = list.length
+      ? (key === 'done' && total >= DONE_SHOWN ? 'The newest ' + DONE_SHOWN + '. Older ones are in DONE.md.' : '')
+      : total ? 'No match' : 'Empty';
+  }
+  const DONE_SHOWN = 50;
+
+  function repaintSearch(input) {
+    updateSearchStatus(input.parentNode);
+    const main = document.querySelector('[data-main]');
+    if (overviewTag !== null && isSearching()) { overviewTag = null; saveState(); }
+    if (main.dataset.main !== mainKind()) main.replaceWith(renderMain());
+    else if (mainKind() === 'columns') document.querySelectorAll('.col').forEach(repaintColumn);
+    repaintStoryNav();
     repaintToasts();
+  }
+  function repaintColumn(column) {
+    const key = column.dataset.phase;
+    updateCount(column, key);
+    const results = column.querySelector('.results');
+    if (!results) return;
+    if (results.dataset.filtered !== String(isFiltered())) { results.replaceWith(renderResults(key)); return; }
+    const list = filterList(phaseList(key));
+    syncCards(results.querySelector('.cards'), list);
+    updateNote(results, key, list);
   }
   function syncCards(cards, list) {
     const wanted = new Set(list.map((t) => t.id));
-    for (const card of Array.from(cards.children)) if (!wanted.has(card.dataset.task)) card.remove();
-    const built = [];
+    for (const card of Array.from(cards.children)) if (!wanted.has(card.dataset.card)) card.remove();
     let at = cards.firstElementChild;
     for (const t of list) {
-      if (at && at.dataset.task === t.id) { at = at.nextElementSibling; continue; }
-      const card = renderListed(t);
-      cards.insertBefore(card, at);
-      built.push(card);
+      if (at && at.dataset.card === t.id) { at = at.nextElementSibling; continue; }
+      cards.insertBefore(renderSmallCard(t), at);
     }
-    return built;
   }
   function repaintToasts() {
     const old = document.querySelector('.toasts');
@@ -710,78 +744,104 @@
     if (drawn !== toasts.map((t) => t.id).join()) old.replaceWith(renderToasts());
   }
 
-  function renderTopbar() {
-    const bar = h('div', { class: 'topbar' });
-    bar.append(h('div', { class: 'tb-heading' },
-      h('div', { class: 'rail-title' }, board.workspaceName)));
-
-    const tabs = h('div', { class: 'tabs' });
-    for (const meta of PHASE_META) {
-      const selected = phase === meta.key && !composerOpen && !overviewSelected;
-      const count = (board.phases[meta.key] || []).length;
-      const tab = h('button', {
-        class: 'tab' + (selected ? ' selected' : '') + (meta.key === 'done' ? ' done-tab' : ''),
-        type: 'button',
-        'aria-current': selected ? 'true' : 'false',
-        onclick: () => { phase = meta.key; composerOpen = false; overviewSelected = false; clearView(); saveState(); render(); },
-      });
-      tab.append(h('span', { class: 'codicon codicon-split-horizontal tab-icon' }));
-      tab.append(h('span', { class: 'tab-label' }, meta.label));
-      if (phaseAttention(meta.key)) {
-        tab.append(h('span', { class: 'attn-dot pulse' }));
-        tab.append(h('span', { class: 'sr-only' }, 'needs your attention'));
-      }
-      tab.append(h('span', { class: 'phase-count' }, String(count)));
-      tabs.append(tab);
-    }
-    if (overviewTag !== null) {
-      const selected = overviewSelected && !composerOpen;
-      tabs.append(h('span', { class: 'tab tag-tab' + (selected ? ' selected' : '') },
+  function plainTitle(t) { return t.isDraft ? draftHeadline(t) || t.id : t.title.replace(/^\[x\]\s*/, ''); }
+  function renderSmallCard(t) {
+    const u = getUi(t.id);
+    const open = openId === t.id && !composerOpen;
+    const card = h('div', {
+      class: 'card' + (t.waitsFor ? ' waits' : '') + (open ? ' on' : '') + (u.conflict ? ' conflict' : '') + (u.acting ? ' acting' : ''),
+      'data-card': t.id,
+    },
+      t._flash ? h('div', { class: 'flash-overlay flash' }) : null,
+      h('div', { class: 'card-top' },
         h('button', {
-          class: 'tag-tab-btn', type: 'button', 'aria-current': selected ? 'true' : 'false',
-          onclick: () => openTagOverview(overviewTag),
-        }, '# ' + overviewTag),
-        h('button', {
-          class: 'icon-btn tag-tab-close', type: 'button', 'aria-label': 'Close tag overview', title: 'Close tag overview',
-          onclick: closeTagOverview,
-        }, icon(SVG.x))));
+          class: 'card-open', type: 'button', title: plainTitle(t), 'aria-current': open ? 'true' : null, 'data-focus': 'card:' + t.id,
+          onclick: () => { focusNext = 'panel:close'; openStory(t.id); },
+        }, h('span', { class: 'card-name' }, plainTitle(t))),
+        dragHandle(t)),
+      h('div', { class: 'card-meta' }, h('span', { class: 'card-id' }, t.id), tagNodes(t, false)),
+      cardStatus(t),
+      t.waitsFor === 'promote' ? promoteButton(t, () => commitGate(t, 'promote', true)) : null);
+    if (t.phase !== 'done') wireAttachDropAndPaste(card, t.id, t.isDraft ? undefined : (file) => attachToFeedback(t.id, file));
+    return card;
+  }
+  const WAIT_ICON = { questions: 'comment-discussion', review: 'eye', promote: 'check-all' };
+  function cardStatus(t) {
+    const waits = t.waitsFor;
+    const armed = t.autoPromote && waits !== 'promote'
+      ? h('span', { class: 'card-armed', title: 'Promotes automatically once every question is answered and folded in' }, icon(SVG.spinner, 'spin')) : null;
+    return h('div', { class: 'card-status' + (waits ? ' waits' : '') },
+      waits ? h('span', { class: 'codicon codicon-' + WAIT_ICON[waits] }) : null,
+      h('span', {}, waits ? waitsLabel(t) : nextLine(t)), armed);
+  }
+  function waitsLabel(t) {
+    if (t.waitsFor === 'review') return 'Read and approve';
+    if (t.waitsFor === 'promote') return 'Promote?';
+    const s = questionStatus(t);
+    const open = Math.max(1, s.total - s.answered);
+    return open + (open === 1 ? ' question' : ' questions');
+  }
+  function nextLine(t) {
+    if (t.phase === 'done') return t.completed || '';
+    if (t.phase === 'inprogress') return 'Working';
+    if (t.groomer === GROOMER_HOLD && (t.phase === 'new' || t.phase === 'feedback')) return 'On hold';
+    if (t.isDraft) return 'Will be planned';
+    if (t.feedback.length) return t.phase === 'new' ? 'Feedback gets folded in' : 'Goes back to work';
+    if (t.phase === 'backlog') {
+      const dep = (t.dependsOn || []).find((d) => d.phase !== 'done');
+      return dep ? 'Waits for ' + dep.id : 'In line';
     }
-    bar.append(tabs);
-
-    bar.append(h('button', {
-      class: 'btn-secondary tb-collapse-all', type: 'button',
-      onclick: () => (phaseDefaultCollapsed() ? expandAll() : collapseAll()),
-    }, phaseDefaultCollapsed() ? 'Expand all' : 'Collapse all'));
-
-    bar.append(h('div', { class: 'rail-sync', id: 'sync-line' }, syncText()));
-
-    bar.append(h('button', { class: 'btn-primary tb-new', type: 'button', onclick: () => { composerOpen = true; overviewSelected = false; composerNeedsFocus = true; resetSearch(); saveState(); render(); } },
-      'New Story'));
-    return bar;
+    return t.questions.length ? 'Answers get folded in' : 'Returns to Backlog';
+  }
+  function refreshCardStatus(t) {
+    const old = document.querySelector('[data-card="' + t.id + '"] .card-status');
+    if (old) old.replaceWith(cardStatus(t));
   }
 
-  function renderPane(scrollTop) {
-    const pane = h('div', { class: 'pane' });
-    const inner = h('div', { class: 'pane-inner' });
-    if (board.todoMissing) {
-      inner.append(h('div', { class: 'pane-title' }, 'No LoopBoard workspace yet'));
-      inner.append(h('div', { class: 'pane-explainer' }, 'This workspace has no .loopboard/ tracker. Initialize it to scaffold TODO.md, LOOP.md and tasks/ and get started.'));
-      inner.append(h('button', { class: 'btn-primary', type: 'button', style: { width: 'auto', padding: '0 16px' }, onclick: () => post({ type: 'createFiles' }) },
-        'Initialize LoopBoard workspace'));
-    } else if (composerOpen) {
-      inner.append(renderComposer());
-    } else if (overviewSelected && overviewTag !== null) {
-      inner.append(renderTagOverview());
-    } else {
-      const meta = PHASE_META.find((m) => m.key === phase);
-      inner.append(h('div', { class: 'pane-title' }, meta.label));
-      inner.append(h('div', { class: 'pane-explainer' }, meta.explainer));
-      const full = board.phases[phase] || [];
-      const list = filterList(full);
-      inner.append(renderSearchBar(list.length, full.length), renderResults(list, full));
-    }
-    pane.append(inner);
-    return pane;
+  function renderPanel() {
+    const t = !composerOpen && openId !== null ? findBoardTask(openId) : null;
+    if (!t && !composerOpen) return null;
+    return h('aside', { class: 'drawer', 'aria-label': composerOpen ? 'New story' : 'Story', 'data-scroll': composerOpen ? 'composer' : 'story:' + t.id },
+      composerOpen ? renderComposer() : renderStory(t));
+  }
+  function renderStory(t) { return t.phase === 'done' ? renderDone(t) : t.isDraft ? renderDraft(t) : renderCard(t); }
+  function closePanelButton(label) {
+    return h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', title: label, 'data-focus': 'panel:close', onclick: closePanel },
+      h('span', { class: 'codicon codicon-close' }));
+  }
+  function deleteButton(label, onclick) {
+    return h('button', { class: 'icon-btn story-delete', type: 'button', 'aria-label': label, title: label, onclick }, h('span', { class: 'codicon codicon-trash' }));
+  }
+  function storyHead(t, action, del) {
+    const meta = PHASE_META.find((p) => p.key === t.phase);
+    return h('div', { class: 'story-head' },
+      closePanelButton('Close'),
+      storyNav(t.id),
+      h('span', { class: 'tag-status', style: { background: TAG_PHASE_COLOR[t.phase] } }, meta.label),
+      h('span', { class: 'spacer' }),
+      action,
+      del);
+  }
+  function storyNav(id) {
+    const step = (dir, label, glyph, target) => h('button', {
+      class: 'icon-btn', type: 'button', 'aria-label': label, title: label, 'data-focus': 'panel:' + dir, disabled: target ? null : true,
+      onclick: () => { focusNext = 'panel:' + dir; openStory(target); },
+    }, h('span', { class: 'codicon codicon-' + glyph }));
+    const near = neighbours(id);
+    return h('span', { class: 'story-nav' }, step('prev', 'Previous story', 'chevron-up', near.prev), step('next', 'Next story', 'chevron-down', near.next));
+  }
+  function repaintStoryNav() {
+    const old = document.querySelector('.story-nav');
+    if (old && openId !== null) old.replaceWith(storyNav(openId));
+  }
+  function neighbours(id) {
+    const groups = overviewTag !== null
+      ? PHASE_META.map((p) => (((board.tagOverviews || {})[overviewTag] || { phases: {} }).phases[p.key] || []).filter((r) => findBoardTask(r.id)))
+      : PHASE_META.map((p) => phaseList(p.key).filter((t) => t.id === id || (!isFolded(p.key) && filterList([t]).length)));
+    const ids = groups.flat().map((t) => t.id);
+    const at = ids.indexOf(id);
+    if (at < 0) return { prev: null, next: ids[0] || null };
+    return { prev: ids[at - 1] || null, next: ids[at + 1] || null };
   }
 
   function composerRouting() {
@@ -800,11 +860,13 @@
       sel.append(o);
     }
     sel.addEventListener('change', (e) => onchange(normModelValue(e.target.value, leadOpt)));
-    return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+    return h('span', { class: 'routing-pick' },
       h('span', { class: 'muted-11' }, label), sel);
   }
 
-  function closeComposer() { composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting(); composerAttachments = []; phase = 'new'; resetSearch(); saveState(); render(); }
+  function clearComposer() { composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting(); composerAttachments = []; }
+  function closeComposer() { composerOpen = false; clearComposer(); saveState(); render(); }
+  function openComposer() { composerOpen = true; openId = null; composerNeedsFocus = true; saveState(); render(); }
 
   function renderComposer() {
     const area = h('textarea', {
@@ -830,7 +892,7 @@
         sel.append(o);
       }
       sel.addEventListener('change', (e) => onchange(isGroomer ? normGroomerValue(e.target.value, defOpt) : normModelValue(e.target.value, defOpt)));
-      return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+      return h('span', { class: 'routing-pick' },
         h('span', { class: 'muted-11' }, label), sel);
     };
     const commitDraft = () => {
@@ -909,16 +971,19 @@
     }, '＋ Attach');
     const reviewEffortSpan = plainComposerSelect('Review effort', composerReviewerEffort, effortDefaultOpt(board && board.defaultReviewerEffort), EFFORT_VALUES, (v) => { composerReviewerEffort = v; saveState(); });
     reviewEffortSpan.querySelector('select').disabled = reviewsNothing(composerReviewer);
-    return h('div', {},
+    return h('div', { class: 'story composer' },
+      h('div', { class: 'story-head' }, closePanelButton('Close, your text is kept')),
+      h('div', { class: 'story-body' },
       h('div', { class: 'composer-header' }, 'New story'),
-      h('div', { class: 'pane-explainer' }, 'Describe the story in your own words — an agent structures it for you.'),
+      h('div', { class: 'pane-explainer' }, 'Claude turns it into a problem, a plan and goals.'),
       titleInput,
       area,
       pendingEl,
       h('div', { class: 'composer-actions' },
         saveBtn,
-        h('button', { class: 'btn-secondary', type: 'button', onclick: () => { composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting(); composerAttachments = []; saveState(); render(); } }, 'Cancel'),
-        attachBtn,
+        h('button', { class: 'btn-secondary', type: 'button', onclick: closeComposer }, 'Cancel'),
+        attachBtn),
+      h('div', { class: 'composer-routing' },
         modelSelect('Groom with', composerGroomer, groomerDefaultOpt(), (v) => { composerGroomer = v; saveState(); }, true),
         plainComposerSelect('Groom effort', composerGroomerEffort, effortDefaultOpt(board && board.defaultGroomerEffort), EFFORT_VALUES, (v) => { composerGroomerEffort = v; saveState(); }),
         modelSelect('Work with', composerModel, workerDefaultOpt(), (v) => { composerModel = v; saveState(); }),
@@ -927,61 +992,28 @@
           composerReviewer = v; saveState();
           reviewEffortSpan.querySelector('select').disabled = reviewsNothing(v);
         }),
-        reviewEffortSpan,
-        h('span', { class: 'muted-11' }, 'Saved into the New column as a draft. No formatting needed. ⌘V pastes screenshots.'))
-    );
+        reviewEffortSpan),
+      h('div', { class: 'muted-11 composer-note' }, 'Saved into the New column as a draft. No formatting needed. ⌘V pastes screenshots.')));
   }
 
-  function renderDone(list) {
-    const wrap = h('div', {});
-    if (list.length === 0 && effectiveQuery().trim()) {
-      wrap.append(h('div', { class: 'muted-11' }, 'No matches in this tab for “' + effectiveQuery().trim() + '”.'));
-      return wrap;
-    }
-    for (const t of list) {
-      const u = getUi(t.id);
-      const doneSections = [
-        ['delivered', 'Delivered', t.delivered],
-        ['problem', 'Problem', t.problem],
-        ['description', 'Description', t.description],
-        ['goals', 'Goals', t.goals],
-        ['approach', 'Approach', t.approach],
-      ].filter(([, , text]) => text && text.trim());
-      const hasDetail = doneSections.length > 0;
-      const toggleOpen = () => { u.doneOpen = !u.doneOpen; render(); };
-      const row = h('div', {
-        class: 'done-row-item' + (hasDetail ? ' clickable' : ''),
-        onclick: hasDetail ? toggleOpen : undefined,
-      },
-        icon(SVG.checkGreen),
-        h('span', { class: 'done-title' }, t.title.replace(/^\[x\]\s*/, '')),
-        idChip(t.id),
-        h('span', { class: 'chip mono', style: { background: 'none', opacity: 1, padding: 0 } }, t.completed || ''));
-      if (t.links && t.links.length) row.append(linkAnchor(t.links[0]));
-      const doneTags = tagNodes(t, false);
-      if (doneTags) row.append(doneTags);
-      if (hasDetail) {
-        row.append(h('button', {
-          class: 'icon-btn done-chevron' + (u.doneOpen ? ' open' : ''), type: 'button',
-          'aria-expanded': u.doneOpen ? 'true' : 'false',
-          'aria-label': u.doneOpen ? 'Collapse details' : 'Expand details',
-          title: u.doneOpen ? 'Collapse details' : 'Expand details',
-          onclick: (e) => { e.stopPropagation(); toggleOpen(); },
-        }, icon(SVG.chevron)));
-      }
-      row.append(h('button', {
-        class: 'icon-btn', type: 'button', 'aria-label': 'Delete from archive', title: 'Delete from archive',
-        onclick: (e) => { e.stopPropagation(); post({ type: 'gate', taskId: t.id, action: 'deleteDone' }); },
-      }, icon(SVG.x)));
-      wrap.append(row);
-      if (hasDetail && u.doneOpen) {
-        const detail = h('div', { class: 'done-detail' });
-        for (const [name, label, text] of doneSections) detail.append(renderReadOnlySection(t, name, label, text));
-        wrap.append(detail);
-      }
-    }
-    wrap.append(h('div', { class: 'muted-11', style: { padding: '12px 0' } }, 'Showing last 50'));
-    return wrap;
+  function renderDone(t) {
+    const doneSections = [
+      ['delivered', 'Delivered', t.delivered],
+      ['goals', 'Goals', t.goals],
+      ['problem', 'Problem', t.problem],
+      ['description', 'Description', t.description],
+      ['approach', 'Approach', t.approach],
+    ].filter(([, , text]) => text && text.trim());
+    const body = h('div', { class: 'story-body' },
+      h('div', { class: 'card-title static' }, plainTitle(t)),
+      h('div', { class: 'chips' }, idChip(t.id),
+        h('span', { class: 'chip mono' }, 'done ' + (t.completed || '')),
+        (t.links || []).map(linkAnchor),
+        tagNodes(t, false)));
+    for (const [name, label, text] of doneSections) body.append(renderReadOnlySection(t, name, label, text));
+    return h('div', { class: 'story done', 'data-task': t.id },
+      storyHead(t, null, deleteButton('Delete from archive', () => post({ type: 'gate', taskId: t.id, action: 'deleteDone' }))),
+      body);
   }
 
   function normTag(name) {
@@ -1093,7 +1125,7 @@
 
   function tagNodes(t, editable) {
     const nodes = (t.tags || []).map((name) => tagChip(t, name, editable));
-    if (editable && (!isCollapsed(t.id) || getUi(t.id).tagAdding)) nodes.push(tagAdder(t));
+    if (editable) nodes.push(tagAdder(t));
     return nodes.length ? h('span', { class: 'tag-cluster' }, nodes) : null;
   }
 
@@ -1109,15 +1141,13 @@
     if (!name) return;
     overviewTag = name;
     lastTag = name;
-    overviewSelected = true;
     composerOpen = false;
-    clearView();
+    openId = null;
     saveState();
     render();
   }
   function closeTagOverview() {
     overviewTag = null;
-    overviewSelected = false;
     saveState();
     render();
   }
@@ -1126,7 +1156,8 @@
     const tag = overviewTag;
     const wrap = h('div', { class: 'tag-ov' });
     const pill = (name, big) => h('span', { class: 'tagpill ' + tagColorClass(tagColor(name)) + (big ? ' big' : '') }, name);
-    wrap.append(h('div', { class: 'pane-title tag-ov-head' }, 'Tag overview', pill(tag, true)));
+    wrap.append(h('div', { class: 'pane-title tag-ov-head' }, 'Tag overview', pill(tag, true),
+      h('button', { class: 'btn-secondary tag-ov-close', type: 'button', 'aria-label': 'Close tag overview', title: 'Close tag overview', onclick: closeTagOverview }, 'Back to the board')));
     wrap.append(h('div', { class: 'pane-explainer' }, 'Every task carrying this tag, across all phases'));
 
     const inUse = (board.tags || []).filter((g) => (board.tagsInUse || []).includes(g.name));
@@ -1186,8 +1217,8 @@
       if (!folded) {
         for (const r of rows) {
           group.append(h('button', {
-            class: 'tag-row', type: 'button', title: 'Open ' + r.id + ' on the ' + p.label + ' tab',
-            onclick: () => revealTask(r.id, p.key, false, 'task:' + r.id),
+            class: 'tag-row', type: 'button', title: 'Open ' + r.id,
+            onclick: () => revealTask(r.id, p.key),
           },
           h('span', { class: 'tag-ring', style: { borderColor: TAG_PHASE_COLOR[p.key], background: p.key === 'done' ? TAG_PHASE_COLOR[p.key] : 'none' } }),
           h('span', { class: 'chip mono' }, r.id),
@@ -1232,7 +1263,6 @@
 
   function renderDraft(t) {
     const u = getUi(t.id);
-    const isCollapsedCard = isCollapsed(t.id);
     let textEl;
     const draftView = () => h('button', { class: 'draft-text draft-text-btn', type: 'button', title: 'Click to edit',
       onclick: () => { u.editingDraft = true; u.draftText = t.title; u.draftNeedsFocus = true; render(); } }, t.title);
@@ -1305,48 +1335,31 @@
       });
     }
 
-    let cls = 'card draft';
-    if (isCollapsedCard) cls += ' collapsed';
-
-    const card = h('div', { class: cls, 'data-task': t.id },
+    const card = h('div', { class: 'story draft' + (u.conflict ? ' conflict' : ''), 'data-task': t.id },
       t._flash ? h('div', { class: 'flash-overlay flash' }) : null,
-      h('div', { class: 'card-head' },
-        dragHandle(t),
-        h('button', {
-          class: 'icon-btn collapse-toggle', type: 'button',
-          'aria-expanded': isCollapsedCard ? 'false' : 'true',
-          'aria-label': isCollapsedCard ? 'Expand draft' : 'Collapse draft',
-          title: isCollapsedCard ? 'Expand draft' : 'Collapse draft',
-          onclick: () => toggleCollapse(t.id),
-        }, icon(SVG.chevron)),
-        icon(SVG.robot, 'muted head-icon'),
-        h('div', { class: 'draft-head-main', style: { flex: '1' } },
-          h('div', { class: 'draft-head-row', style: { display: 'flex', alignItems: 'center', gap: '8px' } },
-            h('span', { class: 'draft-badge' }, 'Draft'),
-            idChip(t.id),
-            holdBadge(t),
-            h('span', { class: 'muted-11 draft-headline', title: draftHeadline(t) || undefined }, draftHeadline(t) || (t.groomer === GROOMER_HOLD
-              ? 'on hold: pick a groomer to have the loop structure this into a story'
-              : 'the loop will structure this into a story'))),
-          h('div', { class: 'chips draft-tags' }, tagNodes(t, true)),
-          isCollapsedCard ? null : h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', marginBottom: '8px', flexWrap: 'wrap' } },
-            h('span', { class: 'muted-11' }, 'Groom with'),
-            groomSel,
-            groomEffortSelect(t),
-            h('span', { class: 'muted-11' }, 'Work with'),
-            workSel,
-            workEffortSelect(t),
-            h('span', { class: 'muted-11' }, 'Review with'),
-            reviewSelect(t),
-            reviewEffortSelect(t)),
-          isCollapsedCard ? null : textEl,
-          isCollapsedCard ? null : descEl,
-          isCollapsedCard ? null : attachEl,
-          isCollapsedCard || !(t.questions.length || rescuedAnswers[t.id]) ? null : renderQuestions(t),
-          isCollapsedCard ? null : renderFeedback(t),
-          isCollapsedCard ? null : h('div', { class: 'muted-11', style: { marginTop: '8px' } }, 'added ' + (t.added || ''))),
-        promoteButton(t, null),
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete draft', title: 'Delete draft', onclick: () => post({ type: 'gate', taskId: t.id, action: 'delete' }) }, icon(SVG.x))));
+      storyHead(t, promoteButton(t, null), deleteButton('Delete draft', () => post({ type: 'gate', taskId: t.id, action: 'delete' }))),
+      h('div', { class: 'story-body' },
+        textEl,
+        h('div', { class: 'chips' },
+          h('span', { class: 'draft-badge' }, 'Draft'),
+          idChip(t.id),
+          holdBadge(t),
+          t.added ? h('span', { class: 'chip mono' }, 'added ' + t.added) : null,
+          tagNodes(t, true)),
+        t.questions.length || rescuedAnswers[t.id] ? renderQuestions(t) : null,
+        descEl,
+        attachEl,
+        renderFeedback(t),
+        modelPicks(t, h('div', { class: 'card-selects' },
+          h('span', { class: 'muted-11' }, 'Groom with'),
+          groomSel,
+          groomEffortSelect(t),
+          h('span', { class: 'muted-11' }, 'Work with'),
+          workSel,
+          workEffortSelect(t),
+          h('span', { class: 'muted-11' }, 'Review with'),
+          reviewSelect(t),
+          reviewEffortSelect(t)))));
     wireAttachDropAndPaste(card, t.id);
     return card;
   }
@@ -1394,7 +1407,7 @@
       if (liveSave) liveSave.disabled = live.value.trim().length === 0;
       return;
     }
-    if (isCollapsed(taskId)) { phaseOverrides()[taskId] = false; saveState(); render(); }
+    if (openId !== taskId || composerOpen) openStory(taskId);
     if (u.feedbackOpen) {
       const draft = u.feedbackDraft || '';
       u.feedbackDraft = draft + (draft && !/\s$/.test(draft) ? ' ' : '') + link;
@@ -1420,8 +1433,10 @@
     repaintCard(t);
   }
   function repaintCard(t) {
+    const small = document.querySelector('[data-card="' + t.id + '"]');
+    if (small) small.replaceWith(renderSmallCard(t));
     const old = document.querySelector('[data-task="' + t.id + '"]');
-    if (!old) { scheduleRender(); return; }
+    if (!old) { if (!small) scheduleRender(); return; }
     const active = document.activeElement;
     let restore = null;
     if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'SELECT') && old.contains(active)) {
@@ -1443,15 +1458,15 @@
     el.focus();
     if (restore.start != null) { try { el.setSelectionRange(restore.start, restore.end); } catch (e) {  } }
   }
-  function reorderableTab(key) {
-    return (key === 'new' || key === 'backlog') && !effectiveQuery().trim()
-      && !!board && (board.phases[key] || []).length > 1;
+  function reorderable(key) {
+    return (key === 'new' || key === 'backlog') && !isFiltered() && phaseList(key).length > 1;
   }
   function dragHandle(t) {
-    if (!reorderableTab(t.phase)) return null;
-    return h('span', {
-      class: 'drag-handle codicon codicon-gripper', draggable: 'true', role: 'img',
-      title: 'Drag to reorder — the loops take this tab top down', 'aria-label': 'Drag to reorder',
+    if (!reorderable(t.phase)) return null;
+    return h('button', {
+      class: 'drag-handle codicon codicon-gripper', type: 'button', draggable: 'true', 'data-focus': 'grip:' + t.id,
+      title: 'Drag, or press the up and down arrow keys, to change the order. The loops take the top story first.',
+      'aria-label': 'Move ' + plainTitle(t) + '. The up and down arrow keys work too.',
       ondragstart: (e) => {
         const card = e.currentTarget.closest('.card');
         reorderDrag = { taskId: t.id, phase: t.phase };
@@ -1465,23 +1480,48 @@
         if (card) card.classList.remove('dragging');
         showDropLine(document, undefined);
       },
+      onkeydown: (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        const beforeId = keyAnchor(phaseList(t.phase).map((x) => x.id), t.id, e.key);
+        if (beforeId === undefined || gateInFlight) return;
+        gateInFlight = true;
+        post({ type: 'reorder', taskId: t.id, phase: t.phase, beforeId });
+      },
     });
+  }
+  function keyAnchor(ids, id, key) {
+    const at = ids.indexOf(id);
+    if (key === 'ArrowUp') return at > 0 ? ids[at - 1] : undefined;
+    if (at < 0 || at === ids.length - 1) return undefined;
+    return at + 2 < ids.length ? ids[at + 2] : null;
   }
   function showDropLine(root, anchor) {
     for (const c of root.querySelectorAll('.drop-before, .drop-after')) c.classList.remove('drop-before', 'drop-after');
     if (anchor === undefined || root === document) return;
-    const cards = Array.from(root.children).filter((c) => c.dataset && c.dataset.task);
-    const target = anchor === null ? cards[cards.length - 1] : cards.find((c) => c.dataset.task === anchor);
+    const cards = Array.from(root.children).filter((c) => c.dataset && c.dataset.card);
+    const target = anchor === null ? cards[cards.length - 1] : cards.find((c) => c.dataset.card === anchor);
     if (target) target.classList.add(anchor === null ? 'drop-after' : 'drop-before');
   }
-  function wireReorderDrop(list) {
+  function wirePhaseDrop(column, phase) {
+    const foreign = (e) => !!reorderDrag && reorderDrag.phase !== phase && isReorderDrag(e.dataTransfer);
+    column.addEventListener('dragover', (e) => { if (foreign(e)) e.preventDefault(); });
+    column.addEventListener('drop', (e) => {
+      if (!foreign(e)) return;
+      e.preventDefault();
+      reorderDrag = null;
+      pushToast('info', 'Phases change with Promote, Approve or Demote, not by dragging.');
+    });
+  }
+  function wireReorderDrop(list, phase) {
+    const mine = (e) => !!reorderDrag && reorderDrag.phase === phase && isReorderDrag(e.dataTransfer);
     const anchorAt = (y) => {
-      const cards = Array.from(list.children).filter((c) => c.dataset && c.dataset.task);
+      const cards = Array.from(list.children).filter((c) => c.dataset && c.dataset.card);
       const mids = cards.map((c) => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; });
-      return reorderAnchor(cards.map((c) => c.dataset.task), mids, reorderDrag.taskId, y);
+      return reorderAnchor(cards.map((c) => c.dataset.card), mids, reorderDrag.taskId, y);
     };
     list.addEventListener('dragover', (e) => {
-      if (!reorderDrag || !isReorderDrag(e.dataTransfer)) return;
+      if (!mine(e)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       showDropLine(list, anchorAt(e.clientY));
@@ -1490,7 +1530,7 @@
       if (!list.contains(e.relatedTarget)) showDropLine(list, undefined);
     });
     list.addEventListener('drop', (e) => {
-      if (!reorderDrag || !isReorderDrag(e.dataTransfer)) return;
+      if (!mine(e)) return;
       e.preventDefault();
       showDropLine(list, undefined);
       const beforeId = anchorAt(e.clientY);
@@ -1644,29 +1684,9 @@
   function renderCard(t) {
     const u = getUi(t.id);
     const variant = t.phase;
-    const isCollapsedCard = isCollapsed(t.id);
-    let cls = 'card';
-    if (variant === 'feedback') cls += ' feedback';
-    else if (variant === 'review') cls += ' review';
-    if (u.conflict) cls += ' conflict';
-    if (isCollapsedCard) cls += ' collapsed';
-    if (u.acting) cls += ' acting';
-    const card = h('div', { class: cls, 'data-task': t.id });
+    const card = h('div', { class: 'story' + (u.conflict ? ' conflict' : '') + (u.acting ? ' acting' : ''), 'data-task': t.id });
     if (t._flash) card.append(h('div', { class: 'flash-overlay flash' }));
-
-    const head = h('div', { class: 'card-head' });
-
-    const grip = dragHandle(t);
-    if (grip) head.append(grip);
-    head.append(h('button', {
-      class: 'icon-btn collapse-toggle', type: 'button',
-      'aria-expanded': isCollapsedCard ? 'false' : 'true',
-      'aria-label': isCollapsedCard ? 'Expand card' : 'Collapse card',
-      title: isCollapsedCard ? 'Expand card' : 'Collapse card',
-      onclick: () => toggleCollapse(t.id),
-    }, icon(SVG.chevron)));
-
-    head.append(h('span', { class: 'codicon codicon-project card-type-icon' }));
+    const body = h('div', { class: 'story-body' });
 
     const titleWrap = h('div', { class: 'card-title-wrap' });
     const titleView = () => h('button', { class: 'card-title', type: 'button', onclick: () => { u.editingTitle = true; u.titleDraft = t.title; u.titleNeedsFocus = true; render(); } }, t.title);
@@ -1699,7 +1719,7 @@
     } else {
       titleWrap.append(titleView());
     }
-    head.append(titleWrap);
+    body.append(titleWrap);
 
     const workDefOpt = workerDefaultOpt();
     const workVal = t.model || workDefOpt;
@@ -1719,7 +1739,7 @@
       groomSel.append(o);
     }
     groomSel.addEventListener('change', (e) => commitSelect(t, 'groomer', normGroomerValue(e.target.value, groomDefOpt)));
-    const selectsRow = h('div', { class: 'card-selects', style: { display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', flexWrap: 'wrap' } },
+    const selectsRow = h('div', { class: 'card-selects' },
       h('span', { class: 'muted-11' }, 'Groom with'),
       groomSel,
       groomEffortSelect(t),
@@ -1729,93 +1749,87 @@
       h('span', { class: 'muted-11' }, 'Review with'),
       reviewSelect(t),
       reviewEffortSelect(t));
-    if (variant === 'new') {
-      const commitPromote = () => {
-        if (gateInFlight) return;
-        gateInFlight = true;
-        if (t.questions.length > 0) {
-          post({ type: 'gate', taskId: t.id, action: 'promote' });
-        } else {
-          getUi(t.id).acting = true;
-          card.classList.add('acting');
-          post({ type: 'gate', taskId: t.id, action: 'promote' });
-        }
-      };
-      head.append(promoteButton(t, commitPromote));
-    }
+    let action = null;
+    if (variant === 'new') action = promoteButton(t, () => commitGate(t, 'promote', t.questions.length === 0));
     if (variant === 'backlog') {
-      head.append(h('button', {
+      action = h('button', {
         class: 'btn-sm primary demote-btn', type: 'button',
         'aria-label': 'Demote to New', title: 'Demote to New',
-        onclick: () => {
-          if (gateInFlight) return;
-          gateInFlight = true;
-          getUi(t.id).acting = true;
-          card.classList.add('acting');
-          post({ type: 'gate', taskId: t.id, action: 'demote' });
-        },
-      }, icon(SVG.undo), 'Demote'));
+        onclick: () => commitGate(t, 'demote', true),
+      }, icon(SVG.undo), 'Demote');
     }
     if (variant === 'review') {
-      const commitAccept = () => {
-        if (gateInFlight) return;
-        gateInFlight = true;
-        getUi(t.id).acting = true;
-        card.classList.add('acting');
-        post({ type: 'gate', taskId: t.id, action: 'accept' });
-      };
-      head.append(makeGateButton({
+      action = makeGateButton({
         class: 'btn-sm primary approve-btn', type: 'button',
-        'aria-label': 'Approve — accept and archive to DONE.md', title: 'Approve — accept and archive to DONE.md',
-      }, commitAccept, icon(SVG.check), 'Approve'));
+        'aria-label': 'Approve: accept and archive to DONE.md', title: 'Approve: accept and archive to DONE.md',
+      }, () => commitGate(t, 'accept', true), icon(SVG.check), 'Approve');
     }
-    head.append(h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete task', title: 'Delete task', onclick: () => post({ type: 'gate', taskId: t.id, action: 'delete' }) }, icon(SVG.x)));
-    card.append(head);
+    card.append(storyHead(t, action, deleteButton('Delete task', () => post({ type: 'gate', taskId: t.id, action: 'delete' }))), body);
     wireAttachDropAndPaste(card, t.id, (file) => attachToFeedback(t.id, file));
 
-    card.append(renderChips(t));
+    body.append(renderChips(t));
 
-    if (u.acting) card.append(h('div', { class: 'working' }, h('span', { class: 'loop-dot on pulse' }), 'working…'));
+    if (u.acting) body.append(h('div', { class: 'working' }, h('span', { class: 'loop-dot on pulse' }), 'working…'));
 
-    if (!isCollapsedCard) {
-      card.append(selectsRow);
-
-      if (!t.hasDetailFile) {
-        card.append(h('div', { class: 'muted-11', style: { marginTop: '6px' } }, 'No detail file yet — tasks/' + t.id + '.md is created on the first edit.'));
-      }
-
-      if (t.unparsedLines) {
-        const btn = h('button', { class: 'chip button', type: 'button', onclick: () => { u.unparsedOpen = !u.unparsedOpen; render(); } },
-          t.unparsedLines.length + ' unparsed line' + (t.unparsedLines.length === 1 ? '' : 's'), icon(SVG.chevron));
-        const chipRow = card.querySelector('.chips');
-        chipRow.insertBefore(btn, chipRow.querySelector('.tag-cluster'));
-        if (u.unparsedOpen) {
-          card.append(h('div', { class: 'unparsed-box' },
-            h('div', { class: 'unparsed-text' }, t.unparsedLines.join('\n')),
-            h('div', { class: 'unparsed-help' }, 'Kept verbatim in TODO.md — edit the file directly to fix them.')));
-        }
-      }
-
-      for (const [name, label] of STORY_SECTIONS) {
-        if ((t[name] || '').trim()) card.append(renderReadOnlySection(t, name, label, t[name]));
-      }
-
-      const attArea = renderAttachmentsArea(t);
-      if (attArea) card.append(attArea);
-
-      if (variant === 'inprogress') {
-        card.append(h('div', { class: 'working' }, h('span', { class: 'loop-dot on pulse' }), 'Worker is on it · last activity today'));
-      }
-
-      if (variant === 'feedback' || (variant === 'new' && ((t.questions && t.questions.length) || rescuedAnswers[t.id]))) card.append(renderQuestions(t));
-
-      const reviewEl = variant === 'review' ? renderReview(t) : null;
-      if (reviewEl) card.append(reviewEl);
-
-      card.append(renderFeedback(t));
+    if (!t.hasDetailFile) {
+      body.append(h('div', { class: 'muted-11', style: { marginTop: '6px' } }, 'No detail file yet: tasks/' + t.id + '.md is created on the first edit.'));
     }
 
+    if (t.unparsedLines) {
+      const btn = h('button', { class: 'chip button', type: 'button', onclick: () => { u.unparsedOpen = !u.unparsedOpen; render(); } },
+        t.unparsedLines.length + ' unparsed line' + (t.unparsedLines.length === 1 ? '' : 's'), icon(SVG.chevron));
+      const chipRow = card.querySelector('.chips');
+      chipRow.insertBefore(btn, chipRow.querySelector('.tag-cluster'));
+      if (u.unparsedOpen) {
+        body.append(h('div', { class: 'unparsed-box' },
+          h('div', { class: 'unparsed-text' }, t.unparsedLines.join('\n')),
+          h('div', { class: 'unparsed-help' }, 'Kept verbatim in TODO.md. Edit the file directly to fix them.')));
+      }
+    }
+
+    if (variant === 'inprogress') {
+      body.append(h('div', { class: 'working' }, h('span', { class: 'loop-dot on pulse' }), 'Worker is on it · last activity today'));
+    }
+
+    if (variant === 'feedback' || (variant === 'new' && ((t.questions && t.questions.length) || rescuedAnswers[t.id]))) body.append(renderQuestions(t));
+
+    const reviewEl = variant === 'review' ? renderReview(t) : null;
+    if (reviewEl) body.append(reviewEl);
+
+    for (const [name, label] of STORY_SECTIONS) {
+      if ((t[name] || '').trim()) body.append(renderReadOnlySection(t, name, label, t[name]));
+    }
+
+    const attArea = renderAttachmentsArea(t);
+    if (attArea) body.append(attArea);
+
+    body.append(renderFeedback(t));
+    body.append(modelPicks(t, selectsRow));
+
     return card;
+  }
+
+  function commitGate(t, action, acting) {
+    if (gateInFlight) return;
+    gateInFlight = true;
+    if (acting) {
+      getUi(t.id).acting = true;
+      document.querySelectorAll('[data-task="' + t.id + '"], [data-card="' + t.id + '"]').forEach((el) => el.classList.add('acting'));
+    }
+    post({ type: 'gate', taskId: t.id, action });
+  }
+
+  function modelPicks(t, row) {
+    const u = getUi(t.id);
+    const model = t.model || (board && board.defaultWorkerModel) || 'opus';
+    const effort = t.effort || (board && board.defaultWorkerEffort) || 'medium';
+    return h('div', { class: 'model-picks' },
+      h('button', {
+        class: 'btn-secondary model-picks-btn', type: 'button', 'aria-expanded': u.modelsOpen ? 'true' : 'false', 'data-focus': 'models:' + t.id,
+        title: 'Model and effort for planning, building and reviewing this story',
+        onclick: () => { u.modelsOpen = !u.modelsOpen; render(); },
+      }, h('span', { class: 'codicon codicon-settings-gear' }), 'Model: ' + model + ', ' + effort, icon(SVG.chevron)),
+      u.modelsOpen ? row : null);
   }
 
   function holdBadge(t) {
@@ -1882,12 +1896,12 @@
     for (const link of t.links || []) chips.append(linkAnchor(link));
     for (const dep of t.dependsOn || []) {
       const state = dependencyState(dep, PHASE_META, TAG_PHASE_COLOR);
-      const tip = 'Filter to ' + dep.id + ' (' + state.label + ')';
+      const tip = 'Open ' + dep.id + ' (' + state.label + ')';
       chips.append(h('button', {
         class: 'chip dep' + (state.unmet ? ' unmet' : ''), type: 'button', title: tip, 'aria-label': tip,
         onclick: () => {
           if (!dep.phase) { pushToast('warning', dep.id + ' not found'); return; }
-          revealTask(dep.id, dep.phase, false, 'task:' + dep.id);
+          revealTask(dep.id, dep.phase);
         },
       }, 'depends on ' + dep.id + ' ',
       state.icon ? h('span', { class: 'codicon codicon-' + state.icon }) : null,
@@ -1928,7 +1942,7 @@
     return '';
   }
 
-  const STORY_SECTIONS = [['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals'], ['approach', 'Approach']];
+  const STORY_SECTIONS = [['goals', 'Goals'], ['problem', 'Problem'], ['description', 'Description'], ['approach', 'Approach']];
 
   function renderReadOnlySection(t, name, label, text) {
     const wrap = h('div', { class: 'desc-wrap' });
@@ -1983,7 +1997,8 @@
       pendingEl.hidden = !s.regroomPending;
       countEl.title = s.waiting ? WAIT_TIP : '';
       meter.title = s.waiting ? WAIT_TIP : 'Progress';
-      const card = panel.closest('.card');
+      refreshCardStatus(t);
+      const card = panel.closest('.story');
       const oldChip = card && card.querySelector('.chips [data-qchip]');
       const newChip = oldChip && questionChip(t);
       if (newChip) oldChip.replaceWith(newChip);
@@ -2370,15 +2385,6 @@
     ta.style.height = Math.max(ta.scrollHeight, 34) + 'px';
   }
 
-  function syncText() {
-    const secs = Math.round((Date.now() - lastSyncTs) / 1000);
-    return 'last synced ' + secs + 's ago';
-  }
-  setInterval(() => {
-    const el = document.getElementById('sync-line');
-    if (el) el.textContent = syncText();
-  }, 1000);
-
   window.addEventListener('message', (event) => {
     const msg = event.data;
     if (msg.type === 'board') {
@@ -2394,7 +2400,7 @@
     } else if (msg.type === 'toast') {
       if (msg.kind === 'sameFieldConflict') forceNextBoard = true;
       if (msg.taskId) { getUi(msg.taskId).conflict = true; setTimeout(() => { getUi(msg.taskId).conflict = false; scheduleRender(); }, 3000); }
-      const action = msg.taskId ? { label: 'Review', onClick: () => { revealTask(msg.taskId); } } : null;
+      const action = msg.taskId ? { label: 'Review', onClick: () => revealTask(msg.taskId) } : null;
       pushToast(msg.level, msg.text, action, msg.icon);
     } else if (msg.type === 'patchResult') {
       const patch = pendingPatches[msg.reqId];
@@ -2406,11 +2412,15 @@
     } else if (msg.type === 'draftResult') {
       if (!composerSaving) return;
       composerSaving = false;
+      if (msg.status === 'applied') { folds.new = false; resetSearch(); waitingOnly = false; }
       if (msg.status === 'applied') closeComposer();
       else { composerNeedsFocus = true; render(); }
     } else if (msg.type === 'reveal') {
       if (typeof msg.tag === 'string') openTagOverview(msg.tag);
-      else revealTask(msg.taskId, msg.phase, msg.composer, msg.search);
+      else if (msg.composer) openComposer();
+      else if (msg.waiting) showColumns('', true);
+      else if (typeof msg.search === 'string') showColumns(msg.search, false);
+      else if (msg.taskId) revealTask(msg.taskId, msg.phase);
     } else if (msg.type === 'attachStaged' || msg.type === 'attachRemoved') {
       const onStaged = pendingAttach[msg.reqId];
       delete pendingAttach[msg.reqId];
@@ -2429,8 +2439,7 @@
     applyRescues(incoming);
     pendingRender = false;
     board = incoming;
-    if (applyCardsStartSetting(incoming.cardsStartCollapsed)) saveState();
-    lastSyncTs = Date.now();
+    if (openId !== null && !findBoardTask(openId)) { openId = null; saveState(); }
     gateInFlight = false;
     for (const id in ui) ui[id].acting = false;
     for (const key in board.phases) for (const t of board.phases[key]) t._flash = flashSet.has(t.id);
@@ -2451,51 +2460,43 @@
   }
   function stripFlash(t) { const { _flash, ...rest } = t; return rest; }
 
-  function revealTask(taskId, targetPhase, openComposer, search) {
+  function showColumns(query, waiting) {
     if (!board) return;
-    if (openComposer) {
-      phase = targetPhase || 'new';
-      overviewSelected = false;
-      composerOpen = true;
-      composerSaving = false;
-      composerTitle = '';
-      composerText = '';
-      resetComposerRouting();
-      composerAttachments = [];
-      composerNeedsFocus = true;
-      saveState();
-      render();
-      return;
-    }
-    let found = targetPhase;
-    if (!found) {
-      for (const key in board.phases) if ((board.phases[key] || []).some((t) => t.id === taskId)) { found = key; break; }
-    }
-    if (found) {
-      phase = found;
-      composerOpen = false;
-      overviewSelected = false;
-      if (search != null) {
-        viewQuery = search;
-      } else if (taskId) {
-        resetSearch();
-      } else {
-        clearView();
-      }
-      saveState();
-    }
-    getUi(taskId).conflict = true;
+    userQuery = query;
+    waitingOnly = waiting;
+    overviewTag = null;
+    composerOpen = false;
+    openId = null;
+    saveState();
+    render();
+  }
+  function openStory(taskId) {
+    openId = taskId;
+    composerOpen = false;
+    saveState();
     render();
     setTimeout(() => {
-      const el = document.querySelector('[data-task="' + taskId + '"]');
-      if (el) el.scrollIntoView({ block: 'center' });
+      const el = document.querySelector('[data-card="' + taskId + '"]');
+      if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }, 30);
-    setTimeout(() => { getUi(taskId).conflict = false; scheduleRender(); }, 3000);
+  }
+  function closePanel() {
+    if (openId !== null) focusNext = 'card:' + openId;
+    openId = null;
+    composerOpen = false;
+    saveState();
+    render();
+  }
+  function revealTask(taskId, phase) {
+    if (!board) return;
+    if (findBoardTask(taskId)) { openStory(taskId); return; }
+    if (phase === 'done') pushToast('info', taskId + ' is done. The board loads the newest 50 done stories, this one is in DONE.md.');
+    else pushToast('warning', taskId + ' not found');
   }
 
   document.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
-      if (!board || board.todoMissing || composerOpen) return;
+      if (!board || board.todoMissing) return;
       e.preventDefault();
       openSearch();
     }

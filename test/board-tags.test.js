@@ -1,8 +1,4 @@
 'use strict';
-// Tags in the webview (t-0b10). media/board.js is a webview asset the Docker suite never loads, so
-// the pure helpers (`taskMatches`, `normTag`) run for real via vm extraction — the pattern of
-// test/board-review-feedback.test.js — and the rest is pinned as source-text invariants. The live
-// behaviour is VERIFICATION.md item 67 (untested).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -63,7 +59,7 @@ test('the existing tokens and an empty query are unchanged', () => {
   assert.equal(taskMatches(T({ title: 'Hello' }), 'hello'), true);
   assert.equal(taskMatches(T({ isDraft: true }), 'is:proposal'), false);
   assert.equal(taskMatches(T({ questions: [{ answered: false }] }), 'is:unanswered'), true);
-  assert.match(code(source), /function matchesQuery\(t\) \{ return taskMatches\(t, effectiveQuery\(\)\); \}/);
+  assert.match(code(source), /function matchesQuery\(t\) \{ return taskMatches\(t, userQuery\); \}/);
 });
 
 test('in-tab search matches text only the Approach section holds (t-24da)', () => {
@@ -112,13 +108,14 @@ test('the palette offers exactly the six charts colors plus none, mapped to the 
   }
 });
 
-test('the overview is a closable tab persisted in the webview state, opened by a reveal carrying `tag`', () => {
-  assert.match(code(extractFunction('saveState')), /overviewTag, overviewSelected, lastTag, tagGroups/);
+test('the overview is closable, takes the place of the columns and is persisted in the webview state, opened by a reveal carrying `tag`', () => {
+  assert.match(code(extractFunction('saveState')), /overviewTag, lastTag, tagGroups/);
   assert.match(source, /if \(typeof msg\.tag === 'string'\) openTagOverview\(msg\.tag\);/);
   const render = extractFunction('renderTagOverview');
-  assert.match(code(render), /revealTask\(r\.id, p\.key, false, 'task:' \+ r\.id\)/, 'a row reveals the task on its own tab');
+  assert.match(code(render), /revealTask\(r\.id, p\.key\)/, 'a row opens the story');
   assert.match(code(render), /openTagOverview\(g\.name\)/, 'the picker switches tags');
-  assert.match(code(extractFunction('renderTopbar')), /closeTagOverview/);
+  assert.match(code(render), /onclick: closeTagOverview/);
+  assert.match(code(extractFunction('mainKind')), /if \(overviewTag !== null\) return 'tags';/);
 });
 
 test('the sidebar has ONE Tags entry, only while tags are in use, and no per-tag row', () => {
