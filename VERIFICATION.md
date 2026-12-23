@@ -2247,9 +2247,10 @@ and likewise cannot be verified headless.
     - Wait: with a live subagent in the role session the bar turns to the pending colour and the
       label ends with "restart waiting for subagent" (`context-defer` names the subagent, never a
       task); during a turn it reads "restart waiting for this unit", on a question to you "restart
-      waiting for your answer", with no readable status "restart waiting: session status unknown";
-      a board task In Progress does not hold it; it fires on the first poll or refresh that finds
-      the loop between two units.
+      waiting for your answer", with no readable status "restart waiting: session status unknown",
+      with an open background command of its own "restart waiting for a background command"; a board
+      task In Progress does not hold it; it fires on the first poll or refresh that finds the loop
+      between two units or with only monitors open (item 92).
     - Skipped: flag the entry (or break the JSON) while its reading is over the limit: the terminal
       stays open, the bar stays, one `context-skip` line per session says the terminal is left as
       is; fix the entry and the next poll restarts it.
@@ -2260,10 +2261,11 @@ and likewise cannot be verified headless.
       for this unit` and fires at the next idle moment; with Force arming takes the role-loop consent
       modal (named by id, no "cannot yet tell" wording).
     - Session status (decision 23): how promptly and how reliably the session file's `status` flips
-      to `busy`/`shell` at the start of a turn, during a tool call, a subagent wait, a background
-      shell, and to `waiting` on a question to you, and back to `idle`; `loop-unit` logs each edge
-      once (an unreadable status says so once per edge). A loop stuck in `busy` or `shell`, or whose
-      session file is not found, gets no automatic action.
+      to `busy` at the start of a turn and stays there during a tool call and a subagent wait, to
+      `waiting` on a question to you, and after the turn to `idle`, or to `shell` while a monitor or
+      a background command still runs; `loop-unit` logs each edge once (an unreadable status says so
+      once per edge). A loop stuck in `busy`, or whose session file is not found, gets no automatic
+      action.
     - Waiting click: restart or stop mid-unit shows `restart follows this unit` / `stop follows this
       unit` and acts at the next idle moment (`click-defer`, `click-fire`); a second click on the same
       button acts at once; the other button replaces it; a stop by any path drops it (`click-drop`).
@@ -2355,3 +2357,17 @@ and likewise cannot be verified headless.
     - Right after the last key click a phase tab, then the same with **New Story**: the first click works.
     - Let a loop write the board while you type: no letter is lost, and the held refresh arrives once the
       field loses the focus.
+92. **A role loop that keeps a monitor open is restarted (t-f934): UNTESTED in the F5 host (headless
+    session).** The transcript reading, the hold and every action are unit-tested in Docker
+    (`test/unitjobs.test.js`, `test/role-monitor.test.js`). With a real role loop whose command starts
+    a monitor:
+    - Its turn ended, "1 monitor still running" in its terminal, its reading over the limit: the next
+      poll restarts it (`context-fire ... ends 1 monitor`), and the row never stays on "restart waiting
+      for this unit".
+    - In the same state one click on restart or stop acts at once, and a due schedule without Force acts
+      at its time.
+    - With a background command (`sleep 300`) open beside the monitor the bar reads "restart waiting for
+      a background command"; it restarts on the first poll after the command and the turn it wakes ended.
+    - With `loopBoard.idleStop.enabled` on, the row shows no idle clock while a monitor is open.
+    - After the restart the launch command starts its monitor again without a prompt from you.
+    - `loop-unit` (debug `verbose`) names the open jobs by count and id and holds no text of them.

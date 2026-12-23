@@ -110,7 +110,7 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   `.loopboard/`, so a reload clears every schedule — matching terminals, which die with the window
   too). Force consent is a native modal taken ONCE at arm time (a scheduled action is unattended by
   definition); fire time is silent and only logged. With `force` off the timer defers while that
-  loop is BUSY, waits indefinitely; busy = In-Progress task ∪ live subagent; role loop: session status ≠ `idle` ∪ own subagent (`busyLoops`)
+  loop is BUSY, waits indefinitely; busy = In-Progress task ∪ live subagent; role loop: session status ≠ `idle` ∪ own subagent (`busyLoops`), where `shell` with only monitors open (`src/unitjobs.ts`) holds just the idle stop and cold restart (`midUnitLoops`)
   (t-sbag: pure `src/subagents.ts`, `contextreader.readSubagents`, 60-min transcript-mtime staleness
   cap; manual ♻ only warns in its tooltip; `force` and a scheduled start override it). The idle edge
   is a board refresh, but a finishing subagent writes no `.loopboard/`, so the context poll
