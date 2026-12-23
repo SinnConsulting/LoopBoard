@@ -813,8 +813,10 @@
     if (t.isDraft) return 'Will be planned';
     if (t.feedback.length) return t.phase === 'new' ? 'Feedback gets folded in' : 'Goes back to work';
     if (t.phase === 'backlog') {
-      const unmet = (t.dependsOn || []).filter((d) => d.phase !== 'done').length;
-      return unmet ? 'Waits for ' + (unmet === 1 ? 'another story' : unmet + ' stories') : 'In line';
+      const unmet = (t.dependsOn || []).filter((d) => d.phase !== 'done');
+      const waiting = unmet.filter((d) => d.phase).length;
+      if (waiting) return 'Waits for ' + (waiting === 1 ? 'another story' : waiting + ' stories');
+      return unmet.length ? 'Dependency not found' : 'In line';
     }
     return t.questions.length ? 'Answers get folded in' : 'Returns to Backlog';
   }

@@ -510,7 +510,7 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
   stop without Force waits the same way (`restart waiting for this unit`, or `for a background command`); tick
   Force to have it act at its time, after a consent prompt when you arm it.
 - **Orchestrator mark.** While the Orchestrator runs and board questions wait on you, its row
-  shows `<N> tasks wait on your answers`; a click opens those cards on the board.
+  shows `<N> tasks wait on your answers`; a click shows those stories on the board.
 - **Identity is the id.** The terminal belongs to the id and the Claude session is
   `--name loopboard-<project>-<id>-<suffix>`; the name never enters the command line. Rename an
   entry while it runs and the row label changes at once; the terminal keeps the tab name it was
@@ -548,9 +548,9 @@ ONE Orchestrator loop does all the work through subagents: every groom, implemen
 is a subagent with its own `model` and `effort`, passed per spawn, which needs **Claude Code
 2.1.292+** (an older CLI most likely drops the effort silently). The Orchestrator never edits code.
 
-- **Per task.** `Groom with`, `Work with` and `Review with` on each card (and in the composer) pick
+- **Per task.** `Groom with`, `Work with` and `Review with` in the **Models** box of a story and of New Story pick
   the subagent models: Opus, Sonnet, Fable, Haiku, or `none` for grooming (on hold) and review (no
-  review). An effort select sits beside **Groom with** and **Work with** (`low`…`xhigh`). Unset
+  review). An effort select sits beside each of them (`low`…`xhigh`). Unset
   fields use the role defaults on the settings page. LoopBoard never picks a model or effort for you.
 - **Effort range per model.** A model's lowest and highest effort (settings page) clamp every spawn
   on it, whether the effort came from the task or a default.

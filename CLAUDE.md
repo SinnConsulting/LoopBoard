@@ -77,7 +77,7 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
 - Task file `tasks/<id>.md` is eager-scaffolded on draft create (t-6ab4: `store.createDraft` writes
   a skeleton — `added: <today>`, everything else empty and so omitted by `serializeTaskFile`, same
   shape the writer already canonicalizes an empty detail to). Missing file (only possible for
-  pre-t-6ab4 entries or one deleted out-of-band) still parses as empty detail and card still shows
+  pre-t-6ab4 entries or one deleted out-of-band) still parses as empty detail and the opened story shows
   the "no detail file yet" hint — no longer fires for ordinary new drafts. Writer rewrites H1 from
   index title on every task-file save (index title wins on divergence).
 - Webview vs concurrent loop writes: board defers incoming refresh while a field is focused or board

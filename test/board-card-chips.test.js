@@ -11,6 +11,8 @@ const TASKS = () => [
   entry('t-new', 'Needed', 'new', { tags: ['api', 'plain'] }),
   entry('t-w', 'Waits', 'backlog', { dependsOn: ['t-z', 't-new', 't-gone'], tags: ['api', 'plain'] }),
   entry('t-ok', 'Free', 'backlog', { dependsOn: ['t-z'] }),
+  entry('t-two', 'Two', 'backlog', { dependsOn: ['t-new', 't-ok'] }),
+  entry('t-lost', 'Lost', 'backlog', { dependsOn: ['t-z', 't-gone'] }),
 ];
 const DONE = () => [entry('t-z', '[x] Zeta', 'done', { tags: ['api'] })];
 const TAGS = [{ name: 'api', color: 'blue' }, { name: 'later', color: 'red' }];
@@ -45,10 +47,12 @@ test('a click on the chip of a small card opens the dependency, and says so when
   assert.match(page.all('.toast')[0].textContent, /t-gone not found/);
 });
 
-test('the status line says that a story waits and leaves the names to the chips', () => {
+test('the status line counts the stories a story waits for, leaves the names to the chips and never calls a missing one a story', () => {
   const page = colored();
   const status = (id) => page.card(id).querySelector('.card-status').textContent;
-  assert.equal(status('t-w'), 'Waits for 2 stories');
+  assert.equal(status('t-w'), 'Waits for another story', 'the missing one is on its chip');
+  assert.equal(status('t-two'), 'Waits for 2 stories');
+  assert.equal(status('t-lost'), 'Dependency not found', 'not in line: an id outside DONE.md is unmet');
   assert.equal(status('t-ok'), 'In line');
 });
 
