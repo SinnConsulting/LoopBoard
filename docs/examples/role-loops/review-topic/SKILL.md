@@ -16,8 +16,8 @@ argument-hint: <topic>
 
 1. Read the state file. If `last pass` is younger than 12 minutes, say `not due` and stop.
 2. In `.loopboard/TODO.md`, find the tasks with `phase: review`. Skip a task that already has a
-   `feedback:` line. Read `link:` in `.loopboard/tasks/<id>.md`: it names a branch, or a pull request
-   whose branch `gh pr view <link> --json headRefName` tells you.
+   `feedback:` line. The `- link:` line under `## Meta` in `.loopboard/tasks/<id>.md` names a branch,
+   or a pull request whose branch `gh pr view <link> --json headRefName` tells you.
 3. Run `git fetch origin`. The commit to review is `git rev-parse origin/<branch>`. Skip the task
    when the state file has a line with this task and this commit.
 4. Read `git diff origin/main...origin/<branch>` and open files with
