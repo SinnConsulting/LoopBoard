@@ -109,6 +109,7 @@ textarea { resize: vertical; }
 .col-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .results { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 4px 6px 8px; }
 .cards { flex: 1 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.cards:empty { flex: none; }
 .col-note { padding: 4px; }
 .col-note:empty { display: none; }
 
@@ -254,14 +255,14 @@ textarea { resize: vertical; }
   overflow: hidden; background: var(--vscode-editorWidget-background, #252526);
 }
 .qa-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px;
   padding: 8px 12px; border-bottom: 1px solid var(--vscode-panel-border, #454545);
   background: var(--vscode-sideBar-background, #252526);
 }
 .qa-head:last-child { border-bottom: none; }
 .qa-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.qa-title { font-size: 12px; font-weight: 600; }
-.qa-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.qa-title { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.qa-count { white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground, #9d9d9d); }
 .qa-pending { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 3px; white-space: nowrap; color: var(--vscode-inputValidation-warningForeground, var(--vscode-editorWarning-foreground, #cca700)); background: var(--vscode-inputValidation-warningBackground, transparent); border: 1px solid var(--vscode-editorWarning-foreground, #cca700); }
 .qa-pending[hidden] { display: none !important; }
 .qa-head-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
@@ -485,7 +486,7 @@ textarea { resize: vertical; }
 .tag-swatch.tagc-none.sel { border: 2px solid var(--vscode-foreground, #fff); }
 
 .tag-ov-head { display: flex; align-items: center; gap: 10px; }
-.tag-ov-close { margin-left: auto; padding: 4px 12px; font-weight: 400; }
+.tag-ov-close { padding: 4px 12px; font-weight: 400; }
 .tag-picker { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .tag-pick {
   display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; cursor: pointer; padding: 4px 8px; border-radius: 4px;
@@ -548,6 +549,5 @@ textarea { resize: vertical; }
   .pane-inner { padding: 14px 12px; }
   .drawer { width: 100%; border-left: none; }
   .story-body { padding: 12px 14px 20px; }
-  .qa-head { flex-wrap: wrap; }
   .composer-routing { grid-template-columns: max-content 1fr; }
 }
