@@ -8,6 +8,7 @@ import {
   AGENT_STALE_MS, AgentEntry, MarkerCarry, MarkerEvent, agentIdFromMetaName,
   agentTranscriptName, foldAgents, parseAgentMeta, parseAgentModel, parseAgentStart, scanMarkers, SubagentRead,
 } from './subagents';
+import { JobCarry, NO_JOBS, UnitJobs, openJobs, scanJobs } from './unitjobs';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -28,6 +29,7 @@ export class ContextReader {
   private cache = new Map<string, { size: number; usage: ContextUsage }>();
   private transcripts = new Map<string, vscode.Uri>();
   private markers = new Map<string, { offset: number; carry: MarkerCarry; events: MarkerEvent[] }>();
+  private jobs = new Map<string, { offset: number; carry: JobCarry }>();
   private agentStarts = new Map<string, number | undefined>();
   private agentModels = new Map<string, string>();
   private ignoredLogged = new Map<LoopId, { spawnName: string | undefined; ids: Set<string> }>();
@@ -152,6 +154,28 @@ export class ContextReader {
     const dir = this.claudeDir();
     if (!dir) return undefined;
     return (await this.findSession(loop, dir))?.status;
+  }
+
+  async readJobs(loop: LoopId, now: number): Promise<UnitJobs | undefined> {
+    const dir = this.claudeDir();
+    if (!dir) return undefined;
+    const sessionId = (await this.findSession(loop, dir))?.sessionId;
+    if (!sessionId) return undefined;
+    const uri = await this.findTranscript(dir, sessionId);
+    if (!uri) return undefined;
+    let state = this.jobs.get(sessionId) ?? { offset: 0, carry: NO_JOBS };
+    try {
+      const size = (await vscode.workspace.fs.stat(uri)).size;
+      if (size < state.offset) state = { offset: 0, carry: NO_JOBS };
+      if (size > state.offset) {
+        const bytes = await vscode.workspace.fs.readFile(uri);
+        state = { offset: bytes.byteLength, carry: scanJobs(DECODER.decode(bytes.slice(state.offset)), state.carry) };
+      }
+    } catch {
+      return undefined;
+    }
+    this.jobs.set(sessionId, state);
+    return openJobs(state.carry, now);
   }
 
   async readSubagents(loop: LoopId, now: number): Promise<SubagentRead | undefined> {

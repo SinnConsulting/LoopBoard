@@ -118,7 +118,7 @@ function parseStamp(value: unknown): number | undefined {
   return Number.isFinite(at) ? at : undefined;
 }
 
-function textOf(value: unknown): string {
+export function textOf(value: unknown): string {
   if (typeof value === 'string') return value;
   if (!Array.isArray(value)) return '';
   return value
