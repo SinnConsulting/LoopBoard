@@ -3,6 +3,7 @@ import { buildClaudeBase, loopTerminalName, LEGACY_LOOP_TERMINALS } from './loop
 import { ContextAction, describeContext, describeThreshold, shouldClearTrip, shouldTrip, TRIP_RESET_BAND } from './context';
 import { RestartSchedule, describeSchedule, MAX_MINUTES } from './schedule';
 import { IdleState } from './idle';
+import { UnitJobs } from './unitjobs';
 
 export const ROLE_ID_MAX = 24;
 export const ROLE_ID_PATTERN = '^[a-z][a-z0-9]{0,23}$';
@@ -294,11 +295,14 @@ export function contextActionFor(loop: LoopId, configured: ContextAction): Conte
   return isLoopId(loop) ? configured : 'recycle';
 }
 
+const BACKGROUND_COMMAND = 'a background command';
+
 export function contextWaitNote(loop: LoopId, hold: UnitHold = 'subagent'): string {
   if (isLoopId(loop)) return 'restart waiting for task';
   if (hold === 'answer') return 'restart waiting for your answer';
   if (hold === 'unknown') return 'restart waiting: session status unknown';
-  if (hold === 'turn' || hold === 'none') return 'restart waiting for this unit';
+  if (hold === 'command') return `restart waiting for ${BACKGROUND_COMMAND}`;
+  if (hold === 'turn' || hold === 'none' || hold === 'monitor') return 'restart waiting for this unit';
   return 'restart waiting for subagent';
 }
 
@@ -320,11 +324,13 @@ export function contextStep(over: boolean, startable: boolean, busy: boolean): C
   return busy ? 'defer' : 'fire';
 }
 
-export type UnitHold = 'none' | 'subagent' | 'turn' | 'answer' | 'unknown';
+export type UnitHold = 'none' | 'monitor' | 'command' | 'subagent' | 'turn' | 'answer' | 'unknown';
 
-export function unitHold(status: string | undefined, liveSubagent: boolean): UnitHold {
+export function unitHold(status: string | undefined, liveSubagent: boolean, jobs?: UnitJobs): UnitHold {
   if (liveSubagent) return 'subagent';
   if (status === 'idle') return 'none';
+  if (status === 'shell' && jobs?.commands.length) return 'command';
+  if (status === 'shell' && jobs?.monitors.length) return 'monitor';
   if (status === 'busy' || status === 'shell') return 'turn';
   if (status === 'waiting') return 'answer';
   return 'unknown';
@@ -334,18 +340,30 @@ export function heldRoleLoops(running: readonly LoopId[], holds: ReadonlyMap<Loo
   return running.filter((loop) => !isLoopId(loop) && holds.get(loop) !== 'none');
 }
 
+export function turnOver(hold: UnitHold | undefined): boolean {
+  return hold === 'none' || hold === 'monitor';
+}
+
+export function midUnitRoleLoops(running: readonly LoopId[], holds: ReadonlyMap<LoopId, UnitHold>): LoopId[] {
+  return running.filter((loop) => !isLoopId(loop) && !turnOver(holds.get(loop)));
+}
+
 function statusText(status: string | undefined): string {
   return status === undefined ? 'session status unreadable' : `session status ${quoteForLog(status, 30)}`;
 }
 
-export function describeUnit(status: string | undefined, hold: UnitHold, subagents: string): string {
+export function describeUnit(status: string | undefined, hold: UnitHold, subagents: string, jobs = ''): string {
+  const session = `${statusText(status)}${jobs ? `, ${jobs}` : ''}`;
   if (hold === 'none') return `between two units (${statusText(status)}, ${subagents})`;
+  if (hold === 'monitor') return `turn over, only monitors open (${session}, ${subagents}): a restart or stop may act, the idle stop and the cold-cache restart may not`;
   if (hold === 'unknown') return `not between two units: ${statusText(status)}, no automatic action`;
-  if (hold === 'subagent') return `not between two units: ${subagents} (${statusText(status)})`;
-  return `not between two units: ${statusText(status)}${hold === 'answer' ? ' (waits for your answer)' : ''}`;
+  if (hold === 'subagent') return `not between two units: ${subagents} (${session})`;
+  return `not between two units: ${session}${hold === 'answer' ? ' (waits for your answer)' : ''}`;
 }
 
 export function roleBusyReason(status: string | undefined, hold: UnitHold): string {
+  if (hold === 'command') return `${BACKGROUND_COMMAND} still runs (${statusText(status)})`;
+  if (hold === 'monitor') return `only monitors open (${statusText(status)})`;
   return hold === 'none' || (hold === 'subagent' && status === 'idle') ? '' : statusText(status);
 }
 
@@ -358,9 +376,9 @@ export function describeRoleIdleStop(state: IdleState, now: number, status: stri
   return `idle ${idle}m, ${describeRoleIdleBasis(status, subagentsUnreadable)}`;
 }
 
-export function describeLoopSchedule(schedule: RestartSchedule, now: number): string {
+export function describeLoopSchedule(schedule: RestartSchedule, now: number, hold?: UnitHold): string {
   const line = describeSchedule(schedule, now);
-  return isLoopId(schedule.loop) ? line : line.replace(' waiting for task', ' waiting for this unit');
+  return isLoopId(schedule.loop) ? line : line.replace(' waiting for task', ` waiting for ${hold === 'command' ? BACKGROUND_COMMAND : 'this unit'}`);
 }
 
 export type ClickAction = 'restart' | 'stop';

@@ -4,6 +4,13 @@ import {
   TagEntry, normalizeTag, resolveWorker, ResolvedModel,
 } from './model';
 
+export interface WebDependency {
+  id: string;
+  met: boolean;
+  phase: Phase | null;
+  draft: boolean;
+}
+
 export interface WebTask {
   id: string;
   phase: Phase;
@@ -22,7 +29,7 @@ export interface WebTask {
   completed: string | null;
   worklog: string[];
   links: string[];
-  dependsOn: { id: string; met: boolean }[];
+  dependsOn: WebDependency[];
   tags: string[];
   problem: string;
   description: string;
@@ -60,7 +67,8 @@ export interface LoopStatus {
     threshold: number;
     thresholdLabel: string;
   } | null;
-  agents?: { id: string; label: string; head: string; title: string; model: string; duration: string }[];
+  agents?: { id: string; label: string; head: string; title: string; model: string; duration: string; mismatch?: string }[];
+  modelsHint?: string;
   idle?: { label: string; stopping: boolean } | null;
   waitingClick?: { action: 'restart' | 'stop'; label: string } | null;
   mark?: { kind: 'waiting' | 'questions'; label: string } | null;
@@ -134,7 +142,13 @@ function doneIdSet(board: Board): Set<string> {
   return s;
 }
 
-function taskToWeb(t: Task, doneIds: Set<string>, armed: ReadonlySet<string>): WebTask {
+function dependencyToWeb(id: string, doneIds: ReadonlySet<string>, activeTasks: ReadonlyMap<string, Task>): WebDependency {
+  if (doneIds.has(id)) return { id, met: true, phase: 'done', draft: false };
+  const target = activeTasks.get(id);
+  return { id, met: false, phase: target?.phase ?? null, draft: target?.isDraft ?? false };
+}
+
+function taskToWeb(t: Task, doneIds: Set<string>, activeTasks: ReadonlyMap<string, Task>, armed: ReadonlySet<string>): WebTask {
   return {
     id: t.id,
     phase: t.phase,
@@ -153,7 +167,7 @@ function taskToWeb(t: Task, doneIds: Set<string>, armed: ReadonlySet<string>): W
     completed: t.completed ?? null,
     worklog: t.worklog,
     links: t.links,
-    dependsOn: t.dependsOn.map((id) => ({ id, met: doneIds.has(id) })),
+    dependsOn: t.dependsOn.map((id) => dependencyToWeb(id, doneIds, activeTasks)),
     tags: t.tags ?? [],
     problem: t.problem ?? '',
     description: t.description ?? '',
@@ -313,6 +327,7 @@ export function toWebviewBoard(
   resolved: readonly ResolvedModel[] = []
 ): WebBoard {
   const doneIds = doneIdSet(board);
+  const activeTasks = new Map(board.tasks.filter((t) => t.phase !== 'done').map((t) => [t.id, t]));
   const phases: Record<Phase, WebTask[]> = {
     new: [],
     inprogress: [],
@@ -322,7 +337,7 @@ export function toWebviewBoard(
     done: [],
   };
   for (const t of board.tasks) {
-    phases[t.phase].push(taskToWeb(t, doneIds, autoPromote));
+    phases[t.phase].push(taskToWeb(t, doneIds, activeTasks, autoPromote));
   }
   phases.done = board.done.slice(0, 50).map((e) => doneEntryToWeb(e, doneIds));
 

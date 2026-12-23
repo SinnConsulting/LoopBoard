@@ -30,7 +30,7 @@ test('template: every spawn passes model and effort, as general-purpose, on Clau
   assert.match(r, /EVERY Agent-tool spawn MUST pass `model` and `effort`, NEVER picked or estimated by you/);
   assert.match(r, /You never edit code: EVERY groom, implementation and review is a `general-purpose` subagent/);
   assert.match(r, /`model` = the task's `groomer:`\/`model:`\/`reviewer:`, effort = its `groomer-effort:`\/`effort:`\/`reviewer-effort:`; an absent field = the default your bootstrap prompt names/);
-  assert.match(r, /A model it lists as `<model> <min>-<max>` clamps that effort into the range/, 'the per-model floor and ceiling (FB7)');
+  assert.match(r, /`\.loopboard\/MODELS\.md` \(read every pass\) lists per model the lowest and highest effort: clamp that effort into the range/, 'the per-model floor and ceiling (FB7)');
   assert.match(r, /2\.1\.292\+/);
   assert.match(r, /Your own `--effort` governs only you/, 'the orchestrator effort governs only the loop itself');
 });
@@ -209,7 +209,8 @@ test('template: the groomer may ask for a higher groomer effort; the human answe
   assert.match(b, /A declining answer: delete the pair, no groomer run unless another answered question on the task needs folding; in a fold the task moves to Backlog once no pair is left/);
   assert.match(b, /Nothing raises, lowers or questions a task's `effort:` or `reviewer-effort:`, and no WORK or REVIEW brief carries the request/);
   assert.match(r, /EVERY Agent-tool spawn MUST pass `model` and `effort`, NEVER picked or estimated by you/);
-  assert.match(r, /A model it lists as `<model> <min>-<max>` clamps that effort into the range/);
+  assert.match(r, /`\.loopboard\/MODELS\.md` \(read every pass\) lists per model the lowest and highest effort: clamp that effort into the range/);
+  assert.match(b, /`<max>` = the highest effort `\.loopboard\/MODELS\.md` lists for that model/);
   assert.match(r, /Complexity is a RECORD, never routing/);
   assert.match(r, /a resume \(SendMessage\) keeps its spawn effort/);
 });
@@ -249,4 +250,40 @@ test('template Rule 6: NEVER ask the human through the session; a subagent repor
   const rule6 = flat(tpl.slice(tpl.indexOf('\n6. '), tpl.indexOf('\n7. ')));
   assert.match(rule6, /NEVER ask the human through your session \(no AskUserQuestion or other interactive prompt, no question in a reply\)/);
   assert.match(rule6, /a subagent returns an open decision in its report instead of asking/);
+});
+
+function automationFence() {
+  const tail = read('media/template-loop.md').split('## Automation')[1];
+  return tail.split('```')[1];
+}
+
+test('template: MODELS.md is in Storage, read every pass, and nothing is spawned without it (t-f934)', () => {
+  const tpl = read('media/template-loop.md');
+  assert.match(tpl.slice(0, tpl.indexOf('## Workflow')), /^  MODELS\.md +# .*model id, effort range; you read it every pass, never write it$/m);
+  const fence = automationFence();
+  assert.match(fence, /Read \.loopboard\/MODELS\.md every pass too, never from memory: the effort range and model id of every spawn come from it/);
+  assert.match(fence, /if it is missing or unreadable, spawn no subagent this pass, do only the steps that need none and report it/);
+  assert.match(subagentsRule(), /File missing or unreadable: spawn NOTHING this pass and report it/);
+});
+
+test('template: every brief on an alias with a model id carries the expected id and the first-action check (t-f934)', () => {
+  const r = subagentsRule();
+  assert.match(r, /Every brief you write for a spawn on an alias the file lists with a model id \(not `CLI default`\) states `expected model id: <id>`/);
+  assert.match(r, /as your FIRST action compare your own model id with it, ignoring a trailing `\[\.\.\.\]` suffix; on a difference do no work and return only `model mismatch: expected <id>, running <id>`/);
+  assert.match(r, /The id reaches a subagent through the brief, never through the file \(Rule 16\)/);
+});
+
+test('template: a model mismatch parks the task with one question, is Rule 6\'s exception and is never folded (t-f934)', () => {
+  const r = subagentsRule();
+  const b = r.slice(r.indexOf('- A returned `model mismatch:` line'), r.indexOf('- Complexity is a RECORD'));
+  assert.match(b, /take NOTHING forward, no retry, no other model/);
+  assert.match(b, /WORK or REVIEW: park with `phase: feedback` \(Rule 12\) and ONE single-line `question:` naming the alias and both ids, blank `answer:`/);
+  assert.match(b, /GROOM of a New task or DRAFT: the entry keeps its phase and gets the same `question:`, so it is not re-groomed until answered/);
+  assert.match(b, /GROOM of a Feedback fold: the task stays in Feedback, keeps its answered pairs and gets the same `question:`/);
+  assert.match(b, /Name the mismatch by task title in your pass report/);
+  assert.match(b, /Once answered, delete that pair, NEVER fold it into the story and run no groomer for it alone; a Feedback task with no pair left goes to Backlog, also when its `groomer:` is `none`/);
+  const tpl = read('media/template-loop.md');
+  const rule6 = flat(tpl.slice(tpl.indexOf('\n6. '), tpl.indexOf('\n7. ')));
+  assert.match(rule6, /naming a worker or reviewer effort or model\. ONE exception: the model mismatch question \(Subagents\) names an alias and two model ids; it reports a fault and proposes no routing/);
+  assert.match(automationFence(), /an answered model mismatch question is deleted first, never folded, and with no pair left the task goes to `phase: backlog` without a groomer, both also when its `groomer:` is `none`/);
 });

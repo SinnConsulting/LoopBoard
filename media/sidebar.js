@@ -322,6 +322,9 @@
         if (l.restart) {
           wrap.append(h('div', { class: 'restart-indicator' + (l.restart.pending ? ' pending' : '') }, l.restart.label));
         }
+        if (l.modelsHint) {
+          wrap.append(h('div', { class: 'restart-indicator pending' }, l.modelsHint));
+        }
         if (l.waitingClick) {
           wrap.append(h('div', { class: 'restart-indicator pending' }, l.waitingClick.label));
         }
@@ -362,7 +365,9 @@
       for (const l of board.loops) {
         for (const a of l.agents || []) {
           anyAgents = true;
-          agentsSection.append(h('div', { class: 'sb-row agent', title: a.head ? a.head + ' ' + a.title : a.label },
+          const title = a.head ? a.head + ' ' + a.title : a.label;
+          agentsSection.append(h('div', { class: 'sb-row agent' + (a.mismatch ? ' mismatch' : ''), title: a.mismatch ? title + '\nWrong model: ' + a.mismatch : title },
+            a.mismatch ? h('span', { class: 'codicon codicon-warning loop-flag' }) : null,
             h('span', { class: 'agent-model' }, a.head),
             marquee(h('span', { class: 'marquee-text' }, a.title)),
             h('span', { class: 'agent-duration' }, a.duration)));

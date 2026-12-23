@@ -61,8 +61,12 @@
       errors = {};
       apply({
         form: msg.form, grid: msg.grid, migrations: msg.migrations || 0, extensionId: msg.extensionId, problem: msg.problem,
-        roleLoops: msg.roleLoops, scopeText: msg.scopeText || '', footerText: msg.footerText || '',
+        modelsHint: msg.modelsHint || '', roleLoops: msg.roleLoops, scopeText: msg.scopeText || '', footerText: msg.footerText || '',
       });
+      return;
+    }
+    if (msg.type === 'modelsHint') {
+      if (state) apply(Object.assign({}, pending || state, { modelsHint: msg.modelsHint }));
       return;
     }
     if (msg.type === 'roleLoops') {
@@ -256,6 +260,7 @@
           + 'range. The board and new drafts use a change at once.'),
         appliesMarker(grid.note)),
       roles,
+      state.modelsHint ? h('div', { class: 'banner warn' }, 'The running Orchestrator: ' + state.modelsHint) : null,
       models,
       rowErrors.length ? h('div', { class: 'err' }, rowErrors[0]) : null,
     ];

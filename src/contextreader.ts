@@ -1,13 +1,14 @@
 import * as vscode from 'vscode';
-import { LoopId } from './model';
+import { LoopId, isLoopId } from './model';
 import {
   ContextUsage, matchesSlot, pickPointer, parseSessionPointer, parseTranscriptUsage,
   contextPercent, windowSizeFor, SessionPointer,
 } from './context';
 import {
   AGENT_STALE_MS, AgentEntry, MarkerCarry, MarkerEvent, agentIdFromMetaName,
-  agentTranscriptName, foldAgents, parseAgentMeta, parseAgentStart, scanMarkers, SubagentRead,
+  agentTranscriptName, foldAgents, parseAgentMeta, parseAgentModel, parseAgentStart, scanMarkers, SubagentRead,
 } from './subagents';
+import { JobCarry, NO_JOBS, UnitJobs, openJobs, scanJobs } from './unitjobs';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -28,7 +29,9 @@ export class ContextReader {
   private cache = new Map<string, { size: number; usage: ContextUsage }>();
   private transcripts = new Map<string, vscode.Uri>();
   private markers = new Map<string, { offset: number; carry: MarkerCarry; events: MarkerEvent[] }>();
+  private jobs = new Map<string, { offset: number; carry: JobCarry }>();
   private agentStarts = new Map<string, number | undefined>();
+  private agentModels = new Map<string, string>();
   private ignoredLogged = new Map<LoopId, { spawnName: string | undefined; ids: Set<string> }>();
 
   constructor(
@@ -153,6 +156,28 @@ export class ContextReader {
     return (await this.findSession(loop, dir))?.status;
   }
 
+  async readJobs(loop: LoopId, now: number): Promise<UnitJobs | undefined> {
+    const dir = this.claudeDir();
+    if (!dir) return undefined;
+    const sessionId = (await this.findSession(loop, dir))?.sessionId;
+    if (!sessionId) return undefined;
+    const uri = await this.findTranscript(dir, sessionId);
+    if (!uri) return undefined;
+    let state = this.jobs.get(sessionId) ?? { offset: 0, carry: NO_JOBS };
+    try {
+      const size = (await vscode.workspace.fs.stat(uri)).size;
+      if (size < state.offset) state = { offset: 0, carry: NO_JOBS };
+      if (size > state.offset) {
+        const bytes = await vscode.workspace.fs.readFile(uri);
+        state = { offset: bytes.byteLength, carry: scanJobs(DECODER.decode(bytes.slice(state.offset)), state.carry) };
+      }
+    } catch {
+      return undefined;
+    }
+    this.jobs.set(sessionId, state);
+    return openJobs(state.carry, now);
+  }
+
   async readSubagents(loop: LoopId, now: number): Promise<SubagentRead | undefined> {
     const dir = this.claudeDir();
     if (!dir) return undefined;
@@ -197,6 +222,7 @@ export class ContextReader {
     }
     for (const row of rows) {
       if (row.startedAt === undefined) row.startedAt = await this.readAgentStart(agentsDir, row.id);
+      if (isLoopId(loop)) row.observedModel = await this.readAgentModel(agentsDir, row.id);
     }
     return { sessionId, rows };
   }
@@ -243,5 +269,21 @@ export class ContextReader {
     const started = parseAgentStart(DECODER.decode(bytes.slice(0, AGENT_HEAD_BYTES)));
     this.agentStarts.set(id, started);
     return started;
+  }
+
+  private async readAgentModel(agentsDir: vscode.Uri, id: string): Promise<string | undefined> {
+    const cached = this.agentModels.get(id);
+    if (cached) return cached;
+    let bytes: Uint8Array;
+    try {
+      bytes = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(agentsDir, agentTranscriptName(id)));
+    } catch {
+      this.log('verbose', 'agents-read', `agent ${id}: transcript unread, model not compared`);
+      return undefined;
+    }
+    const model = parseAgentModel(DECODER.decode(bytes));
+    if (model) this.agentModels.set(id, model);
+    else this.log('verbose', 'agents-read', `agent ${id}: transcript records no model yet, not compared`);
+    return model;
   }
 }

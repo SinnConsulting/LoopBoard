@@ -35,12 +35,13 @@ export function activate(context: vscode.ExtensionContext): void {
         permissionMode: c.get<string>('permissionMode', 'auto'),
         interval: c.get<number | string>('loopInterval', 5),
         orchestrator: resolveOrchestrator(set),
-        models: models.filter((m) => m.enabled),
+        models,
         defaults: resolveTaskDefaults(set),
         env: aliasEnv(models),
       };
     },
     () => store.roleLoops,
+    (models) => store.writeModels(models),
     (level, event, detail) => store.debugLog(level, event, detail)
   );
   const sidebar = new SidebarProvider(context.extensionUri);

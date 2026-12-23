@@ -235,6 +235,34 @@ questions, an HTML-comment template) and `index-unknown.md`:
   ANDs with free text, `is:draft` and `task:<id>`; `media/template-loop.md` carries the `- tags:`
   line and Rule 14's tag sentence within its line budget and names the append-only `.loopboard/tags.md` write.
 
+### Dependency chip state: `test/board-dependency-chip.test.js` (t-f934)
+- The payload tells a DRAFT, New, Backlog, In Progress, Feedback, Review, Done and unknown
+  dependency apart; `met` is true only for an id in `DONE.md`, also one older than the 50 shown.
+- The mapping from state to label, color, icon and border (vm-extracted from `media/board.js` with
+  its real `PHASE_META` and `TAG_PHASE_COLOR`), the tooltip and the click target of every state.
+
+### Typing in the board's search field: `test/board-search-typing.test.js` (t-f934)
+- The whole `media/board.js` runs in a `vm` on a small fake DOM. A search repaint keeps the field
+  element with its focus and calls neither `focus()` nor `setSelectionRange()`; cards that still match
+  stay the same elements, others go and come back in tab order; drag handles follow the filter.
+- Counter, `×` and results text equal a full repaint, on Done too; a full repaint gives focus, text and
+  selection back before any animation frame; leaving the field keeps the top bar's buttons.
+- The suite cannot show a lost letter: that needs a real browser (item 91).
+
+### MODELS.md, model mismatch and restart hint (t-f934)
+- `test/models-file.test.js`, `test/loop.test.js`: one row per alias, byte-equal for equal config,
+  parse then build a fixpoint, bad rows dropped; the stale aliases, the hint text and its log edges;
+  the prompt lists bare aliases and the file, no range and no id, under 300 characters.
+- `test/orchestrator-start.test.js` (host modules with a `vscode` stub): the write precedes the
+  terminal, two quick starts open one terminal, a reveal and a role loop write nothing, a failed
+  write starts nothing and warns, the store never creates `.loopboard/`, no task moves, no nudge.
+- `test/subagents.test.js`, `test/model-watch.test.js`: every branch of the mismatch comparison, the
+  observed id read past the opening prompt and cached once found, the flag and its one `info` line,
+  none for role loops, a missing file or a just ended session; the hint on the Orchestrator row only.
+- `test/loop-delegation.test.js`: the template reads the file every pass, clamps from it, states the
+  expected id, parks a mismatch and names the Rule 6 exception.
+- The `fable` env route was checked with a headless CLI run (`decisions/loops.md`), not with ▶.
+
 ### Loop-action schedule — `test/schedule.test.js` (t-77d1)
 - `LOOP_ACTIONS` is exactly `start`/`restart`/`stop`, and `isLoopAction` rejects every other
   payload value (the webview's `action` is never trusted).
@@ -447,13 +475,14 @@ New v2 checklist (from REFACTORING.md Phase 8):
     over — the text becomes the user's own filter and the view is dropped. Opening the New Story
     composer, or clicking Cancel/Save Draft to close it, still clears the box entirely. The search
     bar shows a `×` clear button (aria-label "Clear filter") only while a query is active; clicking
-    it empties BOTH layers and restores the full list. **Typing is debounced (t-1cdb feedback):** on
-    the New tab (the busiest one), type a multi-word query at normal speed — every character appears
-    in the box immediately with no trailing lag, and the card list plus the "N of M matches" counter
-    settle once, shortly after you stop, rather than repainting per keystroke. The caret stays where
-    you put it, including when editing in the middle of an existing query. Type a query and, without
-    pausing, immediately click a phase tab or a card field — the click lands normally (no
-    mid-repaint glitch) and the filter is not lost. Type a query and hit ⌘R / reload while the list
+    it empties BOTH layers and restores the full list. **Typing repaints only the
+    results (t-1cdb feedback, t-f934):** on the New tab (the busiest one), type a multi-word query at
+    normal speed: every character appears in the box, and after each pause of 120 ms only the "N of M
+    matches" counter, the `×` and the results change. The field itself is never replaced, so caret and
+    selection stay where you put them, also when editing in the middle of a query. Cards that keep
+    matching do not flicker; the drag handles go with the first letter and return with an empty box.
+    Type a query and, without pausing, click a phase tab or **New Story**: the first click opens it,
+    and the typed filter is applied. Type a query and hit ⌘R / reload while the list
     is still settling — the query comes back after the reload.
 15. **Loop-row toggle survives ⌘J (t-2e35, t-9c3f) — UNTESTED, manual F5 only:** (1) spawn a
     loop and click its sidebar row → its terminal shows. (2) Press ⌘J to hide the panel, then click
@@ -484,7 +513,8 @@ New v2 checklist (from REFACTORING.md Phase 8):
     filtering the tab down to just that one card (no more jump-and-scroll). This still works for
     a Done dependency accepted long enough ago to fall outside the newest-50 entries shown on the
     Done tab. A dependency id that exists nowhere on the board still shows the unchanged
-    "<id> not found" warning toast. The chip's tooltip/aria-label reads "Filter to <id>".
+    "<id> not found" warning toast. The chip's tooltip/aria-label reads "Filter to <id> (<state>)"
+    (t-f934), the state being `Draft`, the phase's tab label, `Done` or `not found`.
 19. **Composer attachment size cap (t-5f50):** with a small `loopBoard.maxAttachmentSizeMB` set
     (e.g. 1), drop/paste a file over the cap into the New Story composer → it is rejected
     immediately with an "Attachment is too large (max 1MB)." toast, is NOT added to the pending
@@ -2217,9 +2247,10 @@ and likewise cannot be verified headless.
     - Wait: with a live subagent in the role session the bar turns to the pending colour and the
       label ends with "restart waiting for subagent" (`context-defer` names the subagent, never a
       task); during a turn it reads "restart waiting for this unit", on a question to you "restart
-      waiting for your answer", with no readable status "restart waiting: session status unknown";
-      a board task In Progress does not hold it; it fires on the first poll or refresh that finds
-      the loop between two units.
+      waiting for your answer", with no readable status "restart waiting: session status unknown",
+      with an open background command of its own "restart waiting for a background command"; a board
+      task In Progress does not hold it; it fires on the first poll or refresh that finds the loop
+      between two units or with only monitors open (item 92).
     - Skipped: flag the entry (or break the JSON) while its reading is over the limit: the terminal
       stays open, the bar stays, one `context-skip` line per session says the terminal is left as
       is; fix the entry and the next poll restarts it.
@@ -2230,10 +2261,11 @@ and likewise cannot be verified headless.
       for this unit` and fires at the next idle moment; with Force arming takes the role-loop consent
       modal (named by id, no "cannot yet tell" wording).
     - Session status (decision 23): how promptly and how reliably the session file's `status` flips
-      to `busy`/`shell` at the start of a turn, during a tool call, a subagent wait, a background
-      shell, and to `waiting` on a question to you, and back to `idle`; `loop-unit` logs each edge
-      once (an unreadable status says so once per edge). A loop stuck in `busy` or `shell`, or whose
-      session file is not found, gets no automatic action.
+      to `busy` at the start of a turn and stays there during a tool call and a subagent wait, to
+      `waiting` on a question to you, and after the turn to `idle`, or to `shell` while a monitor or
+      a background command still runs; `loop-unit` logs each edge once (an unreadable status says so
+      once per edge). A loop stuck in `busy`, or whose session file is not found, gets no automatic
+      action.
     - Waiting click: restart or stop mid-unit shows `restart follows this unit` / `stop follows this
       unit` and acts at the next idle moment (`click-defer`, `click-fire`); a second click on the same
       button acts at once; the other button replaces it; a stop by any path drops it (`click-drop`).
@@ -2293,3 +2325,49 @@ and likewise cannot be verified headless.
     - Without `.loopboard/`: only the initialize hint, no add row, nothing created.
     - A hand edit of `LOOP.json` repaints the open page, held while a field has focus.
     - A second window on another folder shows that folder's file, or the add row alone.
+87. **Dependency chip shows the state of its target (t-f934): UNTESTED in the F5 host (headless
+    session).** In a light and in a dark theme, on cards whose dependencies are a DRAFT, New,
+    Backlog, In Progress, Feedback, Review, Done and an id that exists nowhere:
+    - The pill after the id reads `Draft` or the phase's tab label in the tag overview's color for
+      that phase (a Draft in New's), is readable on the chip and does not make the row taller.
+    - Done shows the check icon and no yellow border; the unknown id shows the warning icon and
+      `not found`; every case but Done has the yellow border.
+    - Moving a dependency to another phase repaints the chip and flashes the depending card.
+88. **MODELS.md, wrong-model flag on the Agents row (t-f934): UNTESTED in the F5 host (headless
+    session).**
+    - ▶ creates `.loopboard/MODELS.md` with four rows before the terminal opens; ♻ and a scheduled
+      start rewrite it, a click on ▶ of a running loop and a role loop start do not. Double-clicking
+      ▶ opens one terminal. Without `.loopboard/` ▶ opens none and warns.
+    - Set the Fable model id to one that differs from the CLI's own, ▶, and let the Orchestrator spawn
+      a `fable` subagent: its transcript records the configured id and the row is not flagged.
+    - Edit the id in `.loopboard/MODELS.md` by hand while such an agent runs: within 30 s its row shows
+      the warning icon and color, both ids in the tooltip, and `debug.log` one `agents-mismatch` line.
+89. **Restart hint on the loop row (t-f934): UNTESTED in the F5 host (headless session).** With the
+    Orchestrator running, change a model's switch, id or effort: its row shows `model settings
+    changed, restart to apply: <aliases>`. Changing it back or ♻ clears it. No role loop row shows it.
+90. **Restart hint on the settings page (t-f934): UNTESTED in the F5 host (headless session).** The
+    same change shows a warning banner above the Models table naming the aliases; it clears with a
+    restart while the page stays open, and nothing shows while no Orchestrator terminal exists.
+91. **Typing in the board's search field loses no letter (t-f934): UNTESTED in the F5 host (headless
+    session).**
+    - On the busiest tab type a long query at normal speed, once with the cards folded and once with
+      story sections open: every letter arrives and the field does not lag.
+    - Type an accent as a dead key and wait half a second before the letter: one accented letter.
+    - ⌘F followed at once by typing: the first letter is in the field, after the text already there.
+    - Right after the last key click a phase tab, then the same with **New Story**: the first click works.
+    - Let a loop write the board while you type: no letter is lost, and the held refresh arrives once the
+      field loses the focus.
+92. **A role loop that keeps a monitor open is restarted (t-f934): UNTESTED in the F5 host (headless
+    session).** The transcript reading, the hold and every action are unit-tested in Docker
+    (`test/unitjobs.test.js`, `test/role-monitor.test.js`). With a real role loop whose command starts
+    a monitor:
+    - Its turn ended, "1 monitor still running" in its terminal, its reading over the limit: the next
+      poll restarts it (`context-fire ... ends 1 monitor`), and the row never stays on "restart waiting
+      for this unit".
+    - In the same state one click on restart or stop acts at once, and a due schedule without Force acts
+      at its time.
+    - With a background command (`sleep 300`) open beside the monitor the bar reads "restart waiting for
+      a background command"; it restarts on the first poll after the command and the turn it wakes ended.
+    - With `loopBoard.idleStop.enabled` on, the row shows no idle clock while a monitor is open.
+    - After the restart the launch command starts its monitor again without a prompt from you.
+    - `loop-unit` (debug `verbose`) names the open jobs by count and id and holds no text of them.

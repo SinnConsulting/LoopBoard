@@ -8,7 +8,7 @@ to markdown, spawns model-specific Claude Code loop terminals. Decisions: `decis
 `DECISIONS.md`); verification status: `VERIFICATION.md`.
 
 Storage under `.loopboard/`: `TODO.md` (slim task index, grammar v5), `DONE.md` (accepted, lazy),
-`LOOP.md` (rules + worker instructions), `tasks/<id>.md` (per-task detail), `LOOP.json` (Settings page writes).
+`LOOP.md` (rules + worker instructions), `tasks/<id>.md` (per-task detail), `LOOP.json` (Settings page writes), `MODELS.md` (generated per Orchestrator start: model ids + effort ranges, t-f934).
 
 ## Non-negotiable
 
@@ -110,7 +110,7 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
   `.loopboard/`, so a reload clears every schedule — matching terminals, which die with the window
   too). Force consent is a native modal taken ONCE at arm time (a scheduled action is unattended by
   definition); fire time is silent and only logged. With `force` off the timer defers while that
-  loop is BUSY, waits indefinitely; busy = In-Progress task ∪ live subagent; role loop: session status ≠ `idle` ∪ own subagent (`busyLoops`)
+  loop is BUSY, waits indefinitely; busy = In-Progress task ∪ live subagent; role loop: session status ≠ `idle` ∪ own subagent (`busyLoops`), where `shell` with only monitors open (`src/unitjobs.ts`) holds just the idle stop and cold restart (`midUnitLoops`)
   (t-sbag: pure `src/subagents.ts`, `contextreader.readSubagents`, 60-min transcript-mtime staleness
   cap; manual ♻ only warns in its tooltip; `force` and a scheduled start override it). The idle edge
   is a board refresh, but a finishing subagent writes no `.loopboard/`, so the context poll
@@ -119,7 +119,7 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
 - One Orchestrator loop (t-0e99) + `LOOP.json` role loops (t-2362): `LoopId` (string) keys terminal,
   `--name` and every controller map; `Model` (`opus|sonnet|fable|haiku`) is only the task value. It
   never edits code: every groom/implementation/review is a subagent on the task's routing keys, else
-  the five defaults (bootstrap prompt, plus narrowed per-model effort ranges). NO `auto`: nothing picks
+  the five defaults (bootstrap prompt); ids + effort ranges come from `MODELS.md`, written before its terminal exists (failed write = no start). NO `auto`: nothing picks
   a model or effort (a groomer may ASK the human for a higher `groomer-effort:`, t-24da); complexity is
   a Meta record. Id override = `ANTHROPIC_DEFAULT_<MODEL>_MODEL` env; old keys read-both.
 - Workspace custom rules (t-4a04): a hand-owned `<!-- loopboard:custom:begin/end -->` free-text
