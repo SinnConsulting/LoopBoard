@@ -1,38 +1,33 @@
-/* The loop terminals in the panel. VS Code gives an extension no way to read a terminal, and the
- * GIFs cannot run a real `claude` session, so this is an illustration of what a loop terminal
- * shows: the exact spawn line LoopBoard sends (built with the shipped buildClaudeBase +
- * buildLoopCommand), then a Claude Code session working the board. */
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { ROOT } = require('../server');
-const { buildClaudeBase, buildLoopCommand } = require(path.join(ROOT, 'out-test', 'loop.js'));
-const { TASK_DEFAULTS } = require(path.join(ROOT, 'out-test', 'model.js'));
-const { NAMES } = require('./host');
+const { buildClaudeBase, buildLoopCommand, loopTerminalName } = require(path.join(ROOT, 'out-test', 'loop.js'));
+const { spawnSessionName } = require(path.join(ROOT, 'out-test', 'context.js'));
+const { buildRoleLoopLine, resolveRoleLoop, roleTerminalName } = require(path.join(ROOT, 'out-test', 'roleloops.js'));
 
 const LOOP_TEXT = fs.readFileSync(path.join(ROOT, 'media', 'template-loop.md'), 'utf8');
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const SUFFIX = { opus: 'k3f9', sonnet: 'q7d2', fable: 'm1x8', orchestrator: 'h4c2' };
+const SUFFIX = { orchestrator: 'h4c2' };
 
-// `host` (optional) = the orchestrator's spawn as terminals.spawn builds it from the host's settings.
-function spawnLine(model, host) {
-  if (model === 'orchestrator' && host) {
-    const orch = host.orchestratorCfg();
-    const base = buildClaudeBase('auto', orch.model, `loopboard-orchestrator-${SUFFIX.orchestrator}`, orch.effort);
-    const cmd = buildLoopCommand(LOOP_TEXT, '5m', { groomConcurrency: orch.groomConcurrency, models: host.taskModels().filter((m) => m.enabled), defaults: host.defaults() });
-    return { base, cmd, shell: `${base} '${cmd}'` };
+function spawnLine(loop, host) {
+  const session = spawnSessionName(loop, 'acme-api', SUFFIX[loop] || 'k3f9');
+  const orch = host.orchestratorCfg();
+  const role = host.roleEntries().find((e) => e.id === loop);
+  if (role) {
+    const run = resolveRoleLoop(role, orch);
+    return { name: roleTerminalName(role.label), cmd: role.command, shell: buildRoleLoopLine('auto', run.model, run.effort, session, role.command) };
   }
-  const base = buildClaudeBase('auto', model, `loopboard-${model}-${SUFFIX[model]}`, 'medium');
-  const cmd = buildLoopCommand(LOOP_TEXT, '5m', { groomConcurrency: 3, models: ['opus', 'sonnet', 'fable', 'haiku'].map((id) => ({ id })), defaults: TASK_DEFAULTS });
-  return { base, cmd, shell: `${base} '${cmd}'` };
+  const cmd = buildLoopCommand(LOOP_TEXT, 5, { groomConcurrency: orch.groomConcurrency, models: host.taskModels().filter((m) => m.enabled), defaults: host.defaults() });
+  return { name: loopTerminalName(loop), cmd, shell: `${buildClaudeBase('auto', orch.model, session, orch.effort)} '${cmd}'` };
 }
 
 class Terminals {
   constructor(rec, host) {
     this.rec = rec;
     this.host = host;
-    this.tabs = []; // { id, label, lines, status, busy }
+    this.tabs = [];
     this.active = null;
   }
 
@@ -41,8 +36,8 @@ class Terminals {
   open(model) {
     let t = this.find(model);
     if (!t) {
-      const { shell } = spawnLine(model, this.host);
-      t = { id: model, label: `Claude ${NAMES[model]}`, lines: [], status: null, busy: false, input: '' };
+      const { shell, name } = spawnLine(model, this.host);
+      t = { id: model, label: name, lines: [], status: null, busy: false, input: '' };
       t.lines.push(`<span class="t-prompt">acme-api</span> <span class="t-dim">$</span> <span class="t-cmd">${esc(shell)}</span>`);
       this.tabs.push(t);
     }
@@ -50,7 +45,6 @@ class Terminals {
     return t;
   }
 
-  // What the session shows once the TUI has booted and the seeded /loop prompt was submitted.
   boot(model) {
     const t = this.find(model);
     const { cmd } = spawnLine(model, this.host);

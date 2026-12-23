@@ -1,5 +1,3 @@
-/* v4 article: ▶ starts the ONE Orchestrator loop (Opus by default); it edits no code and runs every
- * groom and implementation as a subagent on the task's own model and effort. */
 'use strict';
 
 const { files } = require('../lib/workspace');
@@ -12,15 +10,14 @@ const T0 = Date.parse('2026-09-25T10:00:00');
 
 module.exports = {
   out: '../../v4/orchestrator.gif',
+  viewport: { width: 1320, height: 848 },
   workspace: () => ({
-    orchestrator: true,
     files: files([GROOM, WORK], { overrides: {
       [GROOM]: ['phase: new', 'groomer: haiku', 'groomer-effort: low'],
       [WORK]: ['phase: backlog', 'model: opus', 'effort: high'],
     } }),
   }),
   layout: { panel: false, panelHeight: 270, feature: 'One Orchestrator loop' },
-  webviewState: { board: { phase: 'backlog', collapsedDefault: { new: true, backlog: true, inprogress: true } } },
   async run(rec, ctx) {
     const { host, sidebar } = ctx;
     const term = new Terminals(rec, host);
@@ -56,7 +53,7 @@ module.exports = {
     host.editDetail(WORK, (d) => { d.started = host.today; });
     await host.refresh();
     await term.render(9);
-    await rec.click(ui.tab(ctx, 'In Progress'), { ms: 450 });
+    await rec.hold(450);
     await rec.hold(300);
     term.tool(O, 'Agent', 'work opus-high-t-7b3e: Migrate integration tests', 'subagent started');
     term.tool(O, 'Agent', 'groom haiku-low-t-4f2a: Add rate limiting', 'subagent started');

@@ -8,22 +8,25 @@ const OUT = path.join(ROOT, 'out-test');
 const req = (m) => require(path.join(OUT, m));
 const { parseTodo, parseDone } = req('parser.js');
 const { serializeTodo, serializeDone } = req('writer.js');
-const { parseTaskFile, serializeTaskFile } = req('taskfile.js');
-const { applyPatch, applyDetailPatch, patchTarget, normalizeModel, normalizeGroomer } = req('merge.js');
+const { parseTaskFile, serializeTaskFile, draftIndexParts } = req('taskfile.js');
+const { applyPatch, applyDetailPatch, patchTarget } = req('merge.js');
 const gates = req('gates.js');
-const { toWebviewBoard } = req('view.js');
+const { toWebviewBoard, describeQuestionsMark } = req('view.js');
 const { buildSettingsForm, formKeys, findControl, toConfigPatch } = req('settingsform.js');
 const { buildModelGrid, gridPatch } = req('settingsgrid.js');
 const { buildMigrationPlan, actionWrites } = req('settingsmigrate.js');
-const { describeContext, describeThreshold } = req('context.js');
+const { describeThreshold } = req('context.js');
 const { describeAgent } = req('subagents.js');
-const { resolveTaskDefaults, resolveOrchestrator, readModelsConfig, resolveModels } = req('model.js');
+const { LOOPS, draftRoutingFor, resolveTaskDefaults, resolveOrchestrator, readModelsConfig, resolveModels } = req('model.js');
+const { parseRoleLoops, roleLoopEntries, resolveRoleLoop, describeRoleProblem, describeLoopSchedule, describeLoopContext, limitZone, effectiveContextLimit, contextActionFor, WAITING_FOR_YOU } = req('roleloops.js');
+const { buildRoleLoopsSection, SETTINGS_SCOPE_TEXT, SETTINGS_FOOTER_TEXT } = req('roleloopsform.js');
+const { armSchedule, parseMinutes, isLoopAction } = req('schedule.js');
 const { computeNudges, formatNudge } = req('nudge.js');
 const { parseRegistry, serializeRegistry, registryEntries, applyTagColor } = req('tags.js');
 
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const LOOP_ORDER = ['fable', 'opus', 'sonnet'];
-const NAMES = { opus: 'Opus', sonnet: 'Sonnet', fable: 'Fable', orchestrator: 'Orchestrator' };
+const WINDOW = 1000000;
+const EDITOR_ONLY = new Set(['openLink', 'openSettings', 'openNativeSettings', 'roleLoopOpen', 'whatsNew', 'love', 'createFiles', 'syncTemplates']);
 
 function emptyDetail() {
   return parseTaskFile('');
@@ -34,9 +37,10 @@ class Host {
     this.today = opts.today || '2026-09-25';
     this.files = new Map(Object.entries(opts.files || {}));
     this.todoMissing = !this.files.has('TODO.md');
-    this.orchestrator = !!opts.orchestrator;
     this.loops = {};
-    for (const id of [...LOOP_ORDER, 'orchestrator']) this.loops[id] = { running: false, context: null, agents: [], restart: null };
+    for (const l of this.loopList()) this.loops[l.id] = { running: false, context: null, agents: [], restart: null, waiting: false };
+    this.revealed = null;
+    this.errors = [];
     this.settings = {};
     this.frames = {};
     this.handlers = {};
@@ -44,7 +48,7 @@ class Host {
     this.fileListeners = [];
     this.stage = null;
     this.pending = new Set();
-    this.nudges = {};
+    this.nudge = '';
     this.lastTasks = undefined;
     this.autoPromote = new Set();
     this.canonicalize();
@@ -64,13 +68,14 @@ class Host {
   }
 
   track(p) {
-    const q = Promise.resolve(p).catch((err) => { console.error('host error:', err); });
+    const q = Promise.resolve(p).catch((err) => { this.errors.push(err); });
     this.pending.add(q);
     q.finally(() => this.pending.delete(q));
     return q;
   }
   async idle() {
     while (this.pending.size) await Promise.all([...this.pending]);
+    if (this.errors.length) throw this.errors[0];
   }
 
   read(p) { return this.files.get(p); }
@@ -115,70 +120,57 @@ class Host {
     const set = (k) => this.explicit(k);
     return buildModelGrid(readModelsConfig((k, d) => this.setting(k, d), set), resolveOrchestrator(set), this.defaults());
   }
-  modelsCfg() {
-    const cfg = {};
-    for (const id of LOOP_ORDER) {
-      cfg[id] = {
-        enabled: this.setting(`models.${id}.enabled`, true),
-        model: this.setting(`models.${id}.model`, ''),
-        effort: this.setting(`models.${id}.effort`, 'medium'),
-        groomConcurrency: this.setting(`models.${id}.groomConcurrency`, 3),
+  roleEntries() { return roleLoopEntries(parseRoleLoops(this.read('LOOP.json') || '')); }
+  loopList() {
+    return [...LOOPS.map((l) => ({ id: l.id, name: l.label })), ...this.roleEntries().map((e) => ({ id: e.id, name: e.label, entry: e }))];
+  }
+  loop(id) {
+    if (!this.loops[id]) throw new Error(`the mini host draws no loop "${id}"`);
+    return this.loops[id];
+  }
+
+  loopRows(board) {
+    const orch = this.orchestratorCfg();
+    const percent = this.setting('contextLimit.percent', 35);
+    const action = this.setting('contextLimit.action', 'recycle');
+    const titleOf = (id) => board.tasks.find((t) => t.id === id)?.title;
+    return this.loopList().map(({ id, name, entry }) => {
+      const l = this.loop(id);
+      const run = entry ? resolveRoleLoop(entry, orch) : orch;
+      const window = l.context ? l.context.window || WINDOW : WINDOW;
+      const zone = entry
+        ? limitZone(effectiveContextLimit(entry.contextLimit, percent), window, contextActionFor(id, action))
+        : { threshold: percent, label: describeThreshold(percent, action) };
+      return {
+        id, name, running: l.running, hint: `${run.model} · ${run.effort}`,
+        ...(entry ? { role: true, hasState: entry.state !== undefined, problem: entry.problems.length ? describeRoleProblem(entry) : undefined } : {}),
+        restart: l.restart ? { ...l.restart, label: describeLoopSchedule(l.restart, this.now()) } : null,
+        context: l.running && l.context ? {
+          used: l.context.used, window, percent: Math.round((l.context.used / window) * 100), pending: false,
+          label: describeLoopContext(id, l.context.used, window, false), threshold: zone.threshold, thresholdLabel: zone.label,
+        } : null,
+        agents: l.running ? l.agents.map((r) => describeAgent(r, this.now(), titleOf)) : [],
+        mark: l.running && l.waiting ? { kind: 'waiting', label: WAITING_FOR_YOU } : null,
       };
-    }
-    return cfg;
+    });
   }
 
   webBoard() {
-    if (this.orchestrator) return this.orchestratorBoard();
+    const models = this.taskModels();
     const board = this.load();
-    const models = this.modelsCfg();
-    const enabled = LOOP_ORDER.filter((id) => models[id].enabled);
-    const loops = enabled.map((id) => {
-      const l = this.loops[id];
-      const custom = models[id].model;
-      return {
-        id, name: NAMES[id], running: l.running, hint: custom ? `model: ${custom}` : '',
-        restart: l.restart,
-        context: l.running && l.context ? {
-          used: l.context.used, window: l.context.window, percent: Math.round((l.context.used / l.context.window) * 100),
-          pending: false, label: describeContext(l.context.used, l.context.window, false),
-          threshold: this.setting('contextLimit.percent', 0),
-          thresholdLabel: describeThreshold(this.setting('contextLimit.percent', 0), this.setting('contextLimit.action', 'recycle')),
-        } : null,
-        agents: l.running ? l.agents : [],
-      };
-    });
-    const web = toWebviewBoard(board, 'acme-api', this.defaults(), loops, enabled, this.autoPromote);
+    const enabled = models.filter((m) => m.enabled).map((m) => m.id);
+    const web = toWebviewBoard(board, 'acme-api', this.defaults(), this.loopRows(board), enabled, this.autoPromote, models);
+    const orchestrator = web.loops[0];
+    const questions = describeQuestionsMark(web.badge);
+    if (orchestrator.running && questions) orchestrator.mark = { kind: 'questions', label: questions };
     web.todoMissing = this.todoMissing;
     web.helpUrl = 'https://github.com/SinnConsulting/LoopBoard#get-started';
     web.maxAttachmentSizeMB = 10;
     web.sidebarMarquee = false;
     return web;
   }
-
-  orchestratorBoard() {
-    const models = this.taskModels();
-    const orch = this.orchestratorCfg();
-    const l = this.loops.orchestrator;
-    const titleOf = (id) => this.load().tasks.find((t) => t.id === id)?.title;
-    const loop = {
-      id: 'orchestrator', name: 'Orchestrator', running: l.running, hint: `${orch.model} · ${orch.effort}`,
-      restart: l.restart,
-      context: l.running && l.context ? {
-        used: l.context.used, window: l.context.window, percent: Math.round((l.context.used / l.context.window) * 100),
-        pending: false, label: describeContext(l.context.used, l.context.window, false),
-        threshold: this.setting('contextLimit.percent', 35),
-        thresholdLabel: describeThreshold(this.setting('contextLimit.percent', 35), this.setting('contextLimit.action', 'recycle')),
-      } : null,
-      agents: l.running ? l.agents.map((r) => describeAgent(r, this.now(), titleOf)) : [],
-    };
-    const enabled = models.filter((m) => m.enabled).map((m) => m.id);
-    const web = toWebviewBoard(this.load(), 'acme-api', this.defaults(), [loop], enabled, this.autoPromote, models);
-    web.todoMissing = this.todoMissing;
-    web.helpUrl = 'https://github.com/SinnConsulting/LoopBoard#get-started';
-    web.maxAttachmentSizeMB = 10;
-    web.sidebarMarquee = false;
-    return web;
+  agent(id, description, model, seconds) {
+    return { id, agentType: 'general-purpose', description, model, startedAt: this.now() - seconds * 1000 };
   }
   now() { return this.clock || Date.parse('2026-09-25T10:00:00'); }
 
@@ -191,7 +183,7 @@ class Host {
   async refresh() {
     const tasks = this.load().tasks;
     const items = computeNudges(this.lastTasks, tasks);
-    if (items.length) for (const id of ['orchestrator', ...LOOP_ORDER]) this.nudges[id] = formatNudge(items);
+    if (items.length) this.nudge = formatNudge(items);
     this.lastTasks = tasks;
     const web = this.webBoard();
     await this.post('board', { type: 'board', board: web });
@@ -217,7 +209,9 @@ class Host {
       values[key] = { defaultValue: prop ? prop[1].default : undefined, globalValue: short in this.settings ? this.settings[short] : undefined };
     }
     const grid = this.grid();
-    await this.post('settings', { type: 'settings', form: buildSettingsForm(sections, values), grid, migrations: this.stalePlan().findings, extensionId: 'SinnConsulting.loopboard-todo' });
+    await this.post('settings', { type: 'settings', form: buildSettingsForm(sections, values), grid, migrations: this.stalePlan().findings, extensionId: 'SinnConsulting.loopboard-todo',
+      scopeText: SETTINGS_SCOPE_TEXT, footerText: SETTINGS_FOOTER_TEXT,
+      roleLoops: buildRoleLoopsSection(this.read('LOOP.json'), !this.todoMissing, 'acme-api', this.orchestratorCfg(), this.setting('contextLimit.percent', 35)) });
   }
   stalePlan() {
     const values = {};
@@ -267,12 +261,12 @@ class Host {
         return this.refresh();
       }
       case 'createDraft':
-        this.createDraft(msg.text, msg.groomer || this.defaults().groomer, msg.model || this.defaults().worker, msg.title);
+        this.createDraft(msg);
         await this.toast('info', 'Draft saved. The loop will groom it into a story.');
         await this.post('board', { type: 'draftResult', status: 'applied' });
         return this.refresh();
       case 'reveal':
-        return this.post('board', { type: 'reveal', taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined });
+        return this.post('board', { type: 'reveal', taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined, waiting: !!msg.waiting });
       case 'settingsPatch': {
         const control = findControl(buildSettingsForm(this.settingsSections()), msg.key);
         const r = control && toConfigPatch(control, msg.value);
@@ -299,8 +293,36 @@ class Host {
         await this.postSettings();
         return this.refresh();
       }
-      default:
+      case 'spawnLoop': {
+        const l = this.loop(msg.loop);
+        if (!l.running) Object.assign(l, { running: true, context: { used: 18000 }, agents: [] });
+        return this.refresh();
+      }
+      case 'recycleLoop':
+        Object.assign(this.loop(msg.loop), { running: true, context: { used: 18000 }, agents: [] });
+        return this.refresh();
+      case 'stopLoop':
+        Object.assign(this.loop(msg.loop), { running: false, context: null, agents: [], waiting: false });
+        return this.refresh();
+      case 'revealTerminal':
+      case 'openLoopState':
+        this.loop(msg.loop);
+        this.revealed = { type: msg.type, loop: msg.loop };
         return undefined;
+      case 'armRestart': {
+        const minutes = parseMinutes(String(msg.minutes));
+        if (!isLoopAction(msg.action) || minutes === null) throw new Error(`the mini host cannot arm "${msg.action}" in ${msg.minutes} minutes`);
+        this.loop(msg.loop).restart = armSchedule(msg.loop, msg.action, minutes, !!msg.repeat, !!msg.force, this.now());
+        const verb = { start: 'Starting', stop: 'Stopping', restart: 'Restarting' }[msg.action];
+        await this.toast('success', `${verb} the ${msg.loop} loop ${msg.repeat ? 'every' : 'in'} ${minutes}m.`, 'check');
+        return this.refresh();
+      }
+      case 'clearRestart':
+        this.loop(msg.loop).restart = null;
+        return this.refresh();
+      default:
+        if (EDITOR_ONLY.has(msg.type)) return undefined;
+        throw new Error(`the mini host does not know the ${page} message "${msg.type}"`);
     }
   }
 
@@ -346,22 +368,24 @@ class Host {
       this.write('DONE.md', serializeDone([gates.acceptDoneEntry(entry, this.today), ...done]));
       doc.entries.splice(idx, 1);
       this.write('TODO.md', serializeTodo(doc));
-      await this.toast('success', 'Accepted — archived to DONE.md', 'check');
-    }
+      await this.toast('success', 'Accepted, archived to DONE.md', 'check');
+    } else throw new Error(`the mini host does not know the gate "${action}"`);
     return this.refresh();
   }
 
-  createDraft(text, groomer, model, title) {
+  createDraft(msg) {
     const doc = parseTodo(this.read('TODO.md') || '');
+    const parts = draftIndexParts(msg.title || '', msg.text);
     const draft = {
-      id: '', title: 'DRAFT: ' + (title && title.trim() ? title.trim().replace(/\s+/g, ' ') : text.trim().replace(/\s+/g, ' ')), phase: 'new', checked: false, isDraft: true,
-      model: normalizeModel(model || ''), groomer: normalizeGroomer(groomer || ''),
-      questions: [], notes: [], feedback: [], unknownLines: [], raw: '',
+      id: '', title: parts.indexTitle, phase: 'new', checked: false, isDraft: true,
+      ...draftRoutingFor(msg, this.defaults()),
+      questions: [], feedback: [], unknownLines: [], raw: '',
     };
     doc.entries.push(draft);
     this.write('TODO.md', serializeTodo(doc));
     const skeleton = emptyDetail();
     skeleton.added = this.today;
+    skeleton.description = parts.description;
     this.write(`tasks/${draft.id}.md`, serializeTaskFile(skeleton, draft.title, draft.id));
     return draft.id;
   }
@@ -382,4 +406,4 @@ class Host {
   }
 }
 
-module.exports = { Host, NAMES };
+module.exports = { Host };

@@ -1,0 +1,3 @@
+https://github.com/anthropics/claude-code/releases.atom
+https://github.com/microsoft/vscode/releases.atom
+https://hnrss.org/frontpage?points=300
