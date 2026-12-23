@@ -59,6 +59,15 @@ test('the topic reviewer changes nothing on the board without a finding and reco
   assert.match(skill, /write\s+nothing to GitHub/i);
 });
 
+test('the issue triage loses no issue after a long pause: it lists all, takes the lowest numbers and moves no further than it took', () => {
+  const skill = skillOf('triage');
+  assert.match(skill, /gh api --paginate "repos\/\{owner\}\/\{repo\}\/issues\?state=open&per_page=100"/);
+  assert.match(skill, /select\(\.pull_request == null and \.number > LAST\)/);
+  assert.match(skill, /' \| sort -n\n/, 'by number, as `last issue` compares numbers');
+  assert.doesNotMatch(skill, /--limit (?!1 )\d+/, 'no capped list of new issues');
+  assert.match(skill, /`last issue` is the highest of the numbers you took in step 2, drafted\s+or skipped, never a number you did not take/);
+});
+
 test('the lines the skills write are lines the board reads: a finding and a draft', () => {
   const before = '## Tasks\n\n- [ ] Logging\n  - id: t-3f9a\n  - phase: review\n';
   const finding = before + '  - feedback: security: cookie without Secure (src/session.ts). Set Secure.\n';

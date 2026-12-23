@@ -13,16 +13,26 @@ description: One pass of the issue triage. Turns new GitHub issues of this repos
 ## Steps
 
 1. Read the state file. If `last pass` is younger than 16 minutes, say `not due` and stop. Without a
-   state file, start from the newest issue: write its number as `last issue` and add no draft.
-2. Run `gh issue list --state open --limit 50 --json number,title,body,url`. New issues are the ones
-   above `last issue`, oldest first, at most five in one pass.
+   state file, run `gh issue list --state all --limit 1 --json number`, write that number as
+   `last issue` (0 without any issue) and add no draft.
+2. List every open issue above `last issue`, lowest number first, however many there are:
+
+   ```sh
+   gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" \
+     --jq '.[] | select(.pull_request == null and .number > LAST) | "\(.number)\t\(.html_url)\t\(.title)"' | sort -n
+   ```
+
+   Type `{owner}/{repo}` as it is and put the number in place of `LAST`. Take the first five of the
+   list and read each with `gh issue view <number> --json title,body,url`. The rest waits for the next
+   pass.
 3. Skip an issue when a task in `.loopboard/TODO.md` or `.loopboard/DONE.md` already has its link or
    asks for the same thing.
 4. For each one left, add an entry at the end of `.loopboard/TODO.md`, after a blank line:
    `- [ ] DRAFT: <what is asked for, in one line> (<issue link>)`. Read the file again right before
    the change, then make one exact edit. LoopBoard gives the entry its id, the Orchestrator turns it
    into a story, and the human promotes it.
-5. Write the state file last, with the number of the last issue you handled.
+5. Write the state file last. `last issue` is the highest of the numbers you took in step 2, drafted
+   or skipped, never a number you did not take. None taken: keep the old number.
 
    ```
    # Issue triage
