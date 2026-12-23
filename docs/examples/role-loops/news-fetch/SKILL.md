@@ -16,13 +16,15 @@ description: One pass of the news radar. Reads the feeds in news/feeds.txt and a
    `date -u +%Y-%m-%dT%H:%M:%SZ`. If `last pass` is younger than 25 minutes, say `not due` and stop
    without changing any file.
 2. Read `news/feeds.txt`: one feed address per line. Fetch each address with
-   `curl -fsSL --max-time 20`. Name a feed that fails in your answer and go on with the others.
+   `curl -fsSL --max-time 20` and read the output directly, without saving it to a file. Name a feed
+   that fails in your answer and go on with the others.
 3. An item is new when its link is neither in the state file nor in `news/digest.md`. Take the link
    exactly as the feed gives it. Take at most the 10 newest items of a feed.
-4. Append the new items to `news/digest.md`, one line each:
-   `- <date> [<title>](<link>): <one sentence>`. Nothing new: leave the digest as it is.
-5. Write the state file last: the time of this pass and the links you know, newest first, at most
-   500.
+4. Append the new items to `news/digest.md`, feed by feed, newest first, one line each:
+   `- <date> [<title>](<link>): <one sentence>`. The sentence comes from the feed's own text; without
+   one, end the line after the link. Create the file when it is missing. Nothing new: leave it as it is.
+5. Write the state file last, and create its folder when it is missing: the time of this pass and the
+   links you know, the new ones first, at most 500.
 
    ```
    # News radar

@@ -29,7 +29,7 @@ Storage under `.loopboard/`: `TODO.md` (slim task index, grammar v5), `DONE.md` 
    and writes keep copies in `.loopboard/backup/` (`loopBoard.backup.days`, default 7, never fewer
    than the 20 newest; 5 kept; pure `indexguard.ts`).
 5. Board performs ONLY four human actions: promote (New→Backlog on tick), accept (Review→DONE.md on
-   tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag a New or
+   tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag, or arrow keys on, a New or
    Backlog card's handle: `store.reorder` moves the entry within `TODO.md`, immediate, reversible,
    off under search, t-81a0). Index order = loops' pick order; workers never reorder. All else is a
    field patch the loop reacts to. Never auto-move tasks (or their position) optimistically.
