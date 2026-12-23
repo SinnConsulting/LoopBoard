@@ -2298,7 +2298,10 @@ and likewise cannot be verified headless.
       between 700 and 930 px the columns scroll sideways; each column scrolls on its own.
     - Drag the editor below 700 px: the phases stand below each other, an opened story covers the list,
       Close leads back to the same place. At 330 px nothing scrolls sideways and no button covers a
-      title.
+      title. Phases without a story share small headings above the first one, which starts near the top
+      even when only Review holds a story; a click on such a heading still folds and unfolds.
+    - Put the cursor into the search field, let a loop add a story, click it under **Waits on you**: it
+      opens, the typed text and the cursor stay, and no "not found" message follows.
     - Click, Enter and Space on a card open the story; Tab reaches card, tag, grip and Promote with a
       visible focus ring; Close puts the focus back on the card.
     - Drag a card by its grip within New and within Backlog, then onto another column. Drop an image
@@ -2312,11 +2315,20 @@ and likewise cannot be verified headless.
     - Sidebar: at most six stories under **Waits on you**, then "N more", which turns the switch on; the
       number equals the switch and the LoopBoard icon; the loop rows look as before; no phase list.
     - An empty workspace shows the five steps; they are gone after the first draft.
-94. **Role-loop examples in a live window (t-bad9): UNTESTED through `/loop`.** Copy
-    `docs/examples/role-loops/` as its README says and press ▶ on **News radar**. After two scheduled
-    passes and one ♻ the digest holds no link twice and the pass right after ♻ says `not due`. The topic
-    reviewer leaves `TODO.md` byte-identical for a clean delivery and writes task, commit and result to its
-    state file; a finding appears as one `feedback:` line and the Orchestrator reworks the task.
+94. **Role-loop examples in a live window (t-bad9): UNTESTED through `/loop`.** About 70 minutes, uses
+    your own Claude usage. In a new folder with `git init` and `LoopBoard: Initialize Workspace`:
+    - Copy `docs/examples/role-loops/news-fetch/` to `.claude/skills/news-fetch/`, its `feeds.txt` to
+      `news/feeds.txt`, and the `news` entry of the example `LOOP.json` to `.loopboard/LOOP.json`. Press ▶
+      on **News radar** and confirm Claude's question whether you trust the folder.
+    - The first pass fills `news/digest.md` and `.loopboard/loops/news.md`. After the first scheduled pass
+      (30 minutes) `last pass` has moved. Press ♻: the new session says `not due` and changes neither file.
+      Wait for the next scheduled pass (30 minutes): `last pass` moves again.
+    - `grep -oE '\]\(https?://[^)]+\)' news/digest.md | sort | uniq -d` prints nothing: no link twice.
+    - The topic reviewer leaves `TODO.md` byte-identical for a clean delivery and writes task, commit and
+      result to its state file; a finding appears as one `feedback:` line and the Orchestrator reworks the
+      task.
+    - The issue triage: with more than 100 open issues above `last issue`, each pass takes the five lowest
+      numbers and none is skipped.
 95. **README and pictures (t-bad9): needs a human eye.** Read `README.md` on GitHub's branch view before
     the merge. Its pictures load from `main`, so check them there after the merge, and on the Marketplace
     page after the release.
