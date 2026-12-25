@@ -195,12 +195,10 @@
   }
 
   function loopMark(l) {
-    const waiting = l.mark.kind === 'waiting';
     return h('button', {
-      class: 'loop-mark', type: 'button',
-      title: waiting ? 'Reveal the ' + l.name + ' terminal' : 'Open the cards with unanswered questions on the board',
-      onclick: () => vscode.postMessage(waiting ? { type: 'revealTerminal', loop: l.id } : { type: 'reveal', search: 'is:unanswered' }),
-    }, h('span', { class: 'codicon codicon-' + (waiting ? 'comment-unresolved' : 'comment-discussion') }), l.mark.label);
+      class: 'loop-mark', type: 'button', title: 'Reveal the ' + l.name + ' terminal',
+      onclick: () => vscode.postMessage({ type: 'revealTerminal', loop: l.id }),
+    }, h('span', { class: 'codicon codicon-comment-unresolved' }), l.mark.label);
   }
 
   function renderFlaggedLoop(l) {

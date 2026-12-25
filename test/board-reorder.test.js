@@ -133,8 +133,8 @@ function reorderList() {
 }
 function reorderContext() {
   const posted = [];
-  const ctx = context({ post: (m) => posted.push(m), document: {}, gateInFlight: false, reorderDrag: null },
-    ['isReorderDrag', 'reorderAnchor', 'showDropLine', 'wireReorderDrop']);
+  const ctx = context({ post: (m) => posted.push(m), document: {}, gateInFlight: false, reorderDrag: null, phaseList: () => ['a', 'b', 'c'].map((id) => ({ id })), groupOf: () => undefined },
+    ['isReorderDrag', 'reorderAnchor', 'showDropLine', 'postReorder', 'wireReorderDrop']);
   return { ctx, posted };
 }
 

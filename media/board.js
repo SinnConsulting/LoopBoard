@@ -133,6 +133,8 @@
   let refusedPatches = [];
   let pendingRender = false;
   let gateInFlight = false;
+  const DOUBLE_PRESS_MS = 600;
+  let lastGatePress = -DOUBLE_PRESS_MS;
   let reorderDrag = null;
   let panelDrag = null;
   const draggedSizes = {};
@@ -300,6 +302,33 @@
     saveState();
     render();
   }
+  const NEW_GROUPS = [
+    { key: 'ready', label: 'Ready to promote' },
+    { key: 'ask', label: 'Needs answers' },
+    { key: 'plan', label: 'Being planned' },
+    { key: 'hold', label: 'On hold' },
+  ];
+  function groupOf(t) {
+    if (t.phase !== 'new') return null;
+    if (t.waitsFor === 'promote') return 'ready';
+    if (t.waitsFor === 'questions') return 'ask';
+    return isHeld(t) ? 'hold' : 'plan';
+  }
+  function isGroupFolded(group) {
+    if (isFiltered()) return false;
+    const key = 'new:' + group;
+    return Object.prototype.hasOwnProperty.call(folds, key) ? !!folds[key] : group === 'hold';
+  }
+  function toggleGroup(group) {
+    folds['new:' + group] = !isGroupFolded(group);
+    saveState();
+    render();
+  }
+  function shownOrder(key) {
+    const list = phaseList(key);
+    return key === 'new' ? NEW_GROUPS.flatMap((g) => list.filter((t) => groupOf(t) === g.key)) : list;
+  }
+  function peersOf(t) { return phaseList(t.phase).filter((x) => groupOf(x) === groupOf(t)); }
   function isSectionCollapsed(id, name) {
     const over = sections[id];
     if (over && Object.prototype.hasOwnProperty.call(over, name)) return !!over[name];
@@ -518,9 +547,16 @@
     return el && el.getAttribute && document.hasFocus() ? el.getAttribute('data-focus') : null;
   }
   function restoreFocusKey(key) {
-    let el = document.querySelector('[data-focus="' + key + '"]');
-    if (el && el.disabled) el = document.querySelector('[data-focus="panel:close"]');
+    const find = (name) => document.querySelector('[data-focus="' + name + '"]');
+    let el = find(key);
+    if (el && el.disabled) el = find('panel:close');
+    if (!el && /^(card|gate|questions|grip):/.test(key)) el = cardFocusFallback(key.split(':').pop(), find);
     if (el) el.focus({ preventScroll: true });
+  }
+  function cardFocusFallback(taskId, find) {
+    const t = findBoardTask(taskId);
+    const own = t ? find('card:' + taskId) || find('group:' + groupOf(t)) || find('col:' + t.phase) : null;
+    return own || document.querySelector('.col-head') || find('tags');
   }
 
   function captureActiveField() {
@@ -721,11 +757,31 @@
   }
   function renderResults(key) {
     const list = filterList(phaseList(key));
-    const cards = h('div', { class: 'cards' }, list.map(renderSmallCard));
-    if (reorderable(key)) wireReorderDrop(cards, key);
-    const results = h('div', { class: 'results', 'data-filtered': String(isFiltered()), 'data-scroll': 'col:' + key }, cards, h('div', { class: 'col-note muted-11' }));
+    const results = h('div', { class: 'results', 'data-filtered': String(isFiltered()), 'data-scroll': 'col:' + key },
+      key === 'new' ? NEW_GROUPS.map((g) => renderGroup(g, list)) : renderCards(key, null, list), h('div', { class: 'col-note muted-11' }));
     updateNote(results, key, list);
     return results;
+  }
+  function renderCards(key, group, list) {
+    const cards = h('div', { class: 'cards' }, list.map(renderSmallCard));
+    if (reorderable(key)) wireReorderDrop(cards, key, group);
+    return cards;
+  }
+  function renderGroup(meta, all) {
+    const list = all.filter((t) => groupOf(t) === meta.key);
+    const folded = isGroupFolded(meta.key);
+    const el = h('div', { class: 'group', 'data-group': meta.key },
+      h('button', {
+        class: 'group-head', type: 'button', 'aria-expanded': folded ? 'false' : 'true', 'data-focus': 'group:' + meta.key,
+        disabled: isFiltered() ? true : null, onclick: () => toggleGroup(meta.key),
+      }, h('span', { class: 'codicon codicon-chevron-' + (folded ? 'right' : 'down') }), h('span', { class: 'group-name' }, meta.label), h('span', { class: 'phase-count' })),
+      folded ? null : renderCards('new', meta.key, list));
+    updateGroup(el, list);
+    return el;
+  }
+  function updateGroup(el, list) {
+    el.hidden = !list.length;
+    el.querySelector('.phase-count').textContent = String(list.length);
   }
   function updateNote(results, key, list) {
     const total = phaseList(key).length;
@@ -751,7 +807,14 @@
     if (!results) return;
     if (results.dataset.filtered !== String(isFiltered())) { results.replaceWith(renderResults(key)); return; }
     const list = filterList(phaseList(key));
-    syncCards(results.querySelector('.cards'), list);
+    if (key === 'new') {
+      results.querySelectorAll('.group').forEach((el) => {
+        const own = list.filter((t) => groupOf(t) === el.dataset.group);
+        updateGroup(el, own);
+        const cards = el.querySelector('.cards');
+        if (cards) syncCards(cards, own);
+      });
+    } else syncCards(results.querySelector('.cards'), list);
     updateNote(results, key, list);
   }
   function syncCards(cards, list) {
@@ -774,42 +837,62 @@
     const u = getUi(t.id);
     const open = openId === t.id && !composerOpen;
     const card = h('div', {
-      class: 'card' + (t.waitsFor ? ' waits' : '') + (open ? ' on' : '') + (u.conflict ? ' conflict' : '') + (u.acting ? ' acting' : ''),
+      class: 'card' + (!t.waitsFor && isHeld(t) ? ' on-hold' : '') + (t.waitsFor ? ' waits' : '') + (open ? ' on' : '') + (u.conflict ? ' conflict' : '') + (u.acting ? ' acting' : ''),
       'data-card': t.id,
     },
       t._flash ? h('div', { class: 'flash-overlay flash' }) : null,
-      h('div', { class: 'card-top' },
+      h('div', { class: 'card-top' }, dragHandle(t),
         h('button', {
           class: 'card-open', type: 'button', title: plainTitle(t), 'aria-current': open ? 'true' : null, 'data-focus': 'card:' + t.id,
           onclick: () => { focusNext = 'panel:close'; openStory(t.id); },
-        }, h('span', { class: 'card-name' }, plainTitle(t))),
-        dragHandle(t)),
+        }, h('span', { class: 'card-name' }, plainTitle(t)))),
       h('div', { class: 'card-meta' }, h('span', { class: 'card-id' }, t.id), dependencyChips(t), tagNodes(t, false)),
-      cardStatus(t),
-      t.waitsFor === 'promote' ? promoteButton(t, () => commitGate(t, 'promote', true)) : null);
+      h('div', { class: 'card-foot' }, cardStatus(t), cardAction(t)));
     if (t.phase !== 'done') wireAttachDropAndPaste(card, t.id, t.isDraft ? undefined : (file) => attachToFeedback(t.id, file));
     return card;
+  }
+  function cardAction(t) {
+    const button = t.waitsFor === 'promote' ? promoteButton(t, () => commitGate(t, 'promote', true))
+      : t.waitsFor === 'review' ? approveButton(t)
+      : t.phase === 'backlog' ? demoteButton(t, 'secondary') : null;
+    if (!button) return null;
+    button.setAttribute('data-focus', 'gate:' + t.phase + ':' + t.id);
+    button.addEventListener('pointerdown', (e) => { if (e.button === 0) button.focus({ preventScroll: true }); });
+    return button;
   }
   const WAIT_ICON = { questions: 'comment-discussion', review: 'eye', promote: 'check-all' };
   function cardStatus(t) {
     const waits = t.waitsFor;
     const armed = t.autoPromote && waits !== 'promote'
       ? h('span', { class: 'card-armed', title: 'Promotes automatically once every question is answered and folded in' }, icon(SVG.spinner, 'spin')) : null;
+    const words = [waits ? h('span', { class: 'codicon codicon-' + WAIT_ICON[waits] }) : null,
+      h('span', {}, waits ? waitsLabel(t) : nextLine(t))];
     return h('div', { class: 'card-status' + (waits ? ' waits' : '') },
-      waits ? h('span', { class: 'codicon codicon-' + WAIT_ICON[waits] }) : null,
-      h('span', {}, waits ? waitsLabel(t) : nextLine(t)), armed);
+      waits === 'questions'
+        ? h('button', { class: 'card-questions', type: 'button', title: 'Open the questions', 'data-focus': 'questions:' + t.id, onclick: () => openQuestions(t.id) }, words)
+        : words, armed);
+  }
+  function openQuestions(taskId) {
+    unfoldSection(taskId, 'questions');
+    focusNext = 'fold:' + taskId + ':questions';
+    openStory(taskId);
+    setTimeout(() => {
+      const panel = document.querySelector('.story .qa-panel');
+      if (panel) panel.scrollIntoView({ block: 'start' });
+    }, 30);
   }
   function waitsLabel(t) {
     if (t.waitsFor === 'review') return 'Read and approve';
-    if (t.waitsFor === 'promote') return 'Promote?';
+    if (t.waitsFor === 'promote') return 'Ready';
     const s = questionStatus(t);
     const open = Math.max(1, s.total - s.answered);
     return open + (open === 1 ? ' question' : ' questions');
   }
+  function isHeld(t) { return t.groomer === GROOMER_HOLD && (t.phase === 'new' || t.phase === 'feedback'); }
   function nextLine(t) {
     if (t.phase === 'done') return t.completed || '';
     if (t.phase === 'inprogress') return 'Working';
-    if (t.groomer === GROOMER_HOLD && (t.phase === 'new' || t.phase === 'feedback')) return 'On hold';
+    if (isHeld(t)) return 'On hold';
     if (t.isDraft) return 'Will be planned';
     if (t.feedback.length) return t.phase === 'new' ? 'Feedback gets folded in' : 'Goes back to work';
     if (t.phase === 'backlog') {
@@ -939,7 +1022,7 @@
   function neighbours(id) {
     const groups = overviewTag !== null
       ? PHASE_META.map((p) => (((board.tagOverviews || {})[overviewTag] || { phases: {} }).phases[p.key] || []).filter((r) => findBoardTask(r.id)))
-      : PHASE_META.map((p) => phaseList(p.key).filter((t) => t.id === id || (!isFolded(p.key) && filterList([t]).length)));
+      : PHASE_META.map((p) => shownOrder(p.key).filter((t) => t.id === id || (!isFolded(p.key) && !(groupOf(t) && isGroupFolded(groupOf(t))) && filterList([t]).length)));
     const ids = groups.flat().map((t) => t.id);
     const at = ids.indexOf(id);
     if (at < 0) return { prev: null, next: ids[0] || null };
@@ -1567,14 +1650,14 @@
     return (key === 'new' || key === 'backlog') && !isFiltered() && phaseList(key).length > 1;
   }
   function dragHandle(t) {
-    if (!reorderable(t.phase)) return null;
+    if (!reorderable(t.phase) || peersOf(t).length < 2) return null;
     return h('button', {
       class: 'drag-handle codicon codicon-gripper', type: 'button', draggable: 'true', 'data-focus': 'grip:' + t.id,
       title: 'Drag, or press the up and down arrow keys, to change the order. The loops take the top story first.',
       'aria-label': 'Move ' + plainTitle(t) + '. The up and down arrow keys work too.',
       ondragstart: (e) => {
         const card = e.currentTarget.closest('.card');
-        reorderDrag = { taskId: t.id, phase: t.phase };
+        reorderDrag = { taskId: t.id, phase: t.phase, group: groupOf(t) };
         e.dataTransfer.setData(REORDER_TYPE, t.id);
         e.dataTransfer.effectAllowed = 'move';
         if (card) { e.dataTransfer.setDragImage(card, 12, 12); card.classList.add('dragging'); }
@@ -1588,12 +1671,21 @@
       onkeydown: (e) => {
         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
         e.preventDefault();
-        const beforeId = keyAnchor(phaseList(t.phase).map((x) => x.id), t.id, e.key);
-        if (beforeId === undefined || gateInFlight) return;
-        gateInFlight = true;
-        post({ type: 'reorder', taskId: t.id, phase: t.phase, beforeId });
+        postReorder(t.id, t.phase, groupOf(t), keyAnchor(peersOf(t).map((x) => x.id), t.id, e.key));
       },
     });
+  }
+  // `null` is the end of the shown group; the index holds all groups of New in one list, so it becomes the entry after the last peer.
+  function postReorder(taskId, phase, group, anchor) {
+    if (anchor === undefined || gateInFlight) return;
+    let beforeId = anchor;
+    if (anchor === null) {
+      const others = phaseList(phase).filter((x) => x.id !== taskId);
+      const next = others[others.map(groupOf).lastIndexOf(group) + 1];
+      beforeId = next ? next.id : null;
+    }
+    gateInFlight = true;
+    post({ type: 'reorder', taskId, phase, beforeId });
   }
   function keyAnchor(ids, id, key) {
     const at = ids.indexOf(id);
@@ -1618,8 +1710,8 @@
       pushToast('info', 'Phases change with Promote, Approve or Demote, not by dragging.');
     });
   }
-  function wireReorderDrop(list, phase) {
-    const mine = (e) => !!reorderDrag && reorderDrag.phase === phase && isReorderDrag(e.dataTransfer);
+  function wireReorderDrop(list, phase, group) {
+    const mine = (e) => !!reorderDrag && reorderDrag.phase === phase && reorderDrag.group === group && isReorderDrag(e.dataTransfer);
     const anchorAt = (y) => {
       const cards = Array.from(list.children).filter((c) => c.dataset && c.dataset.card);
       const mids = cards.map((c) => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; });
@@ -1641,9 +1733,7 @@
       const beforeId = anchorAt(e.clientY);
       const drag = reorderDrag;
       reorderDrag = null;
-      if (beforeId === undefined || gateInFlight) return;
-      gateInFlight = true;
-      post({ type: 'reorder', taskId: drag.taskId, phase: drag.phase, beforeId });
+      postReorder(drag.taskId, drag.phase, drag.group, beforeId);
     });
   }
   function wireAttachDropAndPaste(card, taskId, onFile) {
@@ -1858,17 +1948,10 @@
     let action = null;
     if (variant === 'new') action = promoteButton(t, () => commitGate(t, 'promote', t.questions.length === 0));
     if (variant === 'backlog') {
-      action = h('button', {
-        class: 'btn-sm primary demote-btn', type: 'button',
-        'aria-label': 'Demote to New', title: 'Demote to New',
-        onclick: () => commitGate(t, 'demote', true),
-      }, icon(SVG.undo), 'Demote');
+      action = demoteButton(t, 'primary');
     }
     if (variant === 'review') {
-      action = makeGateButton({
-        class: 'btn-sm primary approve-btn', type: 'button',
-        'aria-label': 'Approve: accept and archive to DONE.md', title: 'Approve: accept and archive to DONE.md',
-      }, () => commitGate(t, 'accept', true), icon(SVG.check), 'Approve');
+      action = approveButton(t);
     }
     card.append(storyHead(t, action, deleteButton('Delete task', () => post({ type: 'gate', taskId: t.id, action: 'delete' }))), body);
     wireAttachDropAndPaste(card, t.id, (file) => attachToFeedback(t.id, file));
@@ -1915,7 +1998,19 @@
     return card;
   }
 
+  function isRepeatedPress() {
+    const now = Date.now();
+    const repeated = now - lastGatePress < DOUBLE_PRESS_MS;
+    lastGatePress = now;
+    return repeated;
+  }
+  function releaseRefresh() {
+    if (isEditing()) document.activeElement.blur();
+    if (hasBoardSelection()) document.getSelection().removeAllRanges();
+  }
   function commitGate(t, action, acting) {
+    if (isRepeatedPress()) return;
+    releaseRefresh();
     if (gateInFlight) return;
     gateInFlight = true;
     if (acting) {
@@ -1923,6 +2018,20 @@
       document.querySelectorAll('[data-task="' + t.id + '"], [data-card="' + t.id + '"]').forEach((el) => el.classList.add('acting'));
     }
     post({ type: 'gate', taskId: t.id, action });
+  }
+
+  function demoteButton(t, look) {
+    return h('button', {
+      class: 'btn-sm ' + look + ' demote-btn', type: 'button',
+      'aria-label': 'Demote to New', title: 'Demote to New',
+      onclick: () => commitGate(t, 'demote', true),
+    }, icon(SVG.undo), 'Demote');
+  }
+  function approveButton(t) {
+    return makeGateButton({
+      class: 'btn-sm primary approve-btn', type: 'button',
+      'aria-label': 'Approve: accept and archive to DONE.md', title: 'Approve: accept and archive to DONE.md',
+    }, () => commitGate(t, 'accept', true), icon(SVG.check), 'Approve');
   }
 
   function modelsSummary(r) {
@@ -2552,14 +2661,13 @@
     } else if (msg.type === 'draftResult') {
       if (!composerSaving) return;
       composerSaving = false;
-      if (msg.status === 'applied') { folds.new = false; if (onlyPhase !== 'new') onlyPhase = null; resetSearch(); waitingOnly = false; }
+      if (msg.status === 'applied') { folds.new = false; folds[composerGroomer === GROOMER_HOLD ? 'new:hold' : 'new:plan'] = false; if (onlyPhase !== 'new') onlyPhase = null; resetSearch(); waitingOnly = false; }
       if (msg.status === 'applied') closeComposer();
       else { composerNeedsFocus = true; render(); }
     } else if (msg.type === 'reveal') {
       if (typeof msg.tag === 'string') openTagOverview(msg.tag);
       else if (msg.composer) openComposer();
       else if (msg.columns) showPhase(msg.columns);
-      else if (typeof msg.search === 'string') showColumns(msg.search, null);
       else if (msg.taskId) revealTask(msg.taskId, msg.phase);
     } else if (msg.type === 'attachStaged' || msg.type === 'attachRemoved') {
       const onStaged = pendingAttach[msg.reqId];
@@ -2600,10 +2708,11 @@
   }
   function stripFlash(t) { const { _flash, ...rest } = t; return rest; }
 
-  function showColumns(query, phase) {
+  function showPhase(key) {
     if (!board) return;
-    onlyPhase = phase;
-    userQuery = query;
+    onlyPhase = PHASE_META.some((p) => p.key === key) ? key : null;
+    if (onlyPhase === null) folds = groupFolds();
+    resetSearch();
     waitingOnly = false;
     overviewTag = null;
     composerOpen = false;
@@ -2611,11 +2720,7 @@
     saveState();
     render();
   }
-  function showPhase(key) {
-    const known = PHASE_META.some((p) => p.key === key);
-    if (!known) folds = {};
-    showColumns('', known ? key : null);
-  }
+  function groupFolds() { return Object.fromEntries(Object.entries(folds).filter(([key]) => key.startsWith('new:'))); }
   function openStory(taskId) {
     openId = taskId;
     composerOpen = false;

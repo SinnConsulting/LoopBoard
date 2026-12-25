@@ -17,7 +17,7 @@ body {
 
 .sb-attn-title .codicon { font-size: 14px; }
 
-.sb-label { padding: 4px 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.sb-label { padding: 4px 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--vscode-foreground, #cccccc); }
 .sb-label .codicon { font-size: 11px; vertical-align: -1px; margin-right: 4px; }
 .sb-row { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 4px; }
 .sb-row:hover { background: var(--vscode-list-hoverBackground, #2a2d2e); }
@@ -27,7 +27,7 @@ body {
 .sb-board .codicon { margin-right: 0; }
 .sb-board:hover { background: var(--vscode-list-hoverBackground, #2a2d2e); color: var(--vscode-foreground, #cccccc); }
 .sb-board:focus-visible, .phase-row:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: -2px; }
-.sb-row.phase-row { height: 26px; font-family: inherit; }
+.sb-row.phase-row { height: 26px; padding-left: 16px; font-family: inherit; }
 .phase-row.empty { opacity: 0.6; }
 .phase-row .codicon { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); }
 .phase-name { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -35,6 +35,7 @@ body {
 .phase-waits.short { display: none; }
 @media (max-width: 270px) { .phase-waits { display: none; } .phase-waits.short { display: inline; } }
 .count { font-size: 11px; background: var(--vscode-badge-background, #4d4d4d); color: var(--vscode-badge-foreground, #ffffff); border-radius: 4px; padding: 1px 6px; min-width: 18px; text-align: center; }
+body:not(.vscode-high-contrast) .count { background: color-mix(in srgb, var(--vscode-foreground, #cccccc) 14%, transparent); color: var(--vscode-foreground, #cccccc); }
 .loop-hint {
   font-size: 11px; font-family: var(--vscode-editor-font-family, ui-monospace, monospace);
   color: var(--vscode-descriptionForeground, #9d9d9d);

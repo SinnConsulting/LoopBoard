@@ -4,7 +4,7 @@ import { TerminalManager } from './terminals';
 import { BoardPanel } from './panel';
 import { SettingsPanel } from './settingspanel';
 import { SidebarProvider } from './sidebar';
-import { computeBadge, describeQuestionsMark, toWebviewBoard, WebBoard } from './view';
+import { toWebviewBoard, WebBoard } from './view';
 import {
   Board, LoopId, LOOP_IDS, isLoopId as isBuiltinLoop, resolveModels, readModelsConfig, SetLookup, resolveOrchestrator,
   resolveTaskDefaults, draftRoutingFor,
@@ -217,7 +217,6 @@ export class Controller {
     const loops = this.terminals.status();
     const titleOf = (id: string) => board.tasks.find((t) => t.id === id)?.title;
     const now = Date.now();
-    const questions = describeQuestionsMark(computeBadge(board));
     for (const l of loops) {
       const s = this.restartSchedules.get(l.id);
       l.restart = s
@@ -237,11 +236,7 @@ export class Controller {
           : null;
       const waiting = l.running ? this.waitingClicks.get(l.id) : undefined;
       l.waitingClick = waiting ? { action: waiting, label: describeWaitingClick(waiting) } : null;
-      l.mark = !l.running || l.problem
-        ? null
-        : l.role
-          ? this.roleStatus.get(l.id) === 'waiting' ? { kind: 'waiting', label: WAITING_FOR_YOU } : null
-          : questions ? { kind: 'questions', label: questions } : null;
+      l.mark = l.role && l.running && !l.problem && this.roleStatus.get(l.id) === 'waiting' ? { label: WAITING_FOR_YOU } : null;
       l.agents = (l.running ? this.agentRows.get(l.id) ?? [] : []).map((r) => ({ ...describeAgent(r, now, titleOf), mismatch: this.agentMismatches.get(r.id) }));
       if (isBuiltinLoop(l.id)) l.modelsHint = this.observeModels(cfg).hint;
       const idle = cfg.idleStopEnabled && l.running ? this.idleStates.get(l.id) : undefined;
@@ -1237,7 +1232,7 @@ export class Controller {
         return;
       }
       case 'reveal':
-        this.pendingReveal = { taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined, columns: typeof msg.columns === 'string' ? msg.columns : undefined };
+        this.pendingReveal = { taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, tag: typeof msg.tag === 'string' ? msg.tag : undefined, columns: typeof msg.columns === 'string' ? msg.columns : undefined };
         {
           const timing = this.openBoard();
           this.store.debugLog('verbose', 'board-reveal', `${describeRevealRequest(this.pendingReveal)}: ${describeRevealTiming(timing)}`);

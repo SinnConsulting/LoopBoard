@@ -75,7 +75,7 @@ export interface LoopStatus {
   modelsHint?: string;
   idle?: { label: string; stopping: boolean } | null;
   waitingClick?: { action: 'restart' | 'stop'; label: string } | null;
-  mark?: { kind: 'waiting' | 'questions'; label: string } | null;
+  mark?: { label: string } | null;
 }
 
 export interface WebTag {
@@ -137,8 +137,6 @@ export interface BadgeInfo {
   questions: number;
   review: number;
   promote: number;
-  feedbackUnanswered: number;
-  newUnanswered: number;
 }
 
 export function waitsFor(t: Task): WaitsFor {
@@ -282,22 +280,14 @@ function overviewRows(board: Board, tag: string, defaultModel: Model): WebTagOve
   return { total: o.total, done: o.done, phases: rows };
 }
 
-export function describeQuestionsMark(badge: BadgeInfo): string {
-  const n = badge.feedbackUnanswered + badge.newUnanswered;
-  if (n < 1) return '';
-  return n === 1 ? '1 task waits on your answers' : `${n} tasks wait on your answers`;
-}
-
 export function computeBadge(board: Board): BadgeInfo {
-  const waits = board.tasks.map((t) => ({ phase: t.phase, why: waitsFor(t) })).filter((w) => w.why !== null);
-  const of = (why: WaitsFor, phase?: Phase) => waits.filter((w) => w.why === why && (!phase || w.phase === phase)).length;
+  const waits = board.tasks.map(waitsFor).filter((why) => why !== null);
+  const of = (why: WaitsFor) => waits.filter((w) => w === why).length;
   return {
     count: waits.length,
     questions: of('questions'),
     review: of('review'),
     promote: of('promote'),
-    feedbackUnanswered: of('questions', 'feedback'),
-    newUnanswered: of('questions', 'new'),
   };
 }
 

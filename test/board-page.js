@@ -167,6 +167,7 @@ function startBoard(state = {}, scripts = ['markdown.js', 'board.js']) {
   const timers = new Map();
   const frames = [];
   let timerId = 0;
+  let clock = 0;
   const windowListeners = {};
   let saved = state;
   const posted = [];
@@ -174,6 +175,7 @@ function startBoard(state = {}, scripts = ['markdown.js', 'board.js']) {
     document: doc,
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: (id) => timers.delete(id),
+    Date: class extends Date { static now() { return clock; } },
     setInterval: () => 0,
     requestAnimationFrame: (fn) => frames.push(fn),
     acquireVsCodeApi: () => ({ getState: () => saved, setState: (s) => { saved = JSON.parse(JSON.stringify(s)); }, postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))) }),
@@ -217,6 +219,7 @@ function startBoard(state = {}, scripts = ['markdown.js', 'board.js']) {
       input.dispatch('input');
     },
     type: (value) => { page.key(value); assert.equal(page.tick(120), 1); },
+    pause: (ms) => { clock += ms; },
     flushFrames: () => { for (const fn of frames.splice(0)) fn(); },
     shown: () => [page.all('.search-count')[0].textContent, page.all('.search-clear').length, page.all('.col').map((c) => c.textContent)],
   };

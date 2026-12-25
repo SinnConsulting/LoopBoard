@@ -8,7 +8,7 @@ const { openSidebar, openBoard, entry, payload } = require('./board-page.js');
 
 const root = path.resolve(__dirname, '..');
 const ask = { text: 'Q?', answer: '', suggestions: [] };
-const ORCHESTRATOR = { id: 'orchestrator', name: 'Orchestrator', running: true, hint: 'opus · low', agents: [{ id: 'a', label: 'x', head: 'Opus High', title: 't-w: Work', duration: '2m' }], mark: { kind: 'questions', label: '1 task waits on your answers' } };
+const ORCHESTRATOR = { id: 'orchestrator', name: 'Orchestrator', running: true, hint: 'opus · low', agents: [{ id: 'a', label: 'x', head: 'Opus High', title: 't-w: Work', duration: '2m' }] };
 const NEWS = { id: 'news', name: 'News radar', role: true, running: false, hint: 'haiku · low', command: '/loop 30m /news-fetch' };
 
 const TASKS = () => [
@@ -71,14 +71,18 @@ test('the Tags section shows while a tag is defined or in use, and opens the ove
   assert.equal(sidebar([]).all('.tags-row').length, 0);
 });
 
-test('a loop row keeps its content and never shows its command; the questions mark searches the whole board', () => {
-  const page = sidebar(TASKS());
+test('a loop row keeps its content and never shows its command; only a role loop that asks in its terminal is marked', () => {
+  const page = sidebar(TASKS(), { loops: [ORCHESTRATOR, { ...NEWS, running: true, mark: { label: 'waiting for you' } }] });
   const [orchestrator, news] = page.all('.loop-wrap');
   assert.deepEqual(news.querySelector('.loop').children.map((c) => c.tagName), ['SPAN', 'BUTTON', 'BUTTON', 'BUTTON']);
   assert.equal(news.querySelector('.loop-body').textContent, 'News radarhaiku · low');
   assert.ok(!page.all('.sb')[0].outerHTML.includes('/news-fetch'));
-  orchestrator.querySelector('.loop-mark').dispatch('click');
-  assert.deepEqual(page.posted, [{ type: 'reveal', search: 'is:unanswered' }]);
+  assert.equal(orchestrator.querySelector('.loop-mark'), null, 'open questions are counted beside the phases');
+  assert.equal(news.querySelector('.loop-mark').textContent, 'waiting for you');
+  news.querySelector('.loop-mark').dispatch('click');
+  assert.deepEqual(page.posted, [{ type: 'revealTerminal', loop: 'news' }]);
+  const ctl = fs.readFileSync(path.join(root, 'src', 'controller.ts'), 'utf8');
+  assert.match(ctl, /l\.mark = l\.role && l\.running && !l\.problem && this\.roleStatus\.get\(l\.id\) === 'waiting' \?/);
 });
 
 test('the host copies every reveal field the sidebar sends', () => {

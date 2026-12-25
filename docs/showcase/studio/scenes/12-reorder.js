@@ -27,7 +27,7 @@ module.exports = {
     await page.mouse.down();
     await rec.hold(120);
     const target = await rec.point(ui.card(ctx, TOP), { dy: 8 });
-    await rec.moveTo(from.x - 60, target.y, 800);
+    await rec.moveTo(from.x, target.y, 800);
     await rec.hold(1000);
     await page.mouse.up();
     await rec.hold(500);

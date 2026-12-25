@@ -15,7 +15,6 @@ export interface RevealRequest {
   taskId?: string;
   phase?: string;
   composer?: boolean;
-  search?: string;
   tag?: string;
   columns?: string;
 }
@@ -24,7 +23,6 @@ export function describeRevealRequest(r: RevealRequest): string {
   if (r.tag !== undefined) return r.tag ? `tag ${r.tag}` : 'tag overview';
   if (r.composer) return 'New Story';
   if (r.columns) return r.columns === 'all' ? 'whole board' : `phase ${r.columns}`;
-  if (r.search !== undefined) return `search ${r.search}`;
   return r.taskId ?? 'board';
 }
 

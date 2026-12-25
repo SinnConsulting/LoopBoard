@@ -50,10 +50,17 @@ recordings are simulated, because VS Code cannot read a terminal; the board and 
 
 - **Columns.** New, Backlog, In Progress, Feedback, Review and Done stand side by side, each with its
   count. Done starts folded; a click on a heading folds or unfolds that column.
-- **Small cards.** A card shows title, id, what it depends on, tags and one line that says what happens next. A click on a dependency opens that story. A yellow
-  edge means the story **waits on you**: a question to answer, a delivery to approve or a plan to
-  promote. The switch **Waits on you** keeps only those, and the sidebar and the LoopBoard icon show
-  the same number.
+- **New in four groups.** **Ready to promote**, **Needs answers**, **Being planned** and **On hold** (starts
+  folded) stand below each other, each with its count. A click on a group's heading folds it, and a story
+  changes its group by itself. A search shows matches of a folded group too.
+- **Small cards.** A card shows title, id, what it depends on, tags and one line that says what happens
+  next. A click on a dependency opens that story. A muted yellow stripe and a yellow icon mean the story
+  **waits on you**: a question to answer, a delivery to approve or a plan to promote. The switch
+  **Waits on you** keeps only those, and the sidebar and the LoopBoard icon show the same number. A dashed
+  card is on hold.
+- **Decide without opening.** A story that is ready has **Promote** on its card (a right-click arms the
+  automatic promote), every Backlog card has **Demote**, and a delivery without open feedback has
+  **Approve**, which accepts it at once. A click on **2 questions** opens the story right at its questions.
 - **The story opens on the right.** A click, or Enter on a card, opens it: models, questions and
   feedback first, then delivery, problem, description, goals, approach and attachments. Every box starts
   folded with a one-line preview; a click on its head opens it, and the choice is kept for that story.
@@ -317,7 +324,7 @@ page, adds it. Three examples to copy: a news radar, a topic reviewer and an iss
       <ul>
         <li>Drag a <b>New</b> or <b>Backlog</b> card by its grip, or press the up and down arrow keys on the grip. Loops groom New and claim Backlog <b>top down</b>, so the order is the queue.</li>
         <li>A line marks where the card will land. On drop, LoopBoard moves the entry in <code>TODO.md</code> and the card lands after the refresh.</li>
-        <li>No grip during a search, with <b>Waits on you</b> on, or in a column with one story.</li>
+        <li>No grip during a search, with <b>Waits on you</b> on, or in a column or group with one story. In <b>New</b> a card moves within its group; another group does not take it.</li>
         <li>A card dropped on another column stays where it is: phases change with Promote, Approve or Demote.</li>
       </ul>
     </td>
@@ -509,8 +516,6 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
   the same button acts at once; the other button replaces the waiting action. A scheduled restart or
   stop without Force waits the same way (`restart waiting for this unit`, or `for a background command`); tick
   Force to have it act at its time, after a consent prompt when you arm it.
-- **Orchestrator mark.** While the Orchestrator runs and board questions wait on you, its row
-  shows `<N> tasks wait on your answers`; a click shows those stories on the board.
 - **Identity is the id.** The terminal belongs to the id and the Claude session is
   `--name loopboard-<project>-<id>-<suffix>`; the name never enters the command line. Rename an
   entry while it runs and the row label changes at once; the terminal keeps the tab name it was

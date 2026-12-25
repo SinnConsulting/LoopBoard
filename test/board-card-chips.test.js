@@ -75,3 +75,22 @@ test('a color picked in the story is on every small card at once', () => {
   assert.deepEqual(page.take('setTagColor'), [{ type: 'setTagColor', tag: 'plain', color: 'green', base: '' }]);
   for (const id of ['t-new', 't-w']) assert.deepEqual(tags(page.card(id))[1], ['plain', 'tagc-green'], id);
 });
+
+test('small cards are lifted off the background and only what waits has a color; high contrast keeps the plain theme colors', () => {
+  const sidebar = fs.readFileSync(path.resolve(__dirname, '..', 'media', 'sidebar.css'), 'utf8');
+  const rule = (sheet, selector) => {
+    const at = sheet.indexOf('\nbody:not(.vscode-high-contrast) ' + selector + ' {');
+    assert.ok(at >= 0, selector);
+    return sheet.slice(at, sheet.indexOf('}', at));
+  };
+  assert.match(rule(css, '.card'), /background: color-mix\(in srgb, var\(--vscode-foreground, #cccccc\) 7%, var\(--vscode-editor-background/);
+  assert.match(rule(css, '.card.waits'), /border-left-color: color-mix\(in srgb, var\(--vscode-editorWarning-foreground/);
+  assert.match(rule(css, '.chip.dep:not(.unmet)'), /background: none; color: var\(--vscode-descriptionForeground/);
+  for (const count of [rule(css, '.phase-count'), rule(sidebar, '.count')]) assert.doesNotMatch(count, /badge/);
+  assert.match(css, /\n\.card-status\.waits \.codicon \{ color: color-mix\(in srgb, var\(--vscode-editorWarning-foreground/);
+  assert.match(css, /\n\.card-name \{[^}]*font-weight: 600;/, 'the title leads the card');
+  assert.match(sidebar, /\n\.sb-label \{[^}]*font-weight: 700;[^}]*color: var\(--vscode-foreground/, 'the section headings lead the sidebar');
+  assert.match(sidebar, /\n\.sb-row\.phase-row \{[^}]*padding-left: 16px;/, 'the rows stand in from their heading');
+  assert.doesNotMatch(css, /\.card-status\.waits \{/, 'the words stay grey');
+  assert.match(css, /\n\.card \{[^}]*background: var\(--vscode-editor-background, #1e1e1e\);/);
+});

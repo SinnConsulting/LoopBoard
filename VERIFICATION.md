@@ -127,7 +127,7 @@ questions, an HTML-comment template) and `index-unknown.md`:
 - `revealTiming`: a new panel and an existing hidden panel defer the reveal to the webview's
   `ready`; only an existing visible panel posts it now. `describeRevealTiming` gives the verbose
   `board-reveal` line (`posted now` / `deferred to ready` + reason), after what was opened
-  (`describeRevealRequest`: story id, `phase <key>`, `whole board`, `tag overview`, `New Story`, search). The controller's routing and
+  (`describeRevealRequest`: story id, `phase <key>`, `whole board`, `tag overview`, `New Story`). The controller's routing and
   `BoardPanel.show` reading `panel.visible` before `reveal()` are pinned over the source text; the
   live first click is item 62 (untested).
 
@@ -143,6 +143,10 @@ questions, an HTML-comment template) and `index-unknown.md`:
   the tag overview, the first steps, a file dropped on a small card, and an old saved state.
 - `test/board-cards-start.test.js`: `loopBoard.cardsStartCollapsed` is gone and the settings cleanup
   removes a stored value.
+- `test/board-groups.test.js`: the groups of New (order, folds over one phase alone, a reload, a search and
+  the switch, a story that changes its group on a refresh or a held one, previous and next, a drop inside a
+  group, at its end and on another group), one story per double-click on Approve, Promote and Demote, a gate
+  pressed while any field has the cursor, and the focus after a refresh, a gate and Close.
 - Widths, heights, the native drag and the look need a browser: item 93.
 
 ### Story panel and board section: `test/board-panel.test.js`, `test/sidebar-waits.test.js` (t-bad9)
@@ -482,8 +486,7 @@ New v2 checklist (from REFACTORING.md Phase 8):
     `matches/all`, and the counter in the top bar reads `N of M matches` over all phases (a phase shown
     alone searches only itself, item 93). Fold and unfold a column, open
     and close a story, reload the window: the query stays. `×` empties it. `is:unanswered`,
-    `is:draft`, `is:proposal`, `task:<id>` and `tag:<name>` work and combine with text. A click on the
-    Orchestrator row's `<N> tasks wait on your answers` puts `is:unanswered` into the field. A
+    `is:draft`, `is:proposal`, `task:<id>` and `tag:<name>` work and combine with text. A
     dependency chip, a sidebar story and a toast's "Review" open their story without touching the
     query. **Typing repaints only the results (t-1cdb feedback, t-f934):** type a multi-word query at
     normal speed: every character appears in the box, and after each pause of 120 ms only the counter,
@@ -1735,12 +1738,12 @@ and likewise cannot be verified headless.
     pinned by `test/reorder.test.js` and the drop anchor, the drag-type separation and the in-flight
     guard by `test/board-reorder.test.js`; the drag itself is webview-only. Keep `TODO.md` open
     beside the board and set `loopBoard.debug` to `info`.
-    - In New, then in Backlog, drag a card by its handle above another card, and another to below
-      the last card: an insertion line shows the slot, the card lands there after the refresh (not
+    - In one group of New, then in Backlog, drag a card by its handle above another card, and another to
+      below the last card of that group or column: an insertion line shows the slot, the card lands there after the refresh (not
       before), and `TODO.md` shows the entry moved with its own lines unchanged. Dropping a card on
       its own slot changes nothing.
     - In Progress, Feedback, Review and Done show no handle; nor does New or Backlog while the
-      search has text, while **Waits on you** is on, or while the column holds one card.
+      search has text, while **Waits on you** is on, or while the column, in New the group, holds one card.
     - Dropping an image file on a DRAFT card still attaches it, and on a groomed card it opens the
       feedback composer with the link (t-24da, item 73; there is no Description editor any more);
       dragging a card over another card never shows the dashed attach outline nor opens a composer.
@@ -1748,7 +1751,7 @@ and likewise cannot be verified headless.
       "Task is no longer in <phase>" toast shows and `TODO.md` is unchanged.
     - `.loopboard/debug.log` shows `reorder-request` and `reorder` (`applied`, `noop`, `conflict (…)`)
       lines at `info`.
-    - The grip sits right of the title's first line and never covers it. With the grip focused, the up
+    - The grip sits left of the title's first line and never covers it; the lines below start flush with the title. With the grip focused, the up
       and down arrow keys move the card one place after the refresh and the grip keeps the focus.
     - A card dropped on another column, a folded one too, stays; a toast names Promote, Approve and
       Demote.
@@ -2169,9 +2172,8 @@ and likewise cannot be verified headless.
       `loopBoard.coldCacheRestart.minutes`, a role loop idle that long whose context grew 20,000
       tokens since its first reading is restarted with its command (`cold-restart`); a fresh session
       is not (`cold-skip`); with the idle stop on and not longer, the idle stop acts instead.
-    - Orchestrator mark: while it runs and a Feedback or New task has an unanswered question, its row
-      shows `1 task waits on your answers` (or `<N> tasks ...`); a click opens the board filtered to
-      `is:unanswered`; nothing when it is stopped or no question waits.
+    - The Orchestrator row never shows open questions of the board; the **Board** section counts them. A role loop
+      that asks something in its terminal still shows `waiting for you`; a click reveals that terminal.
     - Rename the entry while it runs: the row label changes on save, the terminal keeps its old tab
       name and stays the row's (dot, reveal, restart, stop, bar); a restart opens it under the new
       name. Swap two entries' names: neither row takes the other's terminal.
@@ -2267,7 +2269,7 @@ and likewise cannot be verified headless.
       even when only Review holds a story; a click on such a heading still folds and unfolds.
     - Put the cursor into the search field, let a loop claim a story, click it under **In Progress**: it
       opens, the typed text and the cursor stay, and no "not found" message follows.
-    - Click, Enter and Space on a card open the story; Tab reaches card, tag, grip and Promote with a
+    - Click, Enter and Space on a card open the story; Tab reaches grip, card, tag and Promote with a
       visible focus ring; Close puts the focus back on the card.
     - Drag a card by its grip within New and within Backlog, then onto another column. Drop an image
       from the Finder on a small card and on the panel.
@@ -2278,7 +2280,7 @@ and likewise cannot be verified headless.
     - Hide the board behind another editor and reload the window with a story open, a column folded, a
       search typed and the switch on: all of it comes back.
     - Sidebar: no list of waiting stories; "You are all set" only while nothing waits. The yellow numbers
-      add up to the switch and the LoopBoard icon; the loop rows look as before.
+      add up to the switch and the LoopBoard icon. The Orchestrator row shows no open questions.
     - Sidebar **Board** section: six phases with counts, Done with the whole archive and never waiting, words such as `1 ready` in yellow, `1 /` before
       the count below 270 px. With the board tab closed, a phase row opens it showing only that
       column and "Search in <phase>"; the **Board** heading, or a click on the column's own heading,
@@ -2293,6 +2295,28 @@ and likewise cannot be verified headless.
       Description and Models share the look; Enter or Space on a head folds it and keeps the focus there.
     - Small cards show their "depends on" chips and colored tags as the opened story does; a click on a chip
       opens the dependency. A tag without a color in `tags.md` is grey, as in the old layout.
+    - Small cards are a shade lighter than the column in a dark theme and a shade darker in a light one; their
+      titles are semibold and still end after three lines in a narrow column; the sidebar headings are bold
+      and the rows below Board and Tags slightly indented; a
+      waiting card has a muted yellow stripe, a yellow icon and grey words. A satisfied dependency is a grey
+      outline, an open one keeps the badge color and yellow border; counts are grey here and in the sidebar. In
+      a high-contrast theme cards, dependencies and counts keep the plain theme colors.
+    - A story ready to promote says "Ready" and has a compact Promote button: top right on a card of 480 px or
+      wider, never over the title, else at the right end of the status line; left-click promotes, right-click arms the automatic promote.
+    - A small card in Review has an Approve button in the same places as Promote; it accepts the story without
+      opening it, and is gone while feedback on the story is open. Every Backlog card has a grey Demote there.
+    - Double-click Approve on the first of two stories in Review: only the first is accepted. Press Approve or
+      Promote with the cursor in the search or in a half-typed answer: the card leaves at once, the text is
+      still there. After a press the focus is on the story's card or on a heading, never lost.
+    - New stands in the groups Ready to promote, Needs answers, Being planned and On hold, alone and as a column of
+      the whole board. Empty groups are gone, On hold starts folded, a fold survives a reload and the way from
+      one phase back to the whole board. A search shows
+      matches of a folded group. Drag a card within its group: the line marks the place and the card lands there;
+      another group does not take it. After the last answer is saved the story leaves Needs answers.
+    - A card that reads "On hold" has a dashed outline, no fill and a regular grey title; hover fills it. A draft
+      that "Will be planned" looks like the others. Setting or lifting the hold in Models changes the card at once.
+    - A click on "N questions" of a small card opens the story with Open questions unfolded and in view below the
+      sticky head, on a story that is already open and scrolled down too; the rest of the card opens it as before.
     - Story panel: drag its edge at the right and at the bottom; it lies above the columns, which do not move, up
       to 48 px before the other side. At the bottom the last card of a long column scrolls into view.
       The button beside previous and next moves it at once and changes `loopBoard.storyPanel`; the

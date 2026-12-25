@@ -11,7 +11,7 @@ const { serializeTodo, serializeDone } = req('writer.js');
 const { parseTaskFile, serializeTaskFile, draftIndexParts } = req('taskfile.js');
 const { applyPatch, applyDetailPatch, patchTarget } = req('merge.js');
 const gates = req('gates.js');
-const { toWebviewBoard, describeQuestionsMark } = req('view.js');
+const { toWebviewBoard } = req('view.js');
 const { buildSettingsForm, formKeys, findControl, toConfigPatch } = req('settingsform.js');
 const { buildModelGrid, gridPatch } = req('settingsgrid.js');
 const { buildMigrationPlan, actionWrites } = req('settingsmigrate.js');
@@ -150,7 +150,7 @@ class Host {
           label: describeLoopContext(id, l.context.used, window, false), threshold: zone.threshold, thresholdLabel: zone.label,
         } : null,
         agents: l.running ? l.agents.map((r) => describeAgent(r, this.now(), titleOf)) : [],
-        mark: l.running && l.waiting ? { kind: 'waiting', label: WAITING_FOR_YOU } : null,
+        mark: l.running && l.waiting ? { label: WAITING_FOR_YOU } : null,
       };
     });
   }
@@ -160,9 +160,6 @@ class Host {
     const board = this.load();
     const enabled = models.filter((m) => m.enabled).map((m) => m.id);
     const web = toWebviewBoard(board, 'acme-api', this.defaults(), this.loopRows(board), enabled, this.autoPromote, models);
-    const orchestrator = web.loops[0];
-    const questions = describeQuestionsMark(web.badge);
-    if (orchestrator.running && questions) orchestrator.mark = { kind: 'questions', label: questions };
     web.todoMissing = this.todoMissing;
     web.helpUrl = 'https://github.com/SinnConsulting/LoopBoard#get-started';
     web.maxAttachmentSizeMB = 10;
@@ -273,7 +270,7 @@ class Host {
         this.panelSizes = { ...this.panelSizes, [msg.position]: msg.size };
         return;
       case 'reveal':
-        return this.post('board', { type: 'reveal', taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, search: msg.search, tag: typeof msg.tag === 'string' ? msg.tag : undefined, columns: msg.columns });
+        return this.post('board', { type: 'reveal', taskId: msg.taskId, phase: msg.phase, composer: !!msg.composer, tag: typeof msg.tag === 'string' ? msg.tag : undefined, columns: msg.columns });
       case 'settingsPatch': {
         const control = findControl(buildSettingsForm(this.settingsSections()), msg.key);
         const r = control && toConfigPatch(control, msg.value);

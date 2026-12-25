@@ -47,7 +47,7 @@ test('waitsFor: each of the three rules and each reason not to wait', () => {
 test('the badge counts exactly the waiting stories, and the payload carries the same answer per story', () => {
   const board = { preamble: '', done: parseDone('## Tasks\n\n- [x] D\n  - id: t-done\n'), tasks: WAITS.map(([, over], i) => task({ id: `t-${i}`, ...over })) };
   const b = computeBadge(board);
-  assert.deepEqual(b, { count: 7, questions: 5, review: 1, promote: 1, feedbackUnanswered: 2, newUnanswered: 3 });
+  assert.deepEqual(b, { count: 7, questions: 5, review: 1, promote: 1 });
   const web = toWebviewBoard(board, 'ws', D, []);
   assert.deepEqual(web.badge, b);
   const sent = Object.values(web.phases).flat();
@@ -383,13 +383,4 @@ test('the In Progress effort is clamped into the worker model range, as the orch
   const resolved = resolveModels({ sonnet: { maxEffort: 'high' }, haiku: { minEffort: 'high' } });
   const web = toWebviewBoard(board, 'ws', { ...D, worker: 'sonnet', workerEffort: 'low' }, [], [], new Set(), resolved);
   assert.deepEqual(web.concurrency.inProgress.map((t) => [t.model, t.effort]), [['sonnet', 'high'], ['haiku', 'high']]);
-});
-
-test('Orchestrator attention mark: the badge counts, singular and plural, nothing at zero', () => {
-  const { describeQuestionsMark } = require('../out-test/view.js');
-  const badge = (feedbackUnanswered, newUnanswered) => ({ count: 0, questions: 0, review: 0, promote: 0, feedbackUnanswered, newUnanswered });
-  assert.equal(describeQuestionsMark(badge(0, 0)), '');
-  assert.equal(describeQuestionsMark(badge(1, 0)), '1 task waits on your answers');
-  assert.equal(describeQuestionsMark(badge(0, 1)), '1 task waits on your answers');
-  assert.equal(describeQuestionsMark(badge(2, 1)), '3 tasks wait on your answers');
 });

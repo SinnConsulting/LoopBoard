@@ -59,12 +59,10 @@ test('search, its count, the switch and next story stay in the shown phase and c
   assert.equal(page.all('.search-count')[0].textContent, '4 of 4 matches');
 });
 
-test('the questions search, a tag overview and a saved draft leave a phase that would hide them', () => {
-  for (const msg of [{ type: 'reveal', search: 'is:unanswered' }, { type: 'reveal', tag: 'api' }]) {
-    const page = openBoard(TASKS(), DONE(), { onlyPhase: 'review' });
-    page.send(msg);
-    assert.equal(page.saved.onlyPhase, null);
-  }
+test('a tag overview and a saved draft leave a phase that would hide them', () => {
+  const overview = openBoard(TASKS(), DONE(), { onlyPhase: 'review' });
+  overview.send({ type: 'reveal', tag: 'api' });
+  assert.equal(overview.saved.onlyPhase, null);
   for (const [from, to] of [['review', null], ['new', 'new']]) {
     const page = openBoard(TASKS(), DONE(), { onlyPhase: from, composerOpen: true, composerText: 'Idea' });
     page.button('Save Draft').dispatch('click');

@@ -24,8 +24,8 @@ test('the board-reveal debug line names the decision and its reason', () => {
 });
 
 test('the board-reveal debug line says what was opened', () => {
-  const opened = [{ taskId: 't-a', phase: 'new', composer: false }, { composer: true }, { composer: false, columns: 'all' }, { columns: 'review' }, { tag: '' }, { tag: 'api' }, { search: 'is:unanswered' }, {}];
-  assert.deepEqual(opened.map(describeRevealRequest), ['t-a', 'New Story', 'whole board', 'phase review', 'tag overview', 'tag api', 'search is:unanswered', 'board']);
+  const opened = [{ taskId: 't-a', phase: 'new', composer: false }, { composer: true }, { composer: false, columns: 'all' }, { columns: 'review' }, { tag: '' }, { tag: 'api' }, {}];
+  assert.deepEqual(opened.map(describeRevealRequest), ['t-a', 'New Story', 'whole board', 'phase review', 'tag overview', 'tag api', 'board']);
 });
 
 test('controller routes the reveal through the helper and logs board-reveal at verbose', () => {

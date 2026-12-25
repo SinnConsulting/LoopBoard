@@ -6,7 +6,7 @@ const { startBoard, entry, payload: payloadOf, assertSame } = require('./board-p
 
 const TASKS = [
   entry('t-0001', 'model alpha', 'new'),
-  entry('t-0002', 'model beta', 'new', { isDraft: true }),
+  entry('t-0002', 'model beta', 'new'),
   entry('t-0003', 'model alpha beta', 'new'),
   entry('t-0004', 'other', 'new'),
 ];
@@ -87,7 +87,7 @@ test('counter, clear button and every column equal a full repaint, with Done ope
 test('one search covers all phases: the counter and each column heading count their matches', () => {
   const page = openPage({ folds: { done: false } });
   page.type('no such');
-  assert.deepEqual(page.shown(), ['0 of 6 matches', 1, ['New0/4No match', 'Backlog0Empty', 'In Progress0Empty', 'Feedback0Empty', 'Review0Empty', 'Done0/2No match']]);
+  assert.deepEqual(page.shown(), ['0 of 6 matches', 1, ['New0/4Ready to promote0Needs answers0Being planned0On hold0No match', 'Backlog0Empty', 'In Progress0Empty', 'Feedback0Empty', 'Review0Empty', 'Done0/2No match']]);
   page.type('model');
   assert.equal(page.shown()[0], '4 of 6 matches');
   assert.deepEqual(page.ids(), ['t-0001', 't-0002', 't-0003', 't-0101']);

@@ -27,6 +27,7 @@ const TASKS = () => [
   entry('t-g', 'Gimel', 'feedback', { questions: [question('Q?', 'yes')] }),
   entry('t-h', 'Eta', 'review', { delivered: 'Built it', goals: 'G', problem: 'P', description: 'D', approach: 'A' }),
 ];
+const READY = () => [entry('t-a', 'Alpha', 'new'), entry('t-b', 'Beta', 'new'), entry('t-c', 'Gamma', 'new'), ...TASKS().slice(3)];
 const DONE = () => [entry('t-z', '[x] Zeta', 'done', { completed: '2026-12-01', delivered: 'Shipped', goals: 'G', problem: 'P', description: 'D', approach: 'A', tags: ['api'] })];
 
 test('six columns in phase order, each with its count and explainer, Done folded; a heading folds and unfolds', () => {
@@ -45,15 +46,53 @@ test('six columns in phase order, each with its count and explainer, Done folded
   assert.ok(again.card('t-z'));
 });
 
-test('a small card shows title, id, dependencies, tags and one status line; the edge follows waitsFor; only Promote? carries a button', () => {
+test('a click on the questions of a small card opens the story with that box unfolded; a click on the card leaves it folded', () => {
+  const page = openBoard(TASKS(), DONE());
+  const unfolded = () => sectionsOf(page).find(([title]) => title === 'Open questions')[1];
+  page.open('t-b');
+  assert.equal(unfolded(), false);
+  page.card('t-b').querySelector('.card-questions').dispatch('click');
+  assert.equal(page.story.dataset.task, 't-b');
+  assert.equal(unfolded(), true, 'also when the story is open already');
+  assertSame(page.doc.activeElement, page.story.querySelector('.qa-panel').querySelector('.collapse-toggle'));
+  page.card('t-b').querySelector('.card-questions').dispatch('click');
+  assert.equal(unfolded(), true, 'a second click does not fold it');
+  assert.deepEqual(page.all('.card-questions').length, 1, 'only a story with open questions has the button');
+  assert.match(css, /\.card \.card-questions,[^{]*\{ position: relative; z-index: 1; \}/, 'it lies above the button that covers the card');
+});
+
+test('Approve on a small card in Review accepts the story once; a story with open feedback has no such button', () => {
+  const page = openBoard(TASKS(), DONE());
+  const approve = page.card('t-h').querySelector('.approve-btn');
+  approve.dispatch('click');
+  approve.dispatch('click');
+  assert.deepEqual(page.take('gate'), [{ type: 'gate', taskId: 't-h', action: 'accept' }]);
+  assert.ok(page.card('t-h').classes.includes('acting'), 'the card stays until the file says so');
+  const fixing = openBoard([entry('t-h', 'Eta', 'review', { feedback: ['fix'] })]);
+  assert.equal(fixing.card('t-h').querySelector('.approve-btn'), null);
+});
+
+test('Demote on a small Backlog card sends the story back to New without opening it', () => {
+  const page = openBoard(TASKS(), DONE());
+  page.card('t-e').querySelector('.demote-btn').dispatch('click');
+  assert.deepEqual(page.take('gate'), [{ type: 'gate', taskId: 't-e', action: 'demote' }]);
+  assert.ok(page.card('t-e').classes.includes('acting'));
+  assert.equal(page.story, null);
+});
+
+test('a small card shows title, id, dependencies, tags and one status line; the edge follows waitsFor; Promote, Demote and Approve stand where they apply', () => {
   const page = openBoard(TASKS(), DONE(), { folds: { done: false } });
   assert.equal(page.card('t-c').querySelector('.card-name').textContent, 'Gamma idea');
   assert.equal(page.card('t-e').querySelector('.card-id').textContent, 't-e');
   assert.equal(page.card('t-e').querySelector('.tagchip').dataset.tag, 'api');
-  const lines = { 't-a': 'Promote?', 't-b': '2 questions', 't-c': 'Will be planned', 't-d': 'Waits for another story', 't-e': 'In line', 't-f': 'Working', 't-g': 'Answers get folded in', 't-h': 'Read and approve', 't-z': '2026-12-01' };
+  const lines = { 't-a': 'Ready', 't-b': '2 questions', 't-c': 'Will be planned', 't-d': 'Waits for another story', 't-e': 'In line', 't-f': 'Working', 't-g': 'Answers get folded in', 't-h': 'Read and approve', 't-z': '2026-12-01' };
   for (const [id, text] of Object.entries(lines)) assert.equal(status(page, id), text, id);
   assert.deepEqual(page.all('.card').filter((c) => c.classes.includes('waits')).map((c) => c.dataset.card), ['t-a', 't-b', 't-h']);
-  assert.deepEqual(page.all('.card').filter((c) => c.querySelector('.approve-btn')).map((c) => c.dataset.card), ['t-a']);
+  assert.deepEqual(page.all('.card').filter((c) => c.querySelector('.btn-sm')).map((c) => [c.dataset.card, c.querySelector('.btn-sm').textContent.replace(/<svg.*<\/svg>/, '')]), [['t-a', 'Promote'], ['t-d', 'Demote'], ['t-e', 'Demote'], ['t-h', 'Approve']]);
+  assert.ok(page.card('t-a').querySelector('.card-foot').querySelector('.approve-btn'), 'the button shares the line of the status');
+  assert.match(css, /\.cards \{ container-type: inline-size;/);
+  assert.match(css, /@container \(min-width: 480px\) \{\n  \.card-foot > \.btn-sm \{ position: absolute; top: 8px; right: 10px; \}\n  \.card:has\(\.card-foot > \.btn-sm\) \.card-top \{ padding-right: 96px; \}/, 'top right in a wide column, clear of the title');
+  assert.doesNotMatch(css, /\.card-foot > \.btn-sm \{[^}]*width: 100%/, 'and never spans the card');
 });
 
 test('the status line of a story that does not wait: hold, feedback and Feedback without questions', () => {
@@ -61,10 +100,12 @@ test('the status line of a story that does not wait: hold, feedback and Feedback
     entry('t-1', 'One', 'new', { groomer: 'none' }), entry('t-2', 'DRAFT: Two', 'new', { isDraft: true, groomer: 'none' }),
     entry('t-3', 'Three', 'review', { feedback: ['fix'] }), entry('t-4', 'Four', 'new', { feedback: ['fold'] }),
     entry('t-5', 'Five', 'feedback'), entry('t-6', 'Six', 'backlog', { dependsOn: ['t-z'] }),
-  ], DONE());
+  ], DONE(), { folds: { 'new:hold': false } });
   const lines = { 't-1': 'On hold', 't-2': 'On hold', 't-3': 'Goes back to work', 't-4': 'Feedback gets folded in', 't-5': 'Returns to Backlog', 't-6': 'In line' };
   for (const [id, text] of Object.entries(lines)) assert.equal(status(page, id), text, id);
   assert.equal(page.all('.card.waits').length, 0);
+  assert.deepEqual(page.all('.card').filter((c) => c.classes.includes('on-hold')).map((c) => c.dataset.card), ['t-1', 't-2'], 'only a card that reads "On hold" is dashed, a draft waiting to be planned is not');
+  assert.match(css, /\n\.card\.on-hold \{ background: none; border: 1px dashed /);
 });
 
 test('a card opens the story in the panel through a real button; Close puts the focus back on the card', () => {
@@ -116,7 +157,7 @@ test('a story groomed without some sections keeps the outline and says which are
 });
 
 test('the Models head names all three picks, also on hold and without a review', () => {
-  const page = openBoard([entry('t-1', 'One', 'new', { groomer: 'none', model: 'fable', effort: 'high', reviewer: 'none' })]);
+  const page = openBoard([entry('t-1', 'One', 'new', { groomer: 'none', model: 'fable', effort: 'high', reviewer: 'none' })], [], { folds: { 'new:hold': false } });
   page.open('t-1');
   assert.equal(page.story.querySelector('.model-picks-btn .desc-preview').textContent, 'Groom on hold · Work fable high · Review none');
 });
@@ -209,9 +250,11 @@ test('Promote, Demote and Approve post one gate from card and panel; open questi
   page.open('t-d');
   page.button('Demote to New').dispatch('click');
   assert.equal(page.take('gate').length, 1, 'one gate at a time');
+  page.pause(1000);
   page.send({ type: 'board', board: payload(TASKS(), DONE()) });
   page.button('Demote to New').dispatch('click');
   assert.deepEqual(page.take('gate').pop(), { type: 'gate', taskId: 't-d', action: 'demote' });
+  page.pause(1000);
   page.send({ type: 'board', board: payload(TASKS(), DONE()) });
   page.open('t-b');
   const promote = page.story.querySelector('.approve-btn');
@@ -226,12 +269,12 @@ test('Promote, Demote and Approve post one gate from card and panel; open questi
 });
 
 test('arrow keys on the grip send the same reorder message as a drop and nothing at the ends', () => {
-  const page = openBoard(TASKS(), DONE());
+  const page = openBoard(READY(), DONE());
   const press = (id, key) => {
     page.posted.length = 0;
     const e = page.card(id).querySelector('.drag-handle').dispatch('keydown', { key });
     const sent = page.take('reorder');
-    page.send({ type: 'board', board: payload(TASKS(), DONE()) });
+    page.send({ type: 'board', board: payload(READY(), DONE()) });
     return [e.prevented, sent.map((m) => [m.taskId, m.phase, m.beforeId])];
   };
   assert.deepEqual(press('t-b', 'ArrowUp'), [true, [['t-b', 'new', 't-a']]]);
@@ -243,18 +286,18 @@ test('arrow keys on the grip send the same reorder message as a drop and nothing
 });
 
 test('after a reorder by key the grip has the focus again, in the new order from the host', () => {
-  const page = openBoard(TASKS(), DONE());
+  const page = openBoard(READY(), DONE());
   page.card('t-b').querySelector('.drag-handle').focus();
   page.card('t-b').querySelector('.drag-handle').dispatch('keydown', { key: 'ArrowUp' });
   assert.deepEqual(page.ids().slice(0, 3), ['t-a', 't-b', 't-c'], 'nothing moves before the file was written');
-  const [a, b, ...rest] = TASKS();
+  const [a, b, ...rest] = READY();
   page.send({ type: 'board', board: payload([b, a, ...rest], DONE()) });
   assert.deepEqual(page.ids().slice(0, 3), ['t-b', 't-a', 't-c']);
   assertSame(page.doc.activeElement, page.card('t-b').querySelector('.drag-handle'));
 });
 
 test('no grip outside New and Backlog, in a column with one story, during a search or with the switch on', () => {
-  const page = openBoard([...TASKS(), entry('t-h2', 'Eta two', 'review')], DONE());
+  const page = openBoard([...READY(), entry('t-h2', 'Eta two', 'review')], DONE());
   const grips = () => page.all('.card').filter((c) => c.querySelector('.drag-handle')).map((c) => c.dataset.card);
   assert.deepEqual(grips(), ['t-a', 't-b', 't-c', 't-d', 't-e']);
   page.input.focus();
@@ -264,20 +307,66 @@ test('no grip outside New and Backlog, in a column with one story, during a sear
   page.all('.waits-toggle')[0].dispatch('click');
   assert.deepEqual(grips(), []);
   assert.deepEqual(openBoard([entry('t-a', 'Alone', 'new')]).all('.drag-handle').length, 0);
+  const two = openBoard([entry('t-a', 'One', 'new'), entry('t-b', 'Two', 'new')]);
+  assert.ok(two.card('t-a').querySelector('.card-top').children[0].classes.includes('drag-handle'), 'the grip starts the line');
+  assert.match(css, /\.card-top:has\(> \.drag-handle\) ~ \* \{ padding-left: 18px; \}/, 'the lines below stay flush with the title');
 });
 
 test('a card dropped on another column, also a folded one, writes nothing and says how phases change', () => {
   for (const target of ['review', 'done', 'backlog']) {
-    const page = openBoard(TASKS(), DONE());
+    const page = openBoard(READY(), DONE());
     page.card('t-a').querySelector('.drag-handle').dispatch('dragstart', drag());
     assert.equal(page.column(target).dispatch('dragover', drag()).prevented, true);
     page.column(target).dispatch('drop', drag());
     assert.deepEqual(page.posted, [], target);
     assert.match(page.all('.toast')[0].textContent, /Phases change with Promote, Approve or Demote/);
   }
-  const page = openBoard(TASKS(), DONE());
+  const page = openBoard(READY(), DONE());
   page.column('backlog').dispatch('drop', { dataTransfer: { types: ['Files'], files: [{}] } });
   assert.equal(page.all('.toast').length, 0, 'a file is not a card');
+});
+
+test('New stands in four groups by what each story needs; an empty group is gone, On hold starts folded, a choice is kept', () => {
+  const held = entry('t-i', 'Iota', 'new', { groomer: 'none' });
+  const page = openBoard([held, ...TASKS()], DONE());
+  const groups = (p) => p.all('.group').filter((g) => !g.hidden).map((g) => [g.querySelector('.group-name').textContent, g.querySelector('.phase-count').textContent, g.querySelectorAll('.card').map((c) => c.dataset.card)]);
+  assert.deepEqual(groups(page), [['Ready to promote', '1', ['t-a']], ['Needs answers', '1', ['t-b']], ['Being planned', '1', ['t-c']], ['On hold', '1', []]]);
+  assert.equal(page.column('backlog').querySelectorAll('.group').length, 0);
+  page.all('.group-head')[3].dispatch('click');
+  page.all('.group-head')[0].dispatch('click');
+  const open = [['Ready to promote', '1', []], ['Needs answers', '1', ['t-b']], ['Being planned', '1', ['t-c']], ['On hold', '1', ['t-i']]];
+  assert.deepEqual(groups(page), open);
+  assert.deepEqual(groups(openBoard([held, ...TASKS()], DONE(), page.saved)), open);
+  assert.deepEqual(groups(openBoard([entry('t-a', 'Alone', 'new')])).map(([name]) => name), ['Ready to promote']);
+});
+
+test('a search looks into folded groups too and hides the ones without a match', () => {
+  const page = openBoard([entry('t-i', 'Iota', 'new', { groomer: 'none' }), ...TASKS()], DONE());
+  page.input.focus();
+  page.type('iota');
+  assert.deepEqual(page.ids(), ['t-i']);
+  assert.deepEqual(page.all('.group').map((g) => !!g.hidden), [true, true, true, false]);
+  page.type('');
+  assert.equal(page.card('t-i'), null, 'folded again');
+});
+
+test('a move stays inside its group: the end of a group is the entry after its last story in the file', () => {
+  const ask = { questions: [question('Why?')] };
+  const list = [entry('r1', 'R1', 'new'), entry('q1', 'Q1', 'new', ask), entry('r2', 'R2', 'new'), entry('q2', 'Q2', 'new', ask), entry('r3', 'R3', 'new'), entry('p1', 'P1', 'new', { isDraft: true })];
+  const page = openBoard(list, []);
+  const press = (id, key) => {
+    page.card(id).querySelector('.drag-handle').dispatch('keydown', { key });
+    const sent = page.take('reorder').map((m) => m.beforeId);
+    page.posted.length = 0;
+    page.send({ type: 'board', board: payload(list, []) });
+    return sent;
+  };
+  assert.deepEqual(press('r1', 'ArrowDown'), ['r3']);
+  assert.deepEqual(press('r3', 'ArrowUp'), ['r2']);
+  assert.deepEqual(press('r2', 'ArrowDown'), ['p1']);
+  assert.deepEqual(press('q1', 'ArrowDown'), ['r3'], 'right after q2, not at the end of New');
+  assert.deepEqual(press('q1', 'ArrowUp'), []);
+  assert.equal(page.card('p1').querySelector('.drag-handle'), null, 'alone in its group');
 });
 
 test('Waits on you: the switch shows the number, keeps only waiting stories and survives a reload', () => {
@@ -486,10 +575,8 @@ test('text selected on the board holds the refresh, and the click opens the stor
   assert.equal(page.story.dataset.task, 't-new');
 });
 
-test('reveals from the sidebar: the questions mark searches, New Story opens the composer', () => {
+test('New Story from the sidebar opens the composer in place of an open story', () => {
   const page = openBoard(TASKS(), DONE(), { openId: 't-e', userQuery: 'x' });
-  page.send({ type: 'reveal', search: 'is:unanswered' });
-  assert.deepEqual([page.story, page.input.value, page.ids()], [null, 'is:unanswered', ['t-b']]);
   page.send({ type: 'reveal', composer: true });
   assert.equal(page.all('.composer').length, 1);
 });
