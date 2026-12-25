@@ -86,6 +86,93 @@ test('a gate pressed while a field has the cursor shows its result, and the type
   }
 });
 
+function pressWhileHeld(page, field, find) {
+  write(field(page), 'e');
+  refresh(page, changed('b2', { title: 'Renamed on disk' }));
+  page.down();
+  const button = find(page);
+  button.dispatch('pointerdown', { button: 0 });
+  field(page).blur();
+  leave(page);
+  assert.ok(button.isConnected, 'the pressed control is still there after 50 ms');
+  page.up();
+  find(page).dispatch('click');
+  page.tick(50);
+}
+const searchField = (page) => page.input;
+const answerField = (page) => page.story.querySelector('textarea[data-field="answer"]');
+
+test('a slow press on a gate counts while a refresh is held, on the small card and in the opened story', () => {
+  for (const [id, action] of [['v1', 'accept'], ['r1', 'promote'], ['b1', 'demote']]) {
+    for (const field of [searchField, answerField]) {
+      const page = openBoard(TASKS());
+      if (field === answerField) { page.open('q1'); page.openQuestions(); }
+      pressWhileHeld(page, field, () => gate(page, id));
+      assert.deepEqual(gates(page), [action + ' ' + id], 'small card');
+      assert.equal(page.card('b2').querySelector('.card-name').textContent, 'Renamed on disk', 'the held refresh lands after the press');
+    }
+    const page = openBoard(TASKS(), [], { openId: id });
+    pressWhileHeld(page, searchField, () => page.story.querySelector('.story-head .btn-sm'));
+    assert.deepEqual(gates(page), [action + ' ' + id], 'opened story');
+  }
+});
+
+test('a slow click on "N questions" or on a card opens the story while a refresh is held', () => {
+  for (const sel of ['.card-questions', '.card-open']) {
+    const page = openBoard(TASKS());
+    pressWhileHeld(page, searchField, () => page.card('q1').querySelector(sel));
+    assert.equal(page.story.dataset.task, 'q1', sel);
+  }
+});
+
+test('a press right after the last key is not lost to the search repaint, which follows the release', () => {
+  const page = openBoard(TASKS());
+  page.input.focus();
+  page.key('two');
+  const opener = page.card('q1').querySelector('.card-open');
+  page.down();
+  page.input.blur();
+  page.tick(120);
+  assert.ok(opener.isConnected);
+  page.up();
+  page.tick(120);
+  assert.deepEqual(page.ids(), ['r2', 'q2', 'h2', 'b2', 'v2']);
+});
+
+test('a press never holds a refresh for good: release, cancel, a window that loses the focus, or five seconds end it', () => {
+  const ends = { pointerup: (page) => page.up(), pointercancel: (page) => page.up('pointercancel'), blur: (page) => page.up('blur'), 'no release at all': (page) => assert.equal(page.tick(5000), 1) };
+  for (const [name, end] of Object.entries(ends)) {
+    const page = openBoard(TASKS());
+    page.down();
+    refresh(page, without('v1'));
+    leave(page);
+    assert.ok(page.card('v1'), name + ': held');
+    end(page);
+    page.tick(50);
+    assert.ok(!page.card('v1'), name + ': landed');
+    refresh(page, without('v1', 'v2'));
+    assert.ok(!page.card('v2'), name + ': the next one is not held');
+  }
+  const page = openBoard(TASKS());
+  page.down(2);
+  refresh(page, without('v1'));
+  assert.ok(!page.card('v1'), 'a right-click holds nothing');
+});
+
+test('a gate in the opened story leaves the field with the cursor, so its result shows', () => {
+  for (const [id, action] of [['v1', 'accept'], ['r1', 'promote'], ['b1', 'demote']]) {
+    const page = openBoard(TASKS(), [], { openId: id });
+    const feedback = () => page.story.querySelector('textarea[data-field="feedback"]');
+    page.story.querySelector('.feedback-add').dispatch('click');
+    write(feedback(), 'Half a thought');
+    press(page.story.querySelector('.story-head .btn-sm'));
+    assert.deepEqual(gates(page), [action + ' ' + id]);
+    refresh(page, changed(id, { title: 'Written' }));
+    assert.equal(page.card(id).querySelector('.card-name').textContent, 'Written');
+    assert.equal(feedback().value, 'Half a thought');
+  }
+});
+
 test('text selected on the board does not hold back the result of a gate either', () => {
   const page = openBoard(TASKS());
   let selected = true;
@@ -139,6 +226,10 @@ test('closing a story whose card is not drawn leaves the focus on the heading of
   assertSame(folded.doc.activeElement, folded.column('review').querySelector('.col-head'));
   const alone = close({ openId: 'v1', onlyPhase: 'backlog' });
   assertSame(alone.doc.activeElement, alone.column('backlog').querySelector('.col-head'));
+  for (const filter of [{ userQuery: 'ready' }, { waitingOnly: true }]) {
+    const page = close({ openId: 'h1', ...filter });
+    assertSame(page.doc.activeElement, page.column('new').querySelector('.col-head'), 'its group is hidden: ' + JSON.stringify(filter));
+  }
   const tagged = openBoard(changed('b1', { tags: ['api'] }), [], { openId: 'b1', overviewTag: 'api' });
   tagged.button('Close').dispatch('click');
   assertSame(tagged.doc.activeElement, tagged.all('.tags-toggle')[0]);

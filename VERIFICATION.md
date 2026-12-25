@@ -146,7 +146,8 @@ questions, an HTML-comment template) and `index-unknown.md`:
 - `test/board-groups.test.js`: the groups of New (order, folds over one phase alone, a reload, a search and
   the switch, a story that changes its group on a refresh or a held one, previous and next, a drop inside a
   group, at its end and on another group), one story per double-click on Approve, Promote and Demote, a gate
-  pressed while any field has the cursor, and the focus after a refresh, a gate and Close.
+  pressed while any field has the cursor, a slow press while a refresh is held, every way a press ends, and
+  the focus after a refresh, a gate and Close.
 - Widths, heights, the native drag and the look need a browser: item 93.
 
 ### Story panel and board section: `test/board-panel.test.js`, `test/sidebar-waits.test.js` (t-bad9)
@@ -2305,9 +2306,12 @@ and likewise cannot be verified headless.
       wider, never over the title, else at the right end of the status line; left-click promotes, right-click arms the automatic promote.
     - A small card in Review has an Approve button in the same places as Promote; it accepts the story without
       opening it, and is gone while feedback on the story is open. Every Backlog card has a grey Demote there.
-    - Double-click Approve on the first of two stories in Review: only the first is accepted. Press Approve or
-      Promote with the cursor in the search or in a half-typed answer: the card leaves at once, the text is
-      still there. After a press the focus is on the story's card or on a heading, never lost.
+    - Double-click Approve on the first of two stories in Review: only the first is accepted. Press Approve,
+      Promote or Demote with the cursor in the search or in a half-typed answer, also slowly and while a loop
+      writes: the card leaves at once, the text is still there. After a press on a small card the focus is on
+      the story's card or on a heading; in the opened story it is not carried over.
+    - The same with a slow click on a card and on "N questions": the story opens. Press on the board, drag out of
+      the window and release there: the board still follows the next change of a file.
     - New stands in the groups Ready to promote, Needs answers, Being planned and On hold, alone and as a column of
       the whole board. Empty groups are gone, On hold starts folded, a fold survives a reload and the way from
       one phase back to the whole board. A search shows

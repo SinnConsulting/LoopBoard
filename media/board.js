@@ -137,6 +137,8 @@
   let lastGatePress = -DOUBLE_PRESS_MS;
   let reorderDrag = null;
   let panelDrag = null;
+  let pressTimer = null;
+  const PRESS_HOLD_MAX_MS = 5000;
   const draggedSizes = {};
   let userQuery = typeof saved.userQuery === 'string' ? saved.userQuery : '';
   let focusNext = null;
@@ -377,7 +379,7 @@
     const root = document.getElementById('root');
     return !!sel && !sel.isCollapsed && !!root && root.contains(sel.anchorNode);
   }
-  function holdsRefresh() { return isEditing() || hasBoardSelection() || panelDrag !== null; }
+  function holdsRefresh() { return isEditing() || hasBoardSelection() || panelDrag !== null || pressTimer !== null; }
 
   function scheduleRender() {
     if (holdsRefresh()) { pendingRender = true; return; }
@@ -548,15 +550,16 @@
   }
   function restoreFocusKey(key) {
     const find = (name) => document.querySelector('[data-focus="' + name + '"]');
+    const usable = (name) => { const found = find(name); return found && !found.disabled ? found : null; };
     let el = find(key);
     if (el && el.disabled) el = find('panel:close');
-    if (!el && /^(card|gate|questions|grip):/.test(key)) el = cardFocusFallback(key.split(':').pop(), find);
+    if (!el && /^(card|gate|questions|grip):/.test(key)) el = cardFocusFallback(key.split(':').pop(), usable);
     if (el) el.focus({ preventScroll: true });
   }
-  function cardFocusFallback(taskId, find) {
+  function cardFocusFallback(taskId, usable) {
     const t = findBoardTask(taskId);
-    const own = t ? find('card:' + taskId) || find('group:' + groupOf(t)) || find('col:' + t.phase) : null;
-    return own || document.querySelector('.col-head') || find('tags');
+    const own = t ? usable('card:' + taskId) || usable('group:' + groupOf(t)) || usable('col:' + t.phase) : null;
+    return own || document.querySelector('.col-head') || usable('tags');
   }
 
   function captureActiveField() {
@@ -642,14 +645,10 @@
     input.addEventListener('input', (e) => {
       userQuery = e.target.value;
       cancelSearchRepaint();
-      searchRepaintTimer = setTimeout(() => {
-        searchRepaintTimer = null;
-        saveState();
-        repaintSearch(input);
-      }, SEARCH_REPAINT_DELAY_MS);
+      scheduleSearchRepaint(input);
     });
     input.addEventListener('blur', () => {
-      if (searchRepaintTimer === null) return;
+      if (searchRepaintTimer === null || pressTimer !== null) return;
       cancelSearchRepaint();
       saveState();
       repaintSearch(input);
@@ -657,6 +656,14 @@
     const bar = h('div', { class: 'search-bar' }, input, h('span', { class: 'search-count muted-11', role: 'status' }));
     updateSearchStatus(bar);
     return bar;
+  }
+  function scheduleSearchRepaint(input) {
+    searchRepaintTimer = setTimeout(() => {
+      if (pressTimer !== null) { scheduleSearchRepaint(input); return; }
+      searchRepaintTimer = null;
+      saveState();
+      repaintSearch(input);
+    }, SEARCH_REPAINT_DELAY_MS);
   }
   function updateSearchStatus(bar) {
     const searching = isSearching();
@@ -2796,6 +2803,20 @@
     if (pendingBoard) { const b = pendingBoard; pendingBoard = null; applyBoard(b); }
     else if (pendingRender) { pendingRender = false; render(); }
   }
+  function startPress(e) {
+    if (e.button !== 0) return;
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(endPress, PRESS_HOLD_MAX_MS);
+  }
+  function endPress() {
+    if (pressTimer === null) return;
+    clearTimeout(pressTimer);
+    pressTimer = null;
+    setTimeout(flushDeferred, 50);
+  }
+  document.getElementById('root').addEventListener('pointerdown', startPress, true);
+  for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, endPress, true);
+  window.addEventListener('blur', endPress);
   document.addEventListener('focusout', () => {
     setTimeout(flushDeferred, 50);
   });

@@ -37,7 +37,8 @@ test('no click-outside path saves: the registry is gone and no commit rides a bl
   const docListeners = src.split('\n').filter((l) => /\bdocument\.addEventListener\(/.test(l));
   assert.ok(docListeners.length > 0, 'the guard is looking at real listeners');
   const outside = docListeners.filter((l) => /'(pointerdown|mousedown|click|pointerup)'/.test(l)).map((l) => l.trim());
-  assert.deepEqual(outside, ["document.addEventListener('pointerdown', (e) => {"], 'one document-level outside-click listener');
+  assert.deepEqual(outside, ["document.addEventListener('pointerdown', (e) => {", "for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, endPress, true);"], 'one document-level outside-click listener, one that ends a press');
+  assert.doesNotMatch(block(src, 'function endPress()').text, /commit|sendPatch|stageRow|maybeFlush|flushAnswers/, 'the end of a press commits nothing');
   const pointerdown = block(src, "document.addEventListener('pointerdown'");
   assert.match(src.slice(pointerdown.end), /^, true\);/, 'it listens in the capture phase');
   assert.doesNotMatch(pointerdown.text, /commit|sendPatch|stageRow|maybeFlush|flushAnswers/, 'it commits nothing');

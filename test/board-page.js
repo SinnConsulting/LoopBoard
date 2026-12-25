@@ -219,6 +219,8 @@ function startBoard(state = {}, scripts = ['markdown.js', 'board.js']) {
       input.dispatch('input');
     },
     type: (value) => { page.key(value); assert.equal(page.tick(120), 1); },
+    down: (button = 0) => root.dispatch('pointerdown', { button }),
+    up: (type = 'pointerup') => (type === 'blur' ? windowListeners.blur() : doc.listeners[type].forEach((fn) => fn({}))),
     pause: (ms) => { clock += ms; },
     flushFrames: () => { for (const fn of frames.splice(0)) fn(); },
     shown: () => [page.all('.search-count')[0].textContent, page.all('.search-clear').length, page.all('.col').map((c) => c.textContent)],

@@ -81,7 +81,7 @@ test('a board refresh is held while text inside the board is selected, and flush
   assert.equal(run({ isCollapsed: false, anchorNode: {} }, inside), false, 'a selection outside #root holds nothing');
   assert.equal(run({ isCollapsed: false, anchorNode: inside }, inside), true, 'a selection inside the board holds');
   assert.equal(run(null, inside), false);
-  assert.ok(code.includes('function holdsRefresh() { return isEditing() || hasBoardSelection() || panelDrag !== null; }'));
+  assert.ok(code.includes('function holdsRefresh() { return isEditing() || hasBoardSelection() || panelDrag !== null || pressTimer !== null; }'));
   assert.match(fnBody('scheduleRender'), /if \(holdsRefresh\(\)\) \{ pendingRender = true; return; \}/);
   assert.ok(code.includes('if (holdsRefresh() && !forceNextBoard) {\n        pendingBoard = incoming;'), 'the board message is held');
   assert.match(fnBody('flushDeferred'), /if \(holdsRefresh\(\)\) return;/);
