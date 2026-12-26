@@ -43,6 +43,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The release type comes from the squash subject (the PR title) only, never from the body, so a
+      # title without `feat:` or `fix:` ships nothing: .claude/rules/branch.md, "Commit and PR titles".
       # Pinned to v5, not the current v6: v5 is the first node24 major and is otherwise a no-op,
       # while v6's breaking change is semantic-release 24 -> 25 — a major bump of the tool that
       # cuts our releases, and a separate decision from clearing the Node-20 annotation (t-9c3d).
