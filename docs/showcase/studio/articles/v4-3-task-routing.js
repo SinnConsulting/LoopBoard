@@ -1,9 +1,7 @@
-/* v4 article: a card picks its own groomer, worker and reviewer, each groom and work spawn with its
- * own effort; every pick is one index line in TODO.md, and an unset select falls to the role
- * default. Nothing is ever picked automatically. */
 'use strict';
 
 const { files } = require('../lib/workspace');
+const ui = require('../lib/ui');
 
 const ID = 't-4f2a';
 const SPLIT = 300;
@@ -22,16 +20,17 @@ function changedLines(before, after) {
 
 module.exports = {
   out: '../../v4/task-routing.gif',
-  workspace: () => ({ orchestrator: true, files: files([ID], { overrides: { [ID]: ['phase: new'] } }) }),
+  viewport: { width: 1320, height: 848 },
+  workspace: () => ({ files: files([ID], { overrides: { [ID]: ['phase: new'] } }) }),
   layout: {
     sidebar: false, panel: false, split: true, splitHeight: SPLIT, feature: 'Per-task model and effort',
     tabs: [{ label: 'LoopBoard', icon: 'loopboard', active: true }],
     rightTabs: [{ label: 'TODO.md', icon: 'md', active: true }],
   },
-  webviewState: { board: { phase: 'new', collapsedDefault: { new: false } } },
+  webviewState: { board: { openId: ID } },
   async run(rec, ctx) {
-    const { host, board } = ctx;
-    const card = board.locator(`[data-task="${ID}"]`);
+    const { host } = ctx;
+    const card = ui.story(ctx, ID);
     const first = () => host.read('TODO.md').split('\n').findIndex((l) => l.startsWith('## Tasks')) + 1;
     const md = (text, o) => rec.stage(([t, opts]) => window.stage.md(t, opts), [text, Object.assign({ first: first() }, o || {})]);
     let pending = null;
@@ -53,6 +52,7 @@ module.exports = {
 
     await md(host.read('TODO.md'));
     await rec.placeCursor(760, 260);
+    await rec.click(ui.models(ctx, ID));
     await rec.caption('1', 'Unset selects read <b>default (…)</b>: the role defaults from Settings');
     await rec.spotlight(card.locator('.card-selects'));
     await rec.hold(2000);

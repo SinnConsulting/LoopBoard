@@ -1,8 +1,7 @@
-/* Story tags (t-0b10): a New story gets a fresh tag and a color from the palette (tags.md), the
- * tab is filtered with `tag:api`, and the sidebar's Tags entry opens the cross-board overview. */
 'use strict';
 
 const { files } = require('../lib/workspace');
+const { closeUp } = require('../lib/frame');
 const ui = require('../lib/ui');
 
 const ID = 't-9c1d';
@@ -20,52 +19,41 @@ function tagged(ids) {
 }
 
 module.exports = {
+  ...closeUp(640),
   workspace: () => ({ files: tagged(['t-4f2a', ID, 't-7b3e', 't-2d8c', 't-5e61', 't-a13f']) }),
-  layout: { panel: false, feature: 'Story tags' },
-  webviewState: { board: { phase: 'new', collapsedDefault: { new: false }, sections: { new: { [ID]: { questions: false } } } } },
+  webviewState: { board: { openId: ID } },
   async run(rec, ctx) {
-    const { board, sidebar } = ctx;
-    const card = ui.card(ctx, ID);
-
-    await rec.placeCursor(760, 600);
-    await rec.caption('1', 'Tag a story: <b>＋ tag</b>, type a name, Enter');
-    await rec.hold(1000);
-    await rec.click(card.locator('.tag-add'), { ms: 700 });
-    await rec.hold(300);
-    await rec.type('billing');
-    await rec.hold(300);
-    await ctx.page.keyboard.press('Enter');
-    await rec.hold(900);
-
-    await rec.caption('2', 'Click its dot to pick a <b>color</b>, kept in <code>tags.md</code>');
-    await rec.click(card.locator('.tagchip[data-tag="billing"] .tagchip-dot'), { ms: 600 });
+    const { board } = ctx;
+    const story = ui.story(ctx, ID);
+    await rec.placeCursor(300, 520);
+    await rec.caption('1', 'Tag a story, and give the tag a <b>color</b>');
     await rec.hold(700);
-    await rec.click(card.locator('.tag-swatch.tagc-green'), { ms: 500 });
-    await rec.hold(1000);
-    await rec.spotlight(card.locator('.tagchip[data-tag="billing"]'));
-    await rec.hold(1100);
-    await rec.spotlight(null);
-
-    await rec.caption('3', 'Filter any tab with <code>tag:api</code>');
-    await rec.click(board.locator('#search-input'), { ms: 700 });
-    // `tag:` matches whole names only, so a half-typed token would flash "no matches": paste it.
-    await rec.type('tag:api', { chunk: 7 });
-    await rec.hold(1600);
-    await rec.click(board.locator('.search-clear'), { ms: 500 });
-    await rec.hold(600);
-
-    await rec.caption('4', 'Sidebar <b>Tags</b> opens one tag across <b>every phase</b>');
-    await rec.click(sidebar.locator('button[title="Open the tag overview"]'), { ms: 800 });
+    await rec.click(story.locator('.tag-add'), { ms: 600 });
+    await rec.hold(200);
+    await rec.type('billing');
+    await ctx.page.keyboard.press('Enter');
+    await rec.hold(500);
+    await rec.click(story.locator('.tagchip[data-tag="billing"] .tagchip-dot'), { ms: 500 });
+    await rec.hold(500);
+    await rec.click(story.locator('.tag-swatch.tagc-green'), { ms: 400 });
     await rec.hold(900);
-    await rec.spotlight(board.locator('.tag-progress'));
-    await rec.hold(1800);
-    await rec.spotlight(null);
+    await rec.click(ui.close(ctx), { ms: 420 });
+    await rec.hold(400);
 
-    await rec.caption('5', 'Switch tags in the picker; each shows its <b>done/total</b>');
-    await rec.click(board.locator('.tag-pick:has-text("ci")'), { ms: 700 });
-    await rec.hold(2200);
+    await rec.caption('2', '<code>tag:api</code> searches every phase');
+    await rec.click(ui.search(ctx), { ms: 500 });
+    await rec.type('tag:api', { chunk: 7 });
+    await rec.hold(1500);
+    await rec.click(ui.clearSearch(ctx), { ms: 420 });
+
+    await rec.caption('3', '<b>Tags</b> shows how far each topic is');
+    await rec.click(ui.tagsButton(ctx), { ms: 500 });
+    await rec.hold(400);
+    await rec.light(board.locator('.tag-progress'), 1700);
+    await rec.click(board.locator('.tag-pick:has-text("ci")'), { ms: 500 });
+    await rec.hold(1700);
     await rec.hideCaption();
-    await rec.moveTo(760, 600, 400);
+    await rec.moveTo(300, 520, 400);
     await rec.loopBack();
   },
 };

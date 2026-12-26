@@ -1,15 +1,12 @@
 'use strict';
-// Board -> webview payload: badge, dependency-met lookup against done: IndexEntry[], hasDetailFile.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { parseDone } = require('../out-test/parser.js');
-const { computeBadge, toWebviewBoard, computeConcurrency } = require('../out-test/view.js');
+const { computeBadge, waitsFor, toWebviewBoard, computeConcurrency } = require('../out-test/view.js');
 const { TASK_DEFAULTS } = require('../out-test/model.js');
-// The five per-task defaults the board is built with (t-0e99), with Opus as the default worker.
 const D = { ...TASK_DEFAULTS, worker: 'opus' };
 
-// Minimal composed task (index + detail fields flattened, as store.compose produces).
 function task(over) {
   return Object.assign(
     {
@@ -22,52 +19,41 @@ function task(over) {
   );
 }
 
-test('computeBadge = new (excl DRAFTs) + drafts + unanswered feedback + review', () => {
-  const board = {
-    preamble: '', done: [],
-    tasks: [
-      task({ id: 't-1', phase: 'new' }),
-      task({ id: 't-2', phase: 'new', isDraft: true }),
-      task({ id: 't-3', phase: 'feedback', questions: [{ text: 'q', answer: '' }] }),
-      task({ id: 't-4', phase: 'review' }),
-    ],
-  };
-  const b = computeBadge(board);
-  assert.equal(b.newCount, 1);
-  assert.equal(b.draftCount, 1);
-  assert.equal(b.feedbackUnanswered, 1);
-  assert.equal(b.reviewCount, 1);
-  assert.equal(b.count, 4);
+const OPEN = { text: 'q', answer: '  ' };
+const GIVEN = { text: 'q', answer: 'yes' };
+const WAITS = [
+  ['an unanswered question in New', { phase: 'new', questions: [GIVEN, OPEN] }, 'questions'],
+  ['an unanswered question in Feedback', { phase: 'feedback', questions: [OPEN] }, 'questions'],
+  ['an unanswered question on a draft', { phase: 'new', isDraft: true, questions: [OPEN] }, 'questions'],
+  ['an unanswered question on a story on hold', { phase: 'new', groomer: 'none', questions: [OPEN] }, 'questions'],
+  ['an unanswered question beside pending feedback', { phase: 'feedback', questions: [OPEN], feedback: ['x'] }, 'questions'],
+  ['a delivery in Review', { phase: 'review' }, 'review'],
+  ['a groomed New story with nothing open', { phase: 'new' }, 'promote'],
+  ['a Review story with pending feedback goes back to work', { phase: 'review', feedback: ['x'] }, null],
+  ['a New story with answers that are not folded in', { phase: 'new', questions: [GIVEN] }, null],
+  ['a New story with pending feedback', { phase: 'new', feedback: ['x'] }, null],
+  ['a New story on hold', { phase: 'new', groomer: 'none' }, null],
+  ['a draft without a question', { phase: 'new', isDraft: true }, null],
+  ['a Feedback story with every answer given', { phase: 'feedback', questions: [GIVEN] }, null],
+  ['a Backlog story', { phase: 'backlog' }, null],
+  ['a Backlog story with a leftover blank question', { phase: 'backlog', questions: [OPEN] }, null],
+  ['a story In Progress', { phase: 'inprogress' }, null],
+];
+
+test('waitsFor: each of the three rules and each reason not to wait', () => {
+  for (const [name, over, want] of WAITS) assert.equal(waitsFor(task(over)), want, name);
 });
 
-test('computeBadge: drafts and groomed New tasks split without double-counting', () => {
-  const board = {
-    preamble: '', done: [],
-    tasks: [
-      task({ id: 't-1', phase: 'new' }),
-      task({ id: 't-2', phase: 'new' }),
-      ...Array.from({ length: 9 }, (_, i) => task({ id: `t-d${i}`, phase: 'new', isDraft: true })),
-    ],
-  };
+test('the badge counts exactly the waiting stories, and the payload carries the same answer per story', () => {
+  const board = { preamble: '', done: parseDone('## Tasks\n\n- [x] D\n  - id: t-done\n'), tasks: WAITS.map(([, over], i) => task({ id: `t-${i}`, ...over })) };
   const b = computeBadge(board);
-  assert.equal(b.newCount, 2);
-  assert.equal(b.draftCount, 9);
-  assert.equal(b.count, 11);
-});
-
-test('computeBadge: newUnanswered counts New tasks with an unanswered question, separate from feedbackUnanswered and not added into count', () => {
-  const board = {
-    preamble: '', done: [],
-    tasks: [
-      task({ id: 't-1', phase: 'new', questions: [{ text: 'q', answer: '' }] }),
-      task({ id: 't-2', phase: 'new', questions: [{ text: 'q', answer: 'yes' }] }),
-      task({ id: 't-3', phase: 'feedback', questions: [{ text: 'q', answer: '' }] }),
-    ],
-  };
-  const b = computeBadge(board);
-  assert.equal(b.newUnanswered, 1);
-  assert.equal(b.feedbackUnanswered, 1);
-  assert.equal(b.count, 2 + 1 + 0); // newCount(2) + feedbackUnanswered(1) + reviewCount(0)
+  assert.deepEqual(b, { count: 7, questions: 5, review: 1, promote: 1 });
+  const web = toWebviewBoard(board, 'ws', D, []);
+  assert.deepEqual(web.badge, b);
+  const sent = Object.values(web.phases).flat();
+  assert.equal(sent.filter((t) => t.waitsFor !== null).length, b.count);
+  for (const [i, [name, , want]] of WAITS.entries()) assert.equal(sent.find((t) => t.id === `t-${i}`).waitsFor, want, name);
+  assert.equal(web.phases.done[0].waitsFor, null);
 });
 
 test('dependency marked met when its id is in DONE (IndexEntry[])', () => {
@@ -91,8 +77,6 @@ test('hasDetailFile flows to the webview payload', () => {
   assert.equal(web.phases.new[0].hasDetailFile, false);
 });
 
-// t-65a2: the board needs the hold state to render its "on hold — not groomed" badge, so the
-// sentinel must reach the payload as-is rather than being coerced to null (= default groomer).
 test('groomer: none reaches the webview payload uncoerced', () => {
   const board = {
     preamble: '', done: [],
@@ -139,7 +123,6 @@ test('computeConcurrency: one In Progress + a Backlog task → Active Queue name
     ],
   };
   const c = computeConcurrency(board, 'opus');
-  // Each row carries the task's worker model AND effort (t-0e99), defaults filled in.
   assert.deepEqual(c.inProgress, [{ id: 't-run', title: 'Running', model: 'sonnet', effort: 'medium', head: 'Sonnet Medium' }]);
   assert.deepEqual(c.skipped, [{ id: 't-prep', title: 'Prepared' }]);
   assert.equal(c.breached, false);
@@ -228,7 +211,6 @@ test('WebTask carries problem/goals for an active task, defaulting to empty stri
   const [withSections, without] = web.phases.backlog;
   assert.equal(withSections.problem, 'It is broken.');
   assert.equal(withSections.goals, '- Fix it.');
-  // A task file with neither section yields '': the board skips an empty fold without a null check.
   assert.equal(without.problem, '');
   assert.equal(without.goals, '');
 });
@@ -260,8 +242,6 @@ test('WebTask carries approach for active tasks and Done entries, empty string w
   assert.equal(web.phases.done[1].approach, '');
 });
 
-// t-39e2: the Promote button's spinner reads the host's arm set, never a webview guess — so the
-// payload must flag exactly the armed ids, drafts included, and nothing else (Done cards never).
 test('autoPromote flags exactly the armed task ids, DRAFTs included', () => {
   const board = {
     preamble: '',
@@ -278,12 +258,10 @@ test('autoPromote flags exactly the armed task ids, DRAFTs included', () => {
   const flagged = Object.values(web.phases).flat().filter((t) => t.autoPromote).map((t) => t.id);
   assert.deepEqual(flagged, ['t-1', 't-3']);
   for (const t of Object.values(web.phases).flat()) assert.equal(typeof t.autoPromote, 'boolean', t.id);
-  // Omitted set (every existing caller) = nothing armed.
   const plain = toWebviewBoard(board, 'ws', D, []);
   assert.equal(Object.values(plain.phases).flat().some((t) => t.autoPromote), false);
 });
 
-// ---- tags (t-0b10) ----
 const { tagsInUse, tagCatalogue, tagOverview } = require('../out-test/view.js');
 
 function doneEntry(over) {
@@ -366,8 +344,6 @@ test('tagsInUse is empty when no task carries a tag, even with a non-empty regis
   assert.deepEqual(web.tags, [{ name: 'bug', color: 'red', open: 0, done: 0 }]);
 });
 
-// ---- t-0e99: the routing fields and the five defaults reach the payload ----
-
 test('the five defaults ride the payload, and each task carries effort, groomer-effort and reviewer', () => {
   const board = {
     preamble: '', done: [],
@@ -407,13 +383,4 @@ test('the In Progress effort is clamped into the worker model range, as the orch
   const resolved = resolveModels({ sonnet: { maxEffort: 'high' }, haiku: { minEffort: 'high' } });
   const web = toWebviewBoard(board, 'ws', { ...D, worker: 'sonnet', workerEffort: 'low' }, [], [], new Set(), resolved);
   assert.deepEqual(web.concurrency.inProgress.map((t) => [t.model, t.effort]), [['sonnet', 'high'], ['haiku', 'high']]);
-});
-
-test('Orchestrator attention mark: the badge counts, singular and plural, nothing at zero', () => {
-  const { describeQuestionsMark } = require('../out-test/view.js');
-  const badge = (feedbackUnanswered, newUnanswered) => ({ count: 0, newCount: 0, draftCount: 0, reviewCount: 0, feedbackUnanswered, newUnanswered });
-  assert.equal(describeQuestionsMark(badge(0, 0)), '');
-  assert.equal(describeQuestionsMark(badge(1, 0)), '1 task waits on your answers');
-  assert.equal(describeQuestionsMark(badge(0, 1)), '1 task waits on your answers');
-  assert.equal(describeQuestionsMark(badge(2, 1)), '3 tasks wait on your answers');
 });

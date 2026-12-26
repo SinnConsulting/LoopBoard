@@ -23,14 +23,15 @@ size.
      without the trailer is never announced; a GIF-only PR rides the next real release. -->
 <!-- loopboard:showcase:begin -->
 
-## The whole loop in 17 seconds
+## The whole loop in 15 seconds
 
 <p align="center">
-  <a href="gifs/01-the-loop.gif"><img src="gifs/01-the-loop.gif" width="860" alt="One story travels the whole loop: promoted, claimed and built by the Sonnet loop, delivered with a PR, approved into DONE.md" /></a>
+  <a href="gifs/01-the-loop.gif"><img src="gifs/01-the-loop.gif" width="860" alt="One story travels the whole loop: promoted, built by a subagent of the Orchestrator, delivered to Review with a pull request, approved into DONE.md" /></a>
 </p>
 
-You **promote** a groomed story. The Sonnet loop claims it, builds it on a `task/**` branch and
-delivers it to **Review**. You **approve** it into `DONE.md`. Two clicks; the loop does the rest.
+You **promote** a groomed story. The Orchestrator claims it, a subagent builds it on a `task/**`
+branch, and it arrives in **Review**. You **approve** it into `DONE.md`. The Claude sessions in all
+recordings are simulated, because VS Code cannot read a terminal; the board and the sidebar are real.
 
 ## Prompting by hand vs. LoopBoard
 
@@ -42,6 +43,37 @@ delivers it to **Review**. You **approve** it into `DONE.md`. Two clicks; the lo
 | **Quality check** | You review everything | Delivery reports on every Goal; a review agent can check them first |
 | **Keeping track** | Chat history | A board over plain markdown |
 | **Your job** | Typing prompts | Promote · Approve · Send back |
+
+## The board
+
+- **Columns.** New, Backlog, In Progress, Feedback, Review and Done stand side by side, each with its
+  count. Done starts folded; a click on a heading folds or unfolds that column.
+- **New in four groups.** **Ready to promote**, **Needs answers**, **Being planned** and **On hold** (starts
+  folded) stand below each other, each with its count. A click on a group's heading folds it, and a story
+  changes its group by itself. A search shows matches of a folded group too.
+- **Small cards.** A card shows title, id, what it depends on, tags and one line that says what happens
+  next. A click on a dependency opens that story. A muted yellow stripe and a yellow icon mean the story
+  **waits on you**: a question to answer, a delivery to approve or a plan to promote. The switch
+  **Waits on you** keeps only those, and the sidebar and the LoopBoard icon show the same number. A dashed
+  card is on hold.
+- **Decide without opening.** A story that is ready has **Promote** on its card (a right-click arms the
+  automatic promote), every Backlog card has **Demote**, and a delivery without open feedback has
+  **Approve**, which accepts it at once. A click on **2 questions** opens the story right at its questions.
+- **The story opens on the right.** A click, or Enter on a card, opens it: models, questions and
+  feedback first, then delivery, problem, description, goals, approach and attachments. Every box starts
+  folded with a one-line preview; a click on its head opens it, and the choice is kept for that story.
+  Close, previous and next are at the top, beside **Promote**, **Demote** or **Approve**. Escape closes the
+  story too, unless it holds unsaved text; a message then names that text.
+- **Right or bottom, any size.** A button at the top of the story, or `loopBoard.storyPanel`, moves the
+  panel to the bottom and back. It lies above the columns. Drag its edge to cover less or nearly all of
+  the board, or use the arrow keys on it; a double-click resets it. Each position keeps its own size.
+- **The way in.** The sidebar's **Board** section lists every phase, Done included, with its count and what
+  waits on you there, such as `5 ready · 2 to answer`. **Board** shows the whole board, where the
+  search covers every story; a phase shows only its own column, and the search stays in it.
+- **One search** covers all phases: text, `tag:<name>`, `task:<id>`, `is:unanswered`, `is:draft` and
+  `is:proposal`. Cmd or Ctrl+F puts the cursor into it.
+- **Narrow panel.** Below 700 px the phases stand below each other as one list and a story opened on the
+  right takes the whole width; at the bottom it covers only the lower part.
 
 ---
 
@@ -56,8 +88,8 @@ delivers it to **Review**. You **approve** it into `DONE.md`. Two clicks; the lo
     </td>
     <td width="33%" valign="top">
       <b>2 · Write a story</b><br>
-      <sub>A loop grooms it into problem, goals, questions.</sub><br>
-      <a href="gifs/02-new-story.gif"><img src="gifs/02-new-story.gif" width="100%" alt="A plain-text story becomes a DRAFT and the Opus loop grooms it into problem, description, goals and a question" /></a>
+      <sub>Claude grooms it into problem, goals, questions.</sub><br>
+      <a href="gifs/02-new-story.gif"><img src="gifs/02-new-story.gif" width="100%" alt="A plain-text story becomes a draft, Claude grooms it into problem, description, goals and a question, and one click answers it" /></a>
     </td>
     <td width="33%" valign="top">
       <b>3 · Promote &amp; demote</b><br>
@@ -69,7 +101,7 @@ delivers it to **Review**. You **approve** it into `DONE.md`. Two clicks; the lo
     <td width="33%" valign="top">
       <b>4 · Answer questions</b><br>
       <sub>A stuck loop asks instead of guessing.</sub><br>
-      <a href="gifs/04-feedback.gif"><img src="gifs/04-feedback.gif" width="100%" alt="A task parked in Feedback; accepting a suggested answer lets the groomer fold the answers in" /></a>
+      <a href="gifs/04-feedback.gif"><img src="gifs/04-feedback.gif" width="100%" alt="A task parked in Feedback opens on the right; accepting a suggested answer lets the groomer fold the answers in and the task returns to Backlog" /></a>
     </td>
     <td width="33%" valign="top">
       <b>5 · Review or approve</b><br>
@@ -77,33 +109,38 @@ delivers it to **Review**. You **approve** it into `DONE.md`. Two clicks; the lo
       <a href="gifs/05-review.gif"><img src="gifs/05-review.gif" width="100%" alt="Review feedback sends a task back; the loop reworks it; Approve archives it to DONE.md" /></a>
     </td>
     <td width="33%" valign="top">
-      <b>6 · Loop terminals</b><br>
-      <sub>One Orchestrator terminal, every task on its own model.</sub><br>
-      <a href="gifs/06-loops.gif"><img src="gifs/06-loops.gif" width="100%" alt="Starting loops, watching context usage and scheduling a restart" /></a>
+      <b>6 · The Orchestrator</b><br>
+      <sub>One terminal, every task on its own model.</sub><br>
+      <a href="gifs/06-loops.gif"><img src="gifs/06-loops.gif" width="100%" alt="One click starts the Orchestrator; it plans and builds with subagents, and its row shows how full its context is" /></a>
     </td>
   </tr>
   <tr>
     <td width="33%" valign="top">
       <b>7 · Markdown is the truth</b><br>
       <sub>Click → file changes. Edit → board follows.</sub><br>
-      <a href="gifs/07-markdown.gif"><img src="gifs/07-markdown.gif" width="100%" alt="Promoting rewrites TODO.md; editing TODO.md repaints the board" /></a>
+      <a href="gifs/07-markdown.gif"><img src="gifs/07-markdown.gif" width="100%" alt="Promoting on the board rewrites TODO.md; editing TODO.md repaints the board" /></a>
     </td>
     <td width="33%" valign="top">
       <b>8 · Settings</b><br>
       <sub>The Orchestrator and every model in one place.</sub><br>
-      <a href="gifs/08-settings.gif"><img src="gifs/08-settings.gif" width="100%" alt="The settings page: model-slot grid, custom --model, effort, switching a slot off" /></a>
+      <a href="gifs/08-settings.gif"><img src="gifs/08-settings.gif" width="100%" alt="The settings page: model and effort of the Orchestrator and each role, and the role loops of the project" /></a>
     </td>
-    <td width="33%" valign="middle" align="center">
-      <sub>Click any GIF for full size.<br>Details for each feature below.</sub>
+    <td width="33%" valign="top">
+      <b>9 · Your own agents</b><br>
+      <sub>Role loops run beside the Orchestrator.</sub><br>
+      <a href="gifs/14-role-loops.gif"><img src="gifs/14-role-loops.gif" width="100%" alt="A news radar and a security reviewer run beside the Orchestrator; the reviewer's finding lands on the story and the task goes back to work" /></a>
     </td>
   </tr>
 </table>
+
+Click any GIF for full size. Details for each feature below.
 
 <details>
 <summary><b>1 · Getting started</b></summary>
 
 Click **Initialize LoopBoard workspace** or run **`LoopBoard: Initialize Workspace`**. It refuses
-if `.loopboard/` already exists. What each file holds: [File structure](#file-structure).
+if `.loopboard/` already exists. An empty board shows the five steps from idea to approved code
+until it holds its first story. What each file holds: [File structure](#file-structure).
 
 </details>
 
@@ -111,7 +148,7 @@ if `.loopboard/` already exists. What each file holds: [File structure](#file-st
 <summary><b>2 · Write a story in plain words</b></summary>
 
 Click **New Story**, write it like you'd brief a colleague, and pick who **grooms** and who
-**builds** it. The groomer loop expands it in a subagent (visible under **Agents** in the sidebar):
+**builds** it. The Orchestrator expands it in a grooming subagent (visible under **Agents** in the sidebar):
 
 - **Problem** - why the task exists.
 - **Description** - the groomed story.
@@ -121,7 +158,7 @@ Click **New Story**, write it like you'd brief a colleague, and pick who **groom
 
 The groomed story is read-only on the board: change it with feedback or in the file. Paste, drop
 or **＋ Attach** screenshots; they're saved under `.loopboard/cache/`. A file dropped on a groomed
-story becomes feedback: it opens the card's feedback composer with the link, saved on **Save**.
+story becomes feedback: the story opens with the link in its feedback composer, saved on **Save**.
 
 </details>
 
@@ -150,7 +187,7 @@ instead of on its next pass - without interrupting work in flight.
 
 Delivered work lands in **Review** with its `## Delivered` summary and a link to its PR or branch.
 
-- **Not right?** Write review feedback. The loop reworks the task and delivers again.
+- **Not right?** Press **＋ Feedback** and write it. The loop reworks the task and delivers again.
 - **Right?** Click **Approve**. It moves to `DONE.md`; the task file stays in `tasks/`.
 
 Loops never commit to `main` and never merge. Merging is your call.
@@ -158,7 +195,7 @@ Loops never commit to `main` and never merge. Merging is your call.
 </details>
 
 <details>
-<summary><b>6 · Loop terminals</b></summary>
+<summary><b>6 · The Orchestrator</b></summary>
 
 **▶** opens ONE VS Code terminal, `Claude Orchestrator`, running one command:
 
@@ -168,7 +205,8 @@ claude --permission-mode auto --model 'opus' --effort low --name loopboard-<proj
 ```
 
 The Orchestrator never edits code: every groom, implementation and review is a subagent on the
-task's own model and effort (**Groom with**, **Work with** and **Review with** on each card), else
+task's own model and effort (**Groom with**, **Work with** and **Review with** behind the story's
+**Models** head), else
 the role default; it never picks one for you. The prompt names the defaults and points at the **Automation** section of
 `.loopboard/LOOP.md`, which the loop re-reads every pass: edit your rules there and it follows.
 
@@ -178,9 +216,6 @@ the role default; it never picks one for you. The prompt names the defaults and 
 - **♻ / ■**: restart with a fresh context, or stop. **Right-click** ▶ ♻ ■ to schedule it.
 - **Coming from per-model loops?** Old `Claude Opus`/`Sonnet`/`Fable` terminals that survive the
   update get one prompt to stop them, and once `LOOP.md` is synced a leftover one stands down.
-
-These recordings still show the per-model loops LoopBoard ran before the Orchestrator; the Claude
-sessions in them are simulated (VS Code can't read a terminal).
 
 </details>
 
@@ -216,6 +251,17 @@ model on or off, can point its alias at a specific **model id**, and sets its **
 
 </details>
 
+<details>
+<summary><b>9 · Your own agents</b></summary>
+
+Any Claude Code skill of your project can run as a **role loop**: its own row, terminal, model,
+context bar, restart and schedule. One entry in `.loopboard/LOOP.json`, or one row on the Settings
+page, adds it. Three examples to copy: a news radar, a topic reviewer and an issue triage, in
+[docs/examples/role-loops](https://github.com/SinnConsulting/LoopBoard/blob/main/docs/examples/role-loops/README.md). Every key and rule:
+[Role loops](https://github.com/SinnConsulting/LoopBoard/blob/main/docs/guide.md#role-loops).
+
+</details>
+
 ## Extra features
 
 <table>
@@ -223,7 +269,7 @@ model on or off, can point its alias at a specific **model id**, and sets its **
     <td width="33%" valign="top">
       <b>Scheduled loop actions</b><br>
       <sub>Right-click ▶ ♻ ■ to do it later.</sub><br>
-      <a href="gifs/10-schedule.gif"><img src="gifs/10-schedule.gif" width="100%" alt="Right-clicking a loop's restart button opens the schedule popover; the restart waits for the running task, then fires; a forced stop is confirmed in a modal" /></a>
+      <a href="gifs/10-schedule.gif"><img src="gifs/10-schedule.gif" width="100%" alt="Right-clicking the Orchestrator's restart button opens the schedule popover; the restart waits for the running task, then fires with a fresh context" /></a>
     </td>
     <td width="67%" valign="top">
       <ul>
@@ -239,7 +285,7 @@ model on or off, can point its alias at a specific **model id**, and sets its **
     <td width="33%" valign="top">
       <b>Right-click Promote</b><br>
       <sub>Promote it once the questions are folded in.</sub><br>
-      <a href="gifs/11-auto-promote.gif"><img src="gifs/11-auto-promote.gif" width="100%" alt="Right-clicking Promote on a New story with an open question arms it and the check turns into a spinner; the question is answered, the groomer folds it in, and the story promotes itself to Backlog" /></a>
+      <a href="gifs/11-auto-promote.gif"><img src="gifs/11-auto-promote.gif" width="100%" alt="Right-clicking Promote on a New story with an open question arms it and the check turns into a spinner; the question is answered, the answer is folded in, and the story moves to Backlog by itself" /></a>
     </td>
     <td width="67%" valign="top">
       <ul>
@@ -253,15 +299,31 @@ model on or off, can point its alias at a specific **model id**, and sets its **
   </tr>
   <tr>
     <td width="33%" valign="top">
-      <b>Drag to reorder</b><br>
-      <sub>Decide which story a loop takes next.</sub><br>
-      <a href="gifs/12-reorder.gif"><img src="gifs/12-reorder.gif" width="100%" alt="A Backlog card is dragged by its grip above the card a loop would claim first; an insertion line marks the slot, and after the drop TODO.md is rewritten and the card lands at the top" /></a>
+      <b>One phase, any panel</b><br>
+      <sub>Look at what is your turn, the way you like it.</sub><br>
+      <a href="gifs/15-views.gif"><img src="gifs/15-views.gif" width="100%" alt="The sidebar counts every phase and what waits on you; a click shows the Feedback column alone, its heading leads back; an opened story moves from the right to the bottom and is dragged larger" /></a>
     </td>
     <td width="67%" valign="top">
       <ul>
-        <li>Drag a <b>New</b> or <b>Backlog</b> card by its grip to move it. Loops groom New and claim Backlog <b>top down</b>, so the order is the queue.</li>
+        <li>The sidebar's <b>Board</b> section shows how many stories each phase holds and what waits on you there: ready to promote, to answer, to read.</li>
+        <li>Click a phase to see only its column. Search, <b>Waits on you</b> and previous/next stay in it. The column's heading, or <b>Board</b>, shows everything again.</li>
+        <li>The button at the top of a story moves the panel to the bottom and back. Drag its edge to resize it, double-click to reset it.</li>
+        <li>Position and both sizes survive a closed tab and a reload.</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <b>Drag to reorder</b><br>
+      <sub>Decide which story a loop takes next.</sub><br>
+      <a href="gifs/12-reorder.gif"><img src="gifs/12-reorder.gif" width="100%" alt="A Backlog card is dragged by its grip to the top of its column; a drop on another column changes nothing and says how phases change" /></a>
+    </td>
+    <td width="67%" valign="top">
+      <ul>
+        <li>Drag a <b>New</b> or <b>Backlog</b> card by its grip, or press the up and down arrow keys on the grip. Loops groom New and claim Backlog <b>top down</b>, so the order is the queue.</li>
         <li>A line marks where the card will land. On drop, LoopBoard moves the entry in <code>TODO.md</code> and the card lands after the refresh.</li>
-        <li>No grip while a search filters the tab or the tab holds one card.</li>
+        <li>No grip during a search, with <b>Waits on you</b> on, or in a column or group with one story. In <b>New</b> a card moves within its group; another group does not take it.</li>
+        <li>A card dropped on another column stays where it is: phases change with Promote, Approve or Demote.</li>
       </ul>
     </td>
   </tr>
@@ -269,14 +331,14 @@ model on or off, can point its alias at a specific **model id**, and sets its **
     <td width="33%" valign="top">
       <b>Story tags</b><br>
       <sub>Group stories across phases and track them.</sub><br>
-      <a href="gifs/13-tags.gif"><img src="gifs/13-tags.gif" width="100%" alt="A New story gets a billing tag and a green color from the palette; tag:api filters the tab; the sidebar's Tags entry opens the tag overview with a progress bar across every phase, and the picker switches to the ci tag" /></a>
+      <a href="gifs/13-tags.gif"><img src="gifs/13-tags.gif" width="100%" alt="A New story gets a billing tag and a green color from the palette; tag:api searches every phase; the Tags button opens the overview with a progress bar across all phases, and the picker switches to the ci tag" /></a>
     </td>
     <td width="67%" valign="top">
       <ul>
-        <li>Click <b>＋ tag</b> on a card or draft and type a name; it lands in the task file's Meta as <code>- tags:</code>. <b>×</b> removes it.</li>
+        <li>Click <b>＋ tag</b> on an opened story or draft and type a name; it lands in the task file's Meta as <code>- tags:</code>. <b>×</b> removes it.</li>
         <li>Click a chip's dot to give the tag a color. Colors are shared by every story and kept in <code>.loopboard/tags.md</code>.</li>
-        <li>Type <code>tag:&lt;name&gt;</code> in a tab's filter to keep only the stories carrying it.</li>
-        <li>The sidebar's <b>Tags</b> entry, or a chip's name, opens the tag overview: every tagged story grouped by phase, with a done/total progress bar.</li>
+        <li>Type <code>tag:&lt;name&gt;</code> into the search to keep only the stories carrying it, in every phase.</li>
+        <li>The <b>Tags</b> button on the board, the sidebar's <b>Tag overview</b>, or a chip's name, opens the tag overview: every tagged story grouped by phase, with a done/total progress bar. A row opens its story in the panel.</li>
       </ul>
     </td>
   </tr>
@@ -452,8 +514,6 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
   the same button acts at once; the other button replaces the waiting action. A scheduled restart or
   stop without Force waits the same way (`restart waiting for this unit`, or `for a background command`); tick
   Force to have it act at its time, after a consent prompt when you arm it.
-- **Orchestrator mark.** While the Orchestrator runs and board questions wait on you, its row
-  shows `<N> tasks wait on your answers`; a click opens those cards on the board.
 - **Identity is the id.** The terminal belongs to the id and the Claude session is
   `--name loopboard-<project>-<id>-<suffix>`; the name never enters the command line. Rename an
   entry while it runs and the row label changes at once; the terminal keeps the tab name it was
@@ -491,9 +551,9 @@ ONE Orchestrator loop does all the work through subagents: every groom, implemen
 is a subagent with its own `model` and `effort`, passed per spawn, which needs **Claude Code
 2.1.292+** (an older CLI most likely drops the effort silently). The Orchestrator never edits code.
 
-- **Per task.** `Groom with`, `Work with` and `Review with` on each card (and in the composer) pick
+- **Per task.** `Groom with`, `Work with` and `Review with` in the **Models** box of a story and of New Story pick
   the subagent models: Opus, Sonnet, Fable, Haiku, or `none` for grooming (on hold) and review (no
-  review). An effort select sits beside **Groom with** and **Work with** (`low`…`xhigh`). Unset
+  review). An effort select sits beside each of them (`low`…`xhigh`). Unset
   fields use the role defaults on the settings page. LoopBoard never picks a model or effort for you.
 - **Effort range per model.** A model's lowest and highest effort (settings page) clamp every spawn
   on it, whether the effort came from the task or a default.

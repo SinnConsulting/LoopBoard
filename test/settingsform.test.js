@@ -1,6 +1,4 @@
 'use strict';
-// Manifest -> form model (t-sgrp, src/settingsform.ts). The settings page hand-lists nothing, so
-// everything it draws is decided here — which makes this the suite that says what the page IS.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -16,7 +14,6 @@ const {
 const root = path.resolve(__dirname, '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-// A tiny hand-written manifest, so the mapping tests are not hostage to the real one's wording.
 const SECTIONS = [
   {
     title: 'LoopBoard: Two',
@@ -28,7 +25,6 @@ const SECTIONS = [
         loopBoardDependsOn: 'loopBoard.flag',
       },
       'loopBoard.count': { type: 'number', minimum: 1, maximum: 9, order: 30, default: 3, markdownDescription: 'count' },
-      // A dependency that names a key which is not a declared boolean: ignored, never drawn.
       'loopBoard.dangling': {
         type: 'boolean', order: 40, default: false, markdownDescription: 'dangling',
         loopBoardDependsOn: 'loopBoard.count',
@@ -52,7 +48,6 @@ test('each manifest type maps to the right control kind', () => {
   assert.equal(controlKind({ type: 'string' }), 'string');
   assert.equal(controlKind({ type: 'number' }), 'number');
   assert.equal(controlKind({ type: 'integer' }), 'number');
-  // enum wins over the declared type — the manifest's enums are all `type: string`.
   assert.equal(controlKind({ type: 'string', enum: ['a'] }), 'enum');
   assert.equal(controlKind({ type: 'object' }), 'unknown');
   assert.equal(controlKind({}), 'unknown');
@@ -63,7 +58,6 @@ test('an unknown type degrades to a read-only row rather than throwing', () => {
   const weird = findControl(form, 'loopBoard.weird');
   assert.equal(weird.kind, 'unknown');
   assert.equal(weird.readOnly, true);
-  // And it is never writable through this page.
   const result = toConfigPatch(weird, { anything: 1 });
   assert.equal(result.ok, false);
   assert.match(result.reason, /Open in VSCode Settings/);
@@ -101,24 +95,15 @@ test('modified-vs-default is derived from the inspect()-shaped input', () => {
 });
 
 test('a global value equal to the default still counts as modified', () => {
-  // Same rule the native editor uses: the blue bar is about the key being SET, not about the value
-  // differing — so Reset stays offered and the user settings file keeps its entry visible.
   const form = buildSettingsForm(SECTIONS, { 'loopBoard.count': { defaultValue: 3, globalValue: 3 } });
   assert.equal(findControl(form, 'loopBoard.count').modified, true);
 });
 
 test('a dependency is DECLARED in the manifest, never inferred from a dotted name', () => {
-  // t-sgrp follow-up: the old rule paired `x.y` with a boolean `x`. That pair cannot legally exist
-  // — VSCode drops the child key whenever the scalar parent is set (which is exactly when the child
-  // matters), and test/manifest-settings.test.js now forbids it — so the dependency is stated with
-  // `loopBoardDependsOn` instead.
   const form = buildSettingsForm(SECTIONS);
   assert.equal(findControl(form, 'loopBoard.detail').dependsOn, 'loopBoard.flag');
-  // No declaration, no dependency.
   assert.equal(findControl(form, 'loopBoard.mode').dependsOn, undefined);
-  // A reference to a declared key that is not a boolean draws nothing rather than greying forever.
   assert.equal(findControl(form, 'loopBoard.dangling').dependsOn, undefined);
-  // Same for a reference to a key that is not declared at all, and for a self-reference.
   const odd = buildSettingsForm([
     {
       title: 'LoopBoard: Odd',
@@ -131,8 +116,6 @@ test('a dependency is DECLARED in the manifest, never inferred from a dotted nam
   ]);
   assert.equal(findControl(odd, 'loopBoard.ghost').dependsOn, undefined);
   assert.equal(findControl(odd, 'loopBoard.self').dependsOn, undefined);
-  // And a dotted key is no longer enough on its own: `loopBoard.contextLimit.percent` has no
-  // scalar `loopBoard.contextLimit` to depend on, and must not acquire one by accident.
   const real = buildSettingsForm(manifest.contributes.configuration);
   assert.equal(findControl(real, 'loopBoard.contextLimit.action').dependsOn, undefined);
 });
@@ -156,7 +139,6 @@ test('MODEL_GRID_KEYS is exactly the 25 keys the grid replaces (t-0e99)', () => 
     'loopBoard.defaultWorkerEffort', 'loopBoard.defaultReviewerModel', 'loopBoard.defaultReviewerEffort',
     ...perModel('opus'), ...perModel('sonnet'), ...perModel('fable'), ...perModel('haiku'),
   ]);
-  // Every grid key is a declared manifest key, and the section declares nothing else.
   const first = Object.keys(manifest.contributes.configuration[0].properties).sort();
   assert.deepEqual([...MODEL_GRID_KEYS].sort(), first);
 });
@@ -167,15 +149,11 @@ test('the real manifest renders no Beta section and no Beta control (t-2047)', (
     assert.equal(section.beta, false, `${section.title} must not read as Beta`);
     for (const c of section.controls) assert.equal(c.beta, false, `${c.key} must not read as Beta`);
   }
-  // A dependency is declared in the manifest, not inferred from the key name. Since t-0e99 removed
-  // the delegation pair, the idle-stop minutes are the one dependant left.
   const agent = form.sections.find((s) => s.title === 'Agent Setup');
   assert.equal(agent.controls.find((c) => c.key === 'loopBoard.idleStop.minutes').dependsOn, 'loopBoard.idleStop.enabled');
 });
 
 test('Beta is tag-driven: an all-experimental section renders as Beta, a mixed or untagged one does not', () => {
-  // Synthetic manifest (t-2047 decision 3): no shipped key is Beta any more, but the rendering stays
-  // for future betas and this is what keeps it covered.
   const tag = { tags: ['experimental'] };
   const form = buildSettingsForm([
     {
@@ -222,15 +200,13 @@ test('the real manifest renders as the three agreed sections', () => {
   );
   assert.deepEqual(
     form.sections.find((s) => s.title === 'Board & Workspace').controls.map((c) => c.key),
-    ['loopBoard.maxAttachmentSizeMB', 'loopBoard.autoSyncTemplates', 'loopBoard.sidebarMarquee', 'loopBoard.cardsStartCollapsed', 'loopBoard.debug', 'loopBoard.showWhatsNew', 'loopBoard.autoMigrateSettings', 'loopBoard.backup.days']
+    ['loopBoard.maxAttachmentSizeMB', 'loopBoard.autoSyncTemplates', 'loopBoard.sidebarMarquee', 'loopBoard.storyPanel', 'loopBoard.debug', 'loopBoard.showWhatsNew', 'loopBoard.autoMigrateSettings', 'loopBoard.backup.days']
   );
 });
 
 test('a control carries WHEN its change lands, taken from the manifest', () => {
   assert.equal(appliesOf({ loopBoardApplies: 'restart' }), 'restart');
   assert.equal(appliesOf({ loopBoardApplies: 'live' }), 'live');
-  // Unclassified or misspelt degrades to `live`, i.e. to NO marker: the page must never claim a
-  // fact the manifest does not state. `test/manifest-settings.test.js` is what forbids the case.
   assert.equal(appliesOf({}), 'live');
   assert.equal(appliesOf({ loopBoardApplies: 'Restart' }), 'live');
 
@@ -246,7 +222,6 @@ test('a control carries WHEN its change lands, taken from the manifest', () => {
   ]);
   assert.equal(findControl(form, 'loopBoard.frozen').applies, 'restart');
   assert.equal(findControl(form, 'loopBoard.hot').applies, 'live');
-  // The marker text travels WITH the form, so the webview never keeps its own copy of the wording.
   assert.equal(form.appliesNote, APPLIES_RESTART_NOTE);
 });
 
@@ -259,26 +234,18 @@ test('the page marker, the grid note and the manifest sentence are one wording',
 });
 
 test('the page strips the manifest sentence it draws as a marker — one fact, one voice', () => {
-  // t-sgrp follow-up: every `restart` description ENDS with APPLIES_RESTART_SENTENCE so the native
-  // editor states the fact it cannot draw. LoopBoard's own page draws the marker instead, so it
-  // must not render the sentence too. Exact-suffix strip against the constant, never a prose regex.
   assert.equal(stripAppliesSentence(`Some text. ${APPLIES_RESTART_SENTENCE}`), 'Some text.');
   assert.equal(stripAppliesSentence(APPLIES_RESTART_SENTENCE), '');
-  // Trailing whitespace on either side is tolerated.
   assert.equal(stripAppliesSentence(`Some text. ${APPLIES_RESTART_SENTENCE}\n`), 'Some text.');
-  // Absent: returned untouched, including a description that only MENTIONS restarting loops.
   assert.equal(stripAppliesSentence('Some text.'), 'Some text.');
   assert.equal(stripAppliesSentence(''), '');
   assert.equal(
     stripAppliesSentence('Restart the loop (♻) after each task.'),
     'Restart the loop (♻) after each task.'
   );
-  // Only a SUFFIX is stripped — the sentence mid-description stays, because the marker replaces the
-  // closing statement, not a reference inside the prose.
   const mid = `${APPLIES_RESTART_SENTENCE} And then more.`;
   assert.equal(stripAppliesSentence(mid), mid);
 
-  // And on the real page: no drawn control repeats the marker's fact in its description.
   const form = buildSettingsForm(manifest.contributes.configuration);
   for (const section of form.sections) {
     for (const control of section.controls) {
@@ -297,8 +264,6 @@ test('every drawn generic control on the real page is classified', () => {
       assert.ok(['live', 'restart'].includes(control.applies), `${control.key} reached the page unclassified`);
     }
   }
-  // The 2 rows that must wear the marker (the other 12 restart keys are the grid's, which carries
-  // the same note for the whole table, t-0e99).
   const marked = form.sections.flatMap((s) => s.controls).filter((c) => c.applies === 'restart').map((c) => c.key);
   assert.deepEqual(marked, ['loopBoard.permissionMode', 'loopBoard.loopInterval']);
 });
@@ -323,7 +288,6 @@ test('labels are humanised from the key', () => {
   assert.equal(humanizeKey('loopBoard.permissionMode'), 'Permission mode');
   assert.equal(humanizeKey('loopBoard.contextLimit.percent'), 'Context limit — percent');
   assert.equal(humanizeKey('loopBoard.delegateReview'), 'Delegate review');
-  // An ALL-CAPS run keeps its case: "Max attachment size MB", never "... size Mb".
   assert.equal(humanizeKey('loopBoard.maxAttachmentSizeMB'), 'Max attachment size MB');
   assert.equal(humanizeKey('loopBoard.debug'), 'Debug');
 });
@@ -335,18 +299,15 @@ test('section titles drop the LoopBoard: prefix the native editor needs', () => 
 });
 
 test('every section carries a unique, title-derived anchor slug', () => {
-  // The settings page's topic list links to these. Title-derived, never index-derived, so
-  // reordering contributes.configuration cannot repoint an entry at a different section.
   assert.equal(sectionSlug('Board & Workspace'), 'board-workspace');
   assert.equal(sectionSlug('Beta (experimental)'), 'beta-experimental');
-  assert.equal(sectionSlug('???'), 'section'); // a title with nothing sluggable still gets an id
+  assert.equal(sectionSlug('???'), 'section');
 
   const real = buildSettingsForm(manifest.contributes.configuration).sections;
   assert.ok(real.length > 1);
   assert.equal(new Set(real.map((s) => s.slug)).size, real.length, 'two sections share an anchor');
   assert.equal(real.find((s) => s.title === 'Orchestrator & Models').slug, 'orchestrator-models');
 
-  // Same title twice: the second gets its own id rather than stealing the first one's.
   const dup = buildSettingsForm([
     { title: 'LoopBoard: Same', order: 1, properties: { 'loopBoard.a': { type: 'boolean', default: false } } },
     { title: 'LoopBoard: Same', order: 2, properties: { 'loopBoard.b': { type: 'boolean', default: false } } },
@@ -358,8 +319,6 @@ test('formKeys lists every declared key, grid and deprecated included', () => {
   const keys = formKeys(manifest.contributes.configuration);
   assert.ok(keys.includes('loopBoard.orchestrator.effort'));
   assert.ok(keys.includes('loopBoard.models.haiku.maxEffort'), 'a grid key');
-  // The shipped manifest carries no deprecated key since t-0e99 FB13 retired the last pair, so the
-  // deprecated half is checked on a synthetic manifest.
   const synthetic = formKeys([{ title: 'LoopBoard: X', order: 1, properties: {
     'loopBoard.live': { type: 'boolean', default: false, markdownDescription: 'x' },
     'loopBoard.old': { type: 'boolean', default: false, markdownDescription: 'x', markdownDeprecationMessage: 'gone' },
@@ -367,8 +326,6 @@ test('formKeys lists every declared key, grid and deprecated included', () => {
   assert.deepEqual(synthetic, ['loopBoard.live', 'loopBoard.old']);
   assert.equal(new Set(keys).size, keys.length, 'a key is declared twice');
 });
-
-// ---- validation: the host's last gate before update() ----
 
 test('a number below its minimum is rejected, with the bound in the reason', () => {
   const form = buildSettingsForm(SECTIONS);
@@ -380,7 +337,6 @@ test('a number below its minimum is rejected, with the bound in the reason', () 
   assert.equal(high.ok, false);
   assert.match(high.reason, /at most 9/);
   assert.deepEqual(validateValue(count, 5), { ok: true, value: 5 });
-  // A numeric string from the webview is coerced, not rejected.
   assert.deepEqual(validateValue(count, '5'), { ok: true, value: 5 });
   assert.equal(validateValue(count, 'five').ok, false);
 });

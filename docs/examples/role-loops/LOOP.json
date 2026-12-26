@@ -1,0 +1,31 @@
+{
+  "loops": [
+    {
+      "id": "news",
+      "name": "News radar",
+      "command": "/loop 30m /news-fetch",
+      "model": "haiku",
+      "effort": "low",
+      "state": ".loopboard/loops/news.md",
+      "contextLimit": "120k"
+    },
+    {
+      "id": "security",
+      "name": "Security review",
+      "command": "/loop 15m /review-topic security",
+      "model": "opus",
+      "effort": "medium",
+      "state": ".loopboard/loops/security.md",
+      "contextLimit": "200k"
+    },
+    {
+      "id": "triage",
+      "name": "Issue triage",
+      "command": "/loop 20m /issue-triage",
+      "model": "haiku",
+      "effort": "medium",
+      "state": ".loopboard/loops/triage.md",
+      "contextLimit": "120k"
+    }
+  ]
+}

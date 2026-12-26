@@ -1,16 +1,4 @@
 'use strict';
-// One feedback input on every card (t-2622 → t-ae10). media/board.js is a webview asset the Docker
-// suite never loads, so — like test/board-patch-echo.test.js — the structure of the unified
-// feedback component is pinned as source-text invariants; the one pure helper
-// (`stripAttachmentLinks`) is run for real via vm extraction. Live behaviour: VERIFICATION.md
-// items 13 and 48.
-//
-// t-2622's defect still pinned here: an always-present, always-empty textarea under the saved
-// feedback committed a value that REPLACED every saved line, so writing a second point silently
-// discarded the first. Its invariants carry over to the unified component, now per item: the
-// composer exists only while open, and `edit` seeds it with that item's full saved text. t-ae10
-// adds: one block on every card, drafts included, one row per `feedback:` line, an always-visible
-// "＋ Feedback" add button, per-item patches instead of a whole-set value, and no note anywhere.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -21,8 +9,6 @@ const media = path.resolve(__dirname, '..', 'media');
 const source = fs.readFileSync(path.join(media, 'board.js'), 'utf8');
 const css = fs.readFileSync(path.join(media, 'board.css'), 'utf8');
 
-// Body of `function <name>(` up to its matching closing brace. Braces inside the functions below
-// only appear balanced in strings/regexes, so plain depth counting is exact.
 function extractFunction(name) {
   const start = source.indexOf('function ' + name + '(');
   assert.ok(start >= 0, 'media/board.js must define ' + name);
@@ -33,7 +19,6 @@ function extractFunction(name) {
   }
   throw new Error('unbalanced braces in ' + name);
 }
-// Code lines only, so prose comments neither fail a guard nor satisfy one.
 const code = (text) => text.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
 
 const block = extractFunction('renderFeedback');
@@ -45,9 +30,9 @@ const card = extractFunction('renderCard');
 const draft = extractFunction('renderDraft');
 
 test('every card renders the one feedback block: all non-draft phases and drafts', () => {
-  assert.match(code(card), /card\.append\(renderFeedback\(t\)\);/, 'renderCard appends it unconditionally (every phase)');
+  assert.match(code(card), /\n    body\.append\(renderFeedback\(t\)\);/, 'renderCard appends it unconditionally (every phase)');
   assert.doesNotMatch(code(card), /variant === '\w+'[^\n]*renderFeedback/, 'not gated on a phase');
-  assert.match(code(draft), /isCollapsedCard \? null : renderFeedback\(t\),/, 'renderDraft renders it too');
+  assert.match(code(draft), /\n        renderFeedback\(t\),/, 'renderDraft renders it too');
   assert.doesNotMatch(code(extractFunction('renderReview')), /feedback/i, 'renderReview keeps only Delivered');
 });
 
@@ -78,7 +63,6 @@ test('saved feedback renders one row per item, and the add button stays below th
   const addAt = c.indexOf("'＋ Feedback'");
   assert.ok(addAt > c.indexOf('items.forEach('), 'add button after the rows');
   assert.ok(addAt > c.lastIndexOf('renderFeedbackComposer('), 'and after the add composer');
-  // The add button is not inside any branch: its line is at the block's top indentation.
   const addLine = c.split('\n').find((l) => l.includes("'＋ Feedback'"));
   assert.match(addLine, /^    wrap\.append\(makeGateButton/, 'always appended, never conditional');
 });
@@ -102,7 +86,6 @@ test('the composer textarea only exists while open, and its text comes from the 
   assert.ok(composer.includes(textareas[0].trim()), 'and it lives in renderFeedbackComposer');
   assert.doesNotMatch(row, /h\('textarea'/, 'no textarea beneath a saved row');
   assert.match(composer, /ta\.value = u\.feedbackDraft \|\| '';/);
-  // renderFeedbackComposer is only reached through an open composer.
   const calls = code(block).split('\n').filter((l) => l.includes('renderFeedbackComposer('));
   assert.equal(calls.length, 2);
   assert.match(calls[0], /i === editAt \?/, 'the edit composer replaces exactly its own row');
@@ -127,8 +110,6 @@ test('save adds or edits exactly one item through the per-item patches; Escape n
   assert.ok(esc, 'composer handles Escape');
   assert.match(esc, /exitFieldEdit\(\(\) => closeFeedbackComposer\(u\), composer\)/);
   assert.doesNotMatch(esc, /commitFeedbackPatch|sendPatch|commitFeedback\(/, 'Escape never commits');
-  // The echo and the post happen together; the add carries no base, the item patch its own base + index.
-  // (t-5831: posted through sendPatch, which stamps the request id — the patch fields are unchanged.)
   assert.match(commit, /sendPatch\(t\.id, field, value, base, undefined, at >= 0 \? at : itemIndex\);/);
   assert.match(commit, /t\.feedback = list\.concat\(lines\);/, 'an add echoes as an append');
   assert.doesNotMatch(code(source), /'feedback', val|field: 'feedback'|commitPatch\(t\.id, 'feedback'|sendPatch\(t\.id, 'feedback'/, 'no whole-set feedback patch is left');
@@ -142,8 +123,6 @@ test('paste, drop and ＋ Attach stage into the composer without saving', () => 
   assert.match(composer, /stage\(input\.files\[0\]\)/, '＋ Attach goes through the same stage');
 });
 
-// t-24da: a file dropped or pasted on a groomed card lands in its feedback composer, unsaved. The
-// host only stages it (field-scoped), and linkIntoFeedback never saves or closes a composer.
 test('a drop on a groomed card stages into the feedback composer without saving (t-24da)', () => {
   assert.match(card, /wireAttachDropAndPaste\(card, t\.id, \(file\) => attachToFeedback\(t\.id, file\)\);/);
   assert.match(draft, /wireAttachDropAndPaste\(card, t\.id\);/, 'a DRAFT card keeps its draft-text attach');
@@ -154,11 +133,9 @@ test('a drop on a groomed card stages into the feedback composer without saving 
   const link = extractFunction('linkIntoFeedback');
   assert.doesNotMatch(link, /commitFeedback|commitFeedbackPatch|sendPatch|closeFeedbackComposer|post\(/, 'nothing saved, nothing closed');
   assert.match(link, /if \(u\.feedbackOpen && live\) \{\n\s+insertLinkAtCursor\(live, link\);/, 'an open, painted composer takes the link at its caret');
-  assert.match(link, /if \(isCollapsed\(taskId\)\) \{ phaseOverrides\(\)\[taskId\] = false; saveState\(\); render\(\); \}/, 'a collapsed card expands first');
+  assert.match(link, /if \(openId !== taskId \|\| composerOpen\) openStory\(taskId\);/, 'a story that is not open opens first');
   assert.match(link, /openFeedbackComposer\(u, -1, link\);/, 'no open composer: the add composer opens holding the link');
-  // The order matters: the expand repaint lets renderFeedback reopen a rescued text before it could
-  // be replaced.
-  assert.ok(link.indexOf('isCollapsed(taskId)') < link.indexOf('openFeedbackComposer('));
+  assert.ok(link.indexOf('openStory(taskId)') < link.indexOf('openFeedbackComposer('));
 });
 
 test('attachment chips draw a remove button only with a handler; a groomed card\'s area has none (t-24da)', () => {
@@ -166,23 +143,19 @@ test('attachment chips draw a remove button only with a handler; a groomed card\
   assert.match(chip, /typeof onRemove === 'function' \? h\('button', \{/);
   const area = extractFunction('renderAttachmentsArea');
   assert.match(area, /attachmentChip\(it, t\.isDraft \? \(\) => detachAttachment\(t\.id, it\.path\) : null\)/);
-  // Feedback-row chips keep their ×.
   assert.match(row, /attachmentChip\(a, \(\) => detachAttachment\(t\.id, a\.path\)\)/);
 });
 
 test('stripAttachmentLinks is path-keyed and label-agnostic (vm)', () => {
   const strip = vm.runInNewContext('(' + extractFunction('stripAttachmentLinks') + ')');
   const C = '.loopboard/cache/t-1a2b/';
-  // Two screenshots both pasted as image.png: the second was dedupe-renamed on disk.
   const text = `fix the header [image.png](${C}image.png) and the footer [image.png](${C}image-2.png)`;
   assert.equal(strip(text, [`${C}image.png`, `${C}image-2.png`]), 'fix the header and the footer');
-  // A basename-keyed strip (`[image-2.png](…/image-2.png)`) would have left the renamed link in.
   assert.equal(strip(`[image.png](${C}image-2.png)`, [`${C}image-2.png`]), '');
   assert.equal(strip(`keep [doc](https://x.test/a.png)`, [`${C}a.png`]), 'keep [doc](https://x.test/a.png)');
   assert.equal(strip('a (b) [c].d*e', [`${C}a+b(c).png`]), 'a (b) [c].d*e', 'regex metacharacters in a path are escaped');
 });
 
-// ---- t-c4d1: one feedback entry stays ONE item (item 3) ----
 test('[D9] commitFeedbackPatch builds its one item through canonAnswer, with no per-line split', () => {
   assert.match(code(commit), /const item = canonAnswer\(value \|\| ''\);/);
   assert.match(code(commit), /const lines = item \? \[item\] : \[\];/, 'zero or one item');

@@ -1,5 +1,3 @@
-/* v4 article: the settings page's Roles and Models tables, and the one-click migration of the
- * per-model loop keys an older LoopBoard left in the user settings. */
 'use strict';
 
 const { files } = require('../lib/workspace');
@@ -8,11 +6,10 @@ const TABS = [{ label: 'LoopBoard', icon: 'loopboard' }, { label: 'LoopBoard Set
 
 module.exports = {
   out: '../../v4/settings.gif',
-  workspace: () => ({ orchestrator: true, files: files(['t-4f2a', 't-7b3e']) }),
+  viewport: { width: 1320, height: 848 },
+  workspace: () => ({ files: files(['t-4f2a', 't-7b3e']) }),
   layout: { panel: false, feature: 'Roles and Models' },
-  webviewState: { board: { phase: 'new', collapsedDefault: { new: true } } },
   setup(host) {
-    // What a pre-v4 user typically still has: the old Opus slot's effort and --model string.
     host.settings['models.opus.effort'] = 'high';
     host.settings['models.opus.model'] = 'claude-opus-5-5';
   },

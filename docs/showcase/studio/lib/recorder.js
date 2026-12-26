@@ -1,17 +1,9 @@
-/* Deterministic frame recorder.
- *
- * Time never runs on its own: Playwright's fake clock owns every timer in the page (setTimeout,
- * setInterval, requestAnimationFrame, Date), and stage.advance() steps every CSS animation and
- * transition by hand. A frame is "screenshot, then hold it for N ms, then advance the world by
- * N ms" — so the GIF's timing is exactly the timing written in the scene, and two runs of the
- * same scene produce the same frames.
- */
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
 
-const FRAME = 40; // ms per motion frame (25 fps) — GIF delays are centiseconds, and < 20ms is clamped by browsers
+const FRAME = 50;
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 class Recorder {
@@ -21,15 +13,13 @@ class Recorder {
     this.dir = dir;
     this.frames = [];
     this.cursor = { x: 640, y: 420, shown: false };
-    this.cap = null; // { step, html }
+    this.cap = null;
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
   }
 
   stage(fn, arg) { return this.page.evaluate(fn, arg); }
 
-  // Let the webview → host → webview round trip land (bindings are async), then run the page's
-  // own zero-delay work (rAF repaints, focus restores).
   async settle() {
     for (let i = 0; i < 3; i++) {
       await this.page.evaluate(() => 0);
@@ -53,7 +43,22 @@ class Recorder {
 
   hold(ms) { return this.snap(ms); }
 
-  // ---------------------------------------------------------------- cursor
+  async rightClick(locator, opts) {
+    const o = opts || {};
+    const p = await this.click(locator, { button: 'right', ms: o.ms || 480 });
+    await this.stage(([x, y]) => window.stage.keycap('Right-click', x, y, 1), [p.x + (o.dx == null ? 18 : o.dx), p.y + 18]);
+    await this.hold(700);
+    await this.stage(() => window.stage.keycap('', 0, 0, 0));
+    return p;
+  }
+
+  async light(locator, ms) {
+    await this.settle();
+    await this.spotlight(locator);
+    await this.hold(ms);
+    await this.spotlight(null);
+  }
+
   async placeCursor(x, y) {
     this.cursor = { x, y, shown: true };
     await this.stage(([a, b]) => window.stage.cursor(a, b, 1), [x, y]);
@@ -65,8 +70,6 @@ class Recorder {
     await this.stage(() => window.stage.cursor(-100, -100, 1));
   }
 
-  // Glide the cursor to (x, y) along a gentle arc with ease-in-out, moving the REAL mouse along so
-  // hover styles in the webviews light up exactly as they would for a user.
   async moveTo(x, y, ms = 520) {
     const from = { ...this.cursor };
     if (!from.shown) return this.placeCursor(x, y);
@@ -86,7 +89,6 @@ class Recorder {
     }
   }
 
-  // Resolve a locator (possibly inside an iframe) to page coordinates.
   async point(locator, where) {
     await locator.scrollIntoViewIfNeeded().catch(() => {});
     const box = await locator.boundingBox();
@@ -105,19 +107,14 @@ class Recorder {
     return p;
   }
 
-  // Move, press (cursor dips + ripple), perform the real click, and let the ripple play out.
   async click(locator, opts) {
     const o = opts || {};
     const p = await this.moveToLocator(locator, o.where, o.ms);
     await this.snap(o.dwell || 120);
     await this.stage(([a, b]) => { window.stage.cursor(a, b, 0.86); window.stage.ripple(a, b, 0); }, [p.x, p.y]);
     await this.snap(FRAME);
-    // `select` = a native <select>: its popup is drawn outside the page and never reaches a
-    // screenshot, so the pick is made programmatically (dispatching the same `change` event).
-    if (o.fake) { /* stage chrome, not a webview: the caller applies the effect */ }
-    else if (o.select != null) await locator.selectOption(o.select);
-    else if (o.button === 'right') await this.page.mouse.click(p.x, p.y, { button: 'right' });
-    else await this.page.mouse.click(p.x, p.y);
+    if (o.select != null) await locator.selectOption(o.select);
+    else if (!o.fake) await this.page.mouse.click(p.x, p.y, { button: o.button || 'left' });
     await this.stage(([a, b]) => window.stage.cursor(a, b, 1), [p.x, p.y]);
     for (let i = 1; i <= 6; i++) {
       await this.stage(([a, b, t]) => window.stage.ripple(a, b, t), [p.x, p.y, i / 7]);
@@ -127,7 +124,6 @@ class Recorder {
     return p;
   }
 
-  // Type like a person: one frame per keystroke, a little longer after spaces and punctuation.
   async type(text, opts) {
     const o = opts || {};
     const per = o.per || 55;
@@ -144,7 +140,6 @@ class Recorder {
     if (batch) await this.snap(per);
   }
 
-  // ---------------------------------------------------------------- captions & cards
   async caption(step, html, ms = 200) {
     if (this.cap) await this.hideCaption(120);
     this.cap = { step, html };
@@ -178,16 +173,13 @@ class Recorder {
     }
   }
 
-  // Click the LoopBoard activity-bar icon to open/close the side bar.
   async toggleSidebar(on) {
     await this.click(this.page.locator('#ab-loopboard'), { fake: true, ms: 480 });
     await this.stage((v) => window.stage.sidebar(v), on);
     await this.settle();
   }
 
-  // Smoothly scroll a webview's scroll container (the board's `.pane`) to `top` px — or so that
-  // `locator`'s element sits `margin` px below the pane's top edge.
-  async scroll(frame, target, ms = 600, selector = '.pane', margin = 16) {
+  async scroll(frame, target, ms = 600, selector = '.drawer', margin = 56) {
     const from = await frame.evaluate((sel) => document.querySelector(sel).scrollTop, selector);
     let to = target;
     if (typeof target !== 'number') {
@@ -210,8 +202,6 @@ class Recorder {
     return this.stage(([b, a]) => window.stage.spotlight(b, a), [box, alpha]);
   }
 
-  // Close the loop: cross-fade from the current frame back into frame 0, so the GIF repeats with
-  // no visible jump.
   async loopBack(ms = 480) {
     await this.settle();
     const first = 'data:image/png;base64,' + fs.readFileSync(this.frames[0].file).toString('base64');

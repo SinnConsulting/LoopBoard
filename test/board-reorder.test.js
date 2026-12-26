@@ -1,8 +1,4 @@
 'use strict';
-// Drag reorder in the webview (t-81a0). media/board.js is a vanilla browser script the Docker suite
-// never loads as a module, so the helpers are lifted out of the SOURCE TEXT and run in a bare vm
-// context (the test/board-gate-button.test.js technique) against fake elements and events. The
-// live drag is VERIFICATION.md item 67 (untested).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -33,7 +29,6 @@ function context(extra, names) {
   return ctx;
 }
 
-// Records listeners and class changes; events carry their own preventDefault bookkeeping.
 function fakeEl(extra) {
   const listeners = {};
   const classes = new Set();
@@ -55,6 +50,7 @@ function dragEvent(types, files, clientY) {
   };
 }
 const FILE = { name: 'shot.png' };
+const PHASE = 'new';
 
 test('reorderAnchor: a drop above a card names that card, below the last card is null, the own slot posts nothing', () => {
   const { reorderAnchor } = context({}, ['reorderAnchor']);
@@ -97,15 +93,12 @@ test('attach drop handlers ignore a drag carrying the reorder type', () => {
   assert.equal(fdrop.prevented || fdrop.stopped, false);
   assert.deepEqual(staged, [], 'the field stages nothing either');
 
-  // Control: a plain file drop still attaches through both.
   card.fire('drop', dragEvent(['Files'], [FILE]));
   assert.deepEqual(attached, [['t-1', FILE]]);
   field.fire('drop', dragEvent(['Files'], [FILE]));
   assert.deepEqual(staged, [FILE]);
 });
 
-// t-24da: a groomed card passes its own file handler (attachToFeedback), which gets the same
-// reorder guard as the draft path; a plain file reaches the handler, never attachFile.
 test('a groomed card\'s drop handler ignores a reorder drag and hands a plain file to its own handler', () => {
   const attached = [];
   const taken = [];
@@ -128,7 +121,7 @@ test('a groomed card\'s drop handler ignores a reorder drag and hands a plain fi
 
 function reorderList() {
   const cards = ['a', 'b', 'c'].map((id, i) => fakeEl({
-    dataset: { task: id },
+    dataset: { card: id },
     getBoundingClientRect: () => ({ top: i * 40, height: 20 }),
   }));
   const list = fakeEl({
@@ -140,29 +133,29 @@ function reorderList() {
 }
 function reorderContext() {
   const posted = [];
-  const ctx = context({ post: (m) => posted.push(m), document: {}, gateInFlight: false, reorderDrag: null },
-    ['isReorderDrag', 'reorderAnchor', 'showDropLine', 'wireReorderDrop']);
+  const ctx = context({ post: (m) => posted.push(m), document: {}, gateInFlight: false, reorderDrag: null, phaseList: () => ['a', 'b', 'c'].map((id) => ({ id })), groupOf: () => undefined },
+    ['isReorderDrag', 'reorderAnchor', 'showDropLine', 'postReorder', 'wireReorderDrop']);
   return { ctx, posted };
 }
 
 test('reorder handlers ignore a drag carrying only files', () => {
   const { ctx, posted } = reorderContext();
   const { list, cards } = reorderList();
-  ctx.wireReorderDrop(list);
-  ctx.reorderDrag = { taskId: 'c', phase: 'backlog' };
+  ctx.wireReorderDrop(list, PHASE);
+  ctx.reorderDrag = { taskId: 'c', phase: 'new' };
   const over = list.fire('dragover', dragEvent(['Files'], [FILE], 5));
   assert.equal(over.prevented, false, 'a file drag is left to the attach handlers');
   assert.ok(cards.every((c) => c.classes.size === 0), 'no insertion line');
   const drop = list.fire('drop', dragEvent(['Files'], [FILE], 5));
   assert.equal(drop.prevented, false);
   assert.deepEqual(posted, []);
-  assert.deepEqual(ctx.reorderDrag, { taskId: 'c', phase: 'backlog' }, 'the card drag is still live');
+  assert.deepEqual(ctx.reorderDrag, { taskId: 'c', phase: 'new' }, 'the card drag is still live');
 });
 
 test('reorder drop posts the anchor once, shows the line on dragover, and a second drop in flight is swallowed', () => {
   const { ctx, posted } = reorderContext();
   const { list, cards } = reorderList();
-  ctx.wireReorderDrop(list);
+  ctx.wireReorderDrop(list, PHASE);
 
   ctx.reorderDrag = { taskId: 'c', phase: 'new' };
   const over = list.fire('dragover', dragEvent([REORDER_TYPE], [], 5));

@@ -29,7 +29,7 @@ Storage under `.loopboard/`: `TODO.md` (slim task index, grammar v5), `DONE.md` 
    and writes keep copies in `.loopboard/backup/` (`loopBoard.backup.days`, default 7, never fewer
    than the 20 newest; 5 kept; pure `indexguard.ts`).
 5. Board performs ONLY four human actions: promote (New→Backlog on tick), accept (Review→DONE.md on
-   tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag a New or
+   tick), demote (Backlog→New, immediate button click, non-destructive), reorder (drag, or arrow keys on, a New or
    Backlog card's handle: `store.reorder` moves the entry within `TODO.md`, immediate, reversible,
    off under search, t-81a0). Index order = loops' pick order; workers never reorder. All else is a
    field patch the loop reacts to. Never auto-move tasks (or their position) optimistically.
@@ -77,7 +77,7 @@ Any `src/**` change requires `make test` + `make check` green before it counts a
 - Task file `tasks/<id>.md` is eager-scaffolded on draft create (t-6ab4: `store.createDraft` writes
   a skeleton — `added: <today>`, everything else empty and so omitted by `serializeTaskFile`, same
   shape the writer already canonicalizes an empty detail to). Missing file (only possible for
-  pre-t-6ab4 entries or one deleted out-of-band) still parses as empty detail and card still shows
+  pre-t-6ab4 entries or one deleted out-of-band) still parses as empty detail and the opened story shows
   the "no detail file yet" hint — no longer fires for ordinary new drafts. Writer rewrites H1 from
   index title on every task-file save (index title wins on divergence).
 - Webview vs concurrent loop writes: board defers incoming refresh while a field is focused or board

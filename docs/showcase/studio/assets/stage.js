@@ -1,13 +1,8 @@
-/* Stage controller: the recorder drives everything here through page.evaluate — layout, the
- * markdown editor, the terminal panel and the overlays (cursor, ripple, caption, title card). All
- * state is set explicitly per frame; nothing here animates on its own timer, so every captured
- * frame is deterministic. */
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-  // Editor-tab icon = panel.ts's iconPath (the fixed-colour dark variant).
   const LOOPBOARD_ICON = '<img src="/media/icon-dark.svg" alt="" />';
   const TAB_ICONS = {
     loopboard: LOOPBOARD_ICON,
@@ -23,7 +18,8 @@
     if (o.splitHeight) $('group-right').style.flex = '0 0 ' + o.splitHeight + 'px';
     if (o.title) $('window-title').textContent = o.title;
     if (o.feature != null) $('band-feature').textContent = o.feature;
-    // A cropped scene narrows the caption band to its crop, so the caption stays centred in it.
+    if (o.sidebarWidth) $('sidebar').style.width = o.sidebarWidth + 'px';
+    if (o.band) $('band').classList.toggle('bare', !!o.band.bare);
     if (o.band) { $('band').style.left = o.band.left + 'px'; $('band').style.right = 'auto'; $('band').style.width = o.band.width + 'px'; }
     for (const v of document.querySelectorAll('#group-left .view')) v.classList.toggle('shown', v.dataset.view === (o.view || 'board'));
     $('md-editor').classList.toggle('shown', !!o.split);
@@ -41,7 +37,6 @@
     }
   }
 
-  // Toggle the primary side bar alone (what a click on the activity-bar icon does).
   function sidebar(on) {
     $('sidebar').classList.toggle('hidden', !on);
     $('ab-loopboard').classList.toggle('active', !!on);
@@ -53,7 +48,6 @@
     b.classList.toggle('on', !!n);
   }
 
-  // ---- markdown editor ----
   function mdLine(raw) {
     const s = esc(raw);
     if (/^#{1,6}\s/.test(raw)) return '<span class="md-h">' + s + '</span>';
@@ -77,8 +71,6 @@
     $('md-lines').innerHTML = out.join('');
   }
 
-  // ---- terminal ----
-  // `screen` = { lines: [html], status: html|null, input: html|null, footer: html|null }
   function term(list, screen) {
     $('term-list').innerHTML = (list || []).map((t) =>
       '<div class="tl-item' + (t.active ? ' active' : '') + '"><span class="codicon codicon-terminal"></span><span>' + esc(t.label) + '</span>' +
@@ -91,7 +83,6 @@
     $('term-screen').innerHTML = html;
   }
 
-  // ---- overlays ----
   function cursor(x, y, scale) {
     const c = $('cursor');
     c.style.left = x - 2 + 'px';
@@ -149,8 +140,6 @@
     n.style.opacity = String(alpha || 0);
     n.style.transform = 'translateY(' + ((1 - (alpha || 0)) * 10).toFixed(1) + 'px)';
   }
-  // `o` = { message, detail (html), buttons: [label, …] — the first is primary, optional
-  // left/top (px) of the dialog's top centre } or null to hide.
   function modal(o, alpha) {
     const m = $('modal');
     if (!o) { m.style.opacity = '0'; return; }
@@ -164,11 +153,9 @@
   }
   function statusLoops(html) { $('sb-loops').innerHTML = html || ''; }
 
-  // Pause every running animation (CSS animations + transitions) in this document and each frame,
-  // then step them by hand: the recorder calls advance(dt) once per captured frame.
   function docs() {
     const out = [document];
-    for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument) out.push(f.contentDocument); } catch (e) { /* cross-origin */ } }
+    for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument) out.push(f.contentDocument); } catch (e) {  } }
     return out;
   }
   function advance(dt) {

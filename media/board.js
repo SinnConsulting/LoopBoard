@@ -87,9 +87,11 @@
 
   const saved = vscode.getState() || {};
   let board = null;
-  let phase = saved.phase || 'new';
-  let overviewTag = typeof saved.overviewTag === 'string' ? saved.overviewTag : null;
-  let overviewSelected = !!saved.overviewSelected && overviewTag !== null;
+  let openId = typeof saved.openId === 'string' ? saved.openId : null;
+  let folds = saved.folds && typeof saved.folds === 'object' ? saved.folds : {};
+  let onlyPhase = PHASE_META.some((p) => p.key === saved.onlyPhase) ? saved.onlyPhase : null;
+  let waitingOnly = saved.waitingOnly === true;
+  let overviewTag = typeof saved.overviewTag === 'string' && saved.overviewSelected !== false ? saved.overviewTag : null;
   let lastTag = typeof saved.lastTag === 'string' ? saved.lastTag : '';
   let tagGroups = saved.tagGroups && typeof saved.tagGroups === 'object' ? saved.tagGroups : {};
   let composerOpen = !!saved.composerOpen;
@@ -101,6 +103,7 @@
   let composerEffort = saved.composerEffort || '';
   let composerReviewer = saved.composerReviewer || '';
   let composerReviewerEffort = saved.composerReviewerEffort || '';
+  let composerModelsOpen = false;
   let composerNeedsFocus = false;
   let composerCaret = null;
   let composerAttachments = [];
@@ -109,36 +112,18 @@
   let heldAnswers = saved.heldAnswers && typeof saved.heldAnswers === 'object' ? saved.heldAnswers : {};
   let rescuedAnswers = saved.rescuedAnswers && typeof saved.rescuedAnswers === 'object' ? saved.rescuedAnswers : {};
   let rescuedFeedback = saved.rescuedFeedback && typeof saved.rescuedFeedback === 'object' ? saved.rescuedFeedback : {};
-  let collapsedDefault = migrateCollapsedDefault(saved);
-  let collapsed = migrateCollapsed(saved);
-  let appliedCardsCollapsed = typeof saved.appliedCardsCollapsed === 'boolean' ? saved.appliedCardsCollapsed : null;
-  let sections = saved.sections && typeof saved.sections === 'object' ? saved.sections : {};
-  function migrateCollapsedDefault(s) {
+  let sections = readSections(saved.sections);
+  function readSections(stored) {
     const out = {};
-    if (s.collapsedDefault && typeof s.collapsedDefault === 'object') {
-      for (const k of Object.keys(s.collapsedDefault)) out[k] = !!s.collapsedDefault[k];
-      return out;
+    if (!stored || typeof stored !== 'object') return out;
+    for (const id of Object.keys(stored)) {
+      const names = stored[id];
+      if (names && typeof names === 'object' && Object.values(names).every((v) => typeof v === 'boolean')) out[id] = names;
     }
-    if (s.collapsedDefault) for (const p of PHASE_META) out[p.key] = true;
-    return out;
-  }
-  function migrateCollapsed(s) {
-    const out = {};
-    const src = s.collapsed;
-    if (!src || typeof src !== 'object') return out;
-    const nested = Object.keys(src).some((k) => src[k] && typeof src[k] === 'object');
-    if (nested) {
-      for (const k of Object.keys(src)) {
-        if (src[k] && typeof src[k] === 'object') out[k] = Object.assign({}, src[k]);
-      }
-      return out;
-    }
-    for (const p of PHASE_META) out[p.key] = Object.assign({}, src);
     return out;
   }
   let toasts = [];
   let toastSeq = 1;
-  let lastSyncTs = Date.now();
   let flashSet = new Set();
   let pendingBoard = null;
   let forceNextBoard = false;
@@ -148,10 +133,15 @@
   let refusedPatches = [];
   let pendingRender = false;
   let gateInFlight = false;
+  const DOUBLE_PRESS_MS = 600;
+  let lastGatePress = -DOUBLE_PRESS_MS;
   let reorderDrag = null;
-  let userQuery = saved.userQuery || '';
-  let viewQuery = typeof saved.viewQuery === 'string' ? saved.viewQuery : null;
-  function effectiveQuery() { return viewQuery === null ? userQuery : viewQuery; }
+  let panelDrag = null;
+  let pressTimer = null;
+  const PRESS_HOLD_MAX_MS = 5000;
+  const draggedSizes = {};
+  let userQuery = typeof saved.userQuery === 'string' ? saved.userQuery : '';
+  let focusNext = null;
   let searchRepaintTimer = null;
   const SEARCH_REPAINT_DELAY_MS = 120;
   function cancelSearchRepaint() {
@@ -165,7 +155,7 @@
     return ui[id];
   }
   function saveState() {
-    vscode.setState({ phase, overviewTag, overviewSelected, lastTag, tagGroups, collapsedDefault, collapsed, appliedCardsCollapsed, sections, composerOpen, composerTitle, composerText, composerGroomer, composerModel, composerGroomerEffort, composerEffort, composerReviewer, composerReviewerEffort, userQuery, viewQuery, heldAnswers, rescuedAnswers, rescuedFeedback });
+    vscode.setState({ openId, folds, onlyPhase, waitingOnly, overviewTag, lastTag, tagGroups, sections, composerOpen, composerTitle, composerText, composerGroomer, composerModel, composerGroomerEffort, composerEffort, composerReviewer, composerReviewerEffort, userQuery, heldAnswers, rescuedAnswers, rescuedFeedback });
   }
 
   function canonAnswer(v) {
@@ -269,6 +259,11 @@
     rescuedFeedback[taskId].value = value;
     saveState();
   }
+  function reopenTitle(t, value) {
+    const u = getUi(t.id);
+    if (t.isDraft) { u.editingDraft = true; u.draftText = value; }
+    else { u.editingTitle = true; u.titleDraft = value; }
+  }
   function applyRescues(incoming) {
     const queue = refusedPatches;
     refusedPatches = [];
@@ -276,16 +271,19 @@
       let t = null;
       for (const key in incoming.phases) t = t || (incoming.phases[key] || []).find((x) => x.id === patch.taskId) || null;
       if (!t) continue;
+      if (patch.field === 'title') { reopenTitle(t, patch.value); continue; }
       const target = rescueTarget(patch, t.feedback);
       if (!target) continue;
       if (target.kind === 'feedback') {
         rescuedFeedback[t.id] = { field: patch.field, value: patch.value, base: patch.base, itemIndex: patch.itemIndex };
+        unfoldSection(t.id, 'feedback');
       } else {
         const u = getUi(t.id);
         if (!u.answerDrafts) u.answerDrafts = {};
         if (!u.qaEditOpen) u.qaEditOpen = {};
         u.answerDrafts[target.index] = target.text;
         u.qaEditOpen[target.index] = true;
+        unfoldSection(t.id, 'questions');
       }
     }
     for (const taskId of Object.keys(rescuedFeedback)) {
@@ -296,59 +294,56 @@
     saveState();
   }
 
-  function phaseDefaultCollapsed() {
-    if (Object.prototype.hasOwnProperty.call(collapsedDefault, phase)) return !!collapsedDefault[phase];
-    return !(board && board.cardsStartCollapsed === false);
+  function shownPhases() { return onlyPhase === null ? PHASE_META : PHASE_META.filter((p) => p.key === onlyPhase); }
+  function isFolded(key) {
+    if (onlyPhase !== null) return key !== onlyPhase;
+    return Object.prototype.hasOwnProperty.call(folds, key) ? !!folds[key] : key === 'done';
   }
-  function applyCardsStartSetting(value) {
-    const v = value !== false;
-    if (appliedCardsCollapsed === v) return false;
-    const first = appliedCardsCollapsed === null;
-    appliedCardsCollapsed = v;
-    if (!first) {
-      for (const p of PHASE_META) {
-        collapsedDefault[p.key] = v;
-        collapsed[p.key] = {};
-      }
-    }
-    return true;
-  }
-  function phaseOverrides() {
-    if (!collapsed[phase]) collapsed[phase] = {};
-    return collapsed[phase];
-  }
-  function isCollapsed(id) {
-    const over = collapsed[phase];
-    return over && Object.prototype.hasOwnProperty.call(over, id) ? over[id] : phaseDefaultCollapsed();
-  }
-  function toggleCollapse(id) {
-    phaseOverrides()[id] = !isCollapsed(id);
+  function toggleFold(key) {
+    folds[key] = !isFolded(key);
     saveState();
     render();
   }
+  const NEW_GROUPS = [
+    { key: 'ready', label: 'Ready to promote' },
+    { key: 'ask', label: 'Needs answers' },
+    { key: 'plan', label: 'Being planned' },
+    { key: 'hold', label: 'On hold' },
+  ];
+  function groupOf(t) {
+    if (t.phase !== 'new') return null;
+    if (t.waitsFor === 'promote') return 'ready';
+    if (t.waitsFor === 'questions') return 'ask';
+    return isHeld(t) ? 'hold' : 'plan';
+  }
+  function isGroupFolded(group) {
+    if (isFiltered()) return false;
+    const key = 'new:' + group;
+    return Object.prototype.hasOwnProperty.call(folds, key) ? !!folds[key] : group === 'hold';
+  }
+  function toggleGroup(group) {
+    folds['new:' + group] = !isGroupFolded(group);
+    saveState();
+    render();
+  }
+  function shownOrder(key) {
+    const list = phaseList(key);
+    return key === 'new' ? NEW_GROUPS.flatMap((g) => list.filter((t) => groupOf(t) === g.key)) : list;
+  }
+  function peersOf(t) { return phaseList(t.phase).filter((x) => groupOf(x) === groupOf(t)); }
   function isSectionCollapsed(id, name) {
-    const over = sections[phase] && sections[phase][id];
+    const over = sections[id];
     if (over && Object.prototype.hasOwnProperty.call(over, name)) return !!over[name];
     return true;
   }
   function toggleSection(id, name) {
-    if (!sections[phase]) sections[phase] = {};
-    if (!sections[phase][id]) sections[phase][id] = {};
-    sections[phase][id][name] = !isSectionCollapsed(id, name);
+    if (!sections[id]) sections[id] = {};
+    sections[id][name] = !isSectionCollapsed(id, name);
     saveState();
     render();
   }
-  function setPhaseCollapsed(value) {
-    collapsedDefault[phase] = value;
-    collapsed[phase] = {};
-    saveState();
-    render();
-  }
-  function collapseAll() {
-    setPhaseCollapsed(true);
-  }
-  function expandAll() {
-    setPhaseCollapsed(false);
+  function unfoldSection(id, name) {
+    if (isSectionCollapsed(id, name)) sections[id] = { ...sections[id], [name]: false };
   }
   function post(msg) {
     vscode.postMessage(msg);
@@ -372,6 +367,7 @@
   function dismissToast(id) {
     toasts = toasts.filter((t) => t.id !== id);
     scheduleRender();
+    if (pendingRender && document.querySelector('.toasts')) repaintToasts();
   }
 
   function isEditing() {
@@ -383,7 +379,7 @@
     const root = document.getElementById('root');
     return !!sel && !sel.isCollapsed && !!root && root.contains(sel.anchorNode);
   }
-  function holdsRefresh() { return isEditing() || hasBoardSelection(); }
+  function holdsRefresh() { return isEditing() || hasBoardSelection() || panelDrag !== null || pressTimer !== null; }
 
   function scheduleRender() {
     if (holdsRefresh()) { pendingRender = true; return; }
@@ -413,34 +409,21 @@
       || (t.goals || '').toLowerCase().includes(q)
       || (t.approach || '').toLowerCase().includes(q);
   }
-  function isFiltered() { return !!effectiveQuery().trim(); }
-  function matchesQuery(t) { return taskMatches(t, effectiveQuery()); }
+  function matchesQuery(t) { return taskMatches(t, userQuery); }
+  function isSearching() { return !!userQuery.trim(); }
+  function isFiltered() { return isSearching() || waitingOnly; }
   function filterList(list) {
-    return effectiveQuery().trim() ? list.filter(matchesQuery) : list;
+    return isFiltered() ? list.filter((t) => matchesQuery(t) && (!waitingOnly || t.waitsFor)) : list;
   }
+  function phaseList(key) { return (board && board.phases[key]) || []; }
   function openSearch() {
-    if (!board || board.todoMissing || composerOpen) return;
+    if (!board || board.todoMissing) return;
     const input = document.getElementById('search-input');
     if (!input) return;
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
   }
-  function resetSearch() {
-    userQuery = '';
-    clearView();
-  }
-  function clearView() {
-    viewQuery = null;
-  }
-
-  function phaseAttention(key) {
-    if (!board) return false;
-    const list = board.phases[key] || [];
-    if (key === 'new') return list.some((t) => !t.isDraft);
-    if (key === 'feedback') return list.some((t) => t.questions.some((q) => !q.answered));
-    if (key === 'review') return list.length > 0;
-    return false;
-  }
+  function resetSearch() { userQuery = ''; }
 
   function defaultOpt(model) { return 'default (' + (model || 'opus') + ')'; }
   function workerDefaultOpt() { return defaultOpt(board && board.defaultWorkerModel); }
@@ -506,9 +489,11 @@
 
   function render() {
     cancelSearchRepaint();
+    panelDrag = null;
     const root = document.getElementById('root');
-    const scrollPane = root.querySelector('.pane');
-    const scrollTop = scrollPane ? scrollPane.scrollTop : 0;
+    const scrolls = captureScrolls(root);
+    const focusKey = focusNext || captureFocusKey();
+    focusNext = null;
     const activeField = captureActiveField();
     const activeSearch = captureActiveSearch();
     const activeToastBtn = captureActiveToastBtn();
@@ -518,14 +503,18 @@
       root.append(h('div', { class: 'pane-inner muted' }, 'Loading…'));
       return;
     }
-    const paneEl = renderPane(scrollTop);
-    root.append(renderTopbar(), paneEl, renderToasts());
-    paneEl.scrollTop = scrollTop;
+    const panel = renderPanel();
+    const stage = h('div', { class: 'stage ' + panelPosition() }, renderMain(), panel);
+    const edge = panel ? renderPanelEdge(stage, panel) : null;
+    if (edge) stage.insertBefore(edge.el, panel);
+    if (!board.todoMissing) root.append(renderTopbar());
+    root.append(stage, renderToasts());
+    if (edge) edge.measure();
+    root.querySelectorAll('textarea.field').forEach(autoGrow);
+    restoreScrolls(root, scrolls);
     if (activeSearch) restoreActiveSearch(activeSearch);
     if (activeToastBtn) restoreActiveToastBtn(activeToastBtn);
-    requestAnimationFrame(() => {
-      root.querySelectorAll('textarea.field').forEach(autoGrow);
-    });
+    if (focusKey) restoreFocusKey(focusKey);
     if (activeField) requestAnimationFrame(() => restoreActiveField(activeField));
     if (composerOpen && composerNeedsFocus) {
       composerNeedsFocus = false;
@@ -538,6 +527,39 @@
         if (caret != null) { try { ta.setSelectionRange(caret, caret); } catch (e) {  } }
       });
     }
+  }
+
+  function captureScrolls(root) {
+    const out = {};
+    root.querySelectorAll('[data-scroll]').forEach((el) => {
+      out[el.getAttribute('data-scroll')] = { top: el.scrollTop, left: el.scrollLeft };
+    });
+    return out;
+  }
+  function restoreScrolls(root, scrolls) {
+    root.querySelectorAll('[data-scroll]').forEach((el) => {
+      const at = scrolls[el.getAttribute('data-scroll')];
+      if (!at) return;
+      el.scrollTop = at.top;
+      el.scrollLeft = at.left;
+    });
+  }
+  function captureFocusKey() {
+    const el = document.activeElement;
+    return el && el.getAttribute && document.hasFocus() ? el.getAttribute('data-focus') : null;
+  }
+  function restoreFocusKey(key) {
+    const find = (name) => document.querySelector('[data-focus="' + name + '"]');
+    const usable = (name) => { const found = find(name); return found && !found.disabled ? found : null; };
+    let el = find(key);
+    if (el && el.disabled) el = find('panel:close');
+    if (!el && /^(card|gate|questions|grip):/.test(key)) el = cardFocusFallback(key.split(':').pop(), usable);
+    if (el) el.focus({ preventScroll: true });
+  }
+  function cardFocusFallback(taskId, usable) {
+    const t = findBoardTask(taskId);
+    const own = t ? usable('card:' + taskId) || usable('group:' + groupOf(t)) || usable('col:' + t.phase) : null;
+    return own || document.querySelector('.col-head') || usable('tags');
   }
 
   function captureActiveField() {
@@ -557,7 +579,7 @@
     if (a.qindex != null) sel += '[data-qindex="' + a.qindex + '"]';
     const el = document.querySelector(sel);
     if (!el) return;
-    el.focus();
+    el.focus({ preventScroll: true });
     if (a.start != null) { try { el.setSelectionRange(a.start, a.end); } catch (e) {  } }
   }
 
@@ -613,96 +635,203 @@
     cleanSwaps = cleanSwaps.concat(closing.filter((ed) => cleanSwaps.indexOf(ed) < 0));
   }, true);
 
-  function renderSearchBar(shownCount, totalCount) {
+  function renderSearchBar() {
+    const scope = onlyPhase === null ? 'Search all stories' : 'Search in ' + shownPhases()[0].label;
     const input = h('input', {
-      class: 'search-input', id: 'search-input', type: 'text', 'aria-label': 'Filter tasks in this tab',
-      placeholder: 'Filter this tab by id, title or story text…',
+      class: 'search-input', id: 'search-input', type: 'text', 'aria-label': scope,
+      placeholder: scope, title: 'Searches id, title and story text. Also: is:unanswered, is:draft, is:proposal, task:<id>, tag:<name>',
     });
-    input.value = effectiveQuery();
+    input.value = userQuery;
     input.addEventListener('input', (e) => {
       userQuery = e.target.value;
-      viewQuery = null;
       cancelSearchRepaint();
-      searchRepaintTimer = setTimeout(() => {
-        searchRepaintTimer = null;
-        saveState();
-        repaintSearch(input);
-      }, SEARCH_REPAINT_DELAY_MS);
+      scheduleSearchRepaint(input);
     });
     input.addEventListener('blur', () => {
-      if (searchRepaintTimer === null) return;
+      if (searchRepaintTimer === null || pressTimer !== null) return;
       cancelSearchRepaint();
       saveState();
       repaintSearch(input);
     });
-    const bar = h('div', { class: 'search-bar' }, input, h('span', { class: 'search-count muted-11' }));
-    updateSearchStatus(bar, shownCount, totalCount);
+    const bar = h('div', { class: 'search-bar' }, input, h('span', { class: 'search-count muted-11', role: 'status' }));
+    updateSearchStatus(bar);
     return bar;
   }
-  function updateSearchStatus(bar, shownCount, totalCount) {
-    const filtered = isFiltered();
-    bar.querySelector('.search-count').textContent = filtered
-      ? shownCount + ' of ' + totalCount + ' match' + (shownCount === 1 ? '' : 'es')
-      : 'Searching this tab';
+  function scheduleSearchRepaint(input) {
+    searchRepaintTimer = setTimeout(() => {
+      if (pressTimer !== null) { scheduleSearchRepaint(input); return; }
+      searchRepaintTimer = null;
+      saveState();
+      repaintSearch(input);
+    }, SEARCH_REPAINT_DELAY_MS);
+  }
+  function updateSearchStatus(bar) {
+    const searching = isSearching();
+    const total = shownPhases().reduce((n, p) => n + phaseList(p.key).length, 0);
+    const shown = shownPhases().reduce((n, p) => n + filterList(phaseList(p.key)).length, 0);
+    bar.classList[searching ? 'add' : 'remove']('searching');
+    bar.querySelector('.search-count').textContent = searching
+      ? shown + ' of ' + total + ' match' + (shown === 1 ? '' : 'es')
+      : '';
     const clear = bar.querySelector('.search-clear');
-    if (clear && !filtered) clear.remove();
-    if (!clear && filtered) {
+    if (clear && !searching) clear.remove();
+    if (!clear && searching) {
       bar.append(h('button', {
-        class: 'icon-btn search-clear', type: 'button', 'aria-label': 'Clear filter', title: 'Clear filter',
+        class: 'icon-btn search-clear', type: 'button', 'aria-label': 'Clear search', title: 'Clear search',
         onclick: () => { resetSearch(); saveState(); render(); },
       }, h('span', { class: 'codicon codicon-close' })));
     }
   }
 
-  function renderResults(list, full) {
-    const results = h('div', { class: 'results', 'data-filtered': String(isFiltered()) });
-    if (phase === 'done') {
-      results.append(renderDone(list));
-      return results;
-    }
-    const cards = h('div', { class: 'cards' }, list.map(renderListed));
-    if (reorderableTab(phase)) wireReorderDrop(cards);
-    results.append(cards);
-    updateEmptyNote(results, list, full);
-    return results;
-  }
-  function renderListed(t) { return t.isDraft ? renderDraft(t) : renderCard(t); }
-  function updateEmptyNote(results, list, full) {
-    const cards = results.querySelector('.cards');
-    if (cards.previousElementSibling) cards.previousElementSibling.remove();
-    if (list.length) return;
-    results.insertBefore(h('div', { class: 'muted-11' },
-      full.length ? 'No matches in this tab for “' + effectiveQuery().trim() + '”.' : 'Nothing here.'), cards);
+  function renderTopbar() {
+    const waiting = onlyPhase !== null ? phaseList(onlyPhase).filter((t) => t.waitsFor).length : board.badge ? board.badge.count : 0;
+    return h('div', { class: 'topbar' },
+      renderSearchBar(),
+      (board.tags || []).length ? h('button', {
+        class: 'btn-secondary tags-toggle', type: 'button', 'aria-pressed': overviewTag !== null ? 'true' : 'false', 'data-focus': 'tags',
+        'aria-label': 'Tag overview', title: overviewTag !== null ? 'Back to the board' : 'Open the tag overview',
+        onclick: () => { if (overviewTag !== null) closeTagOverview(); else openTagOverview(''); },
+      }, h('span', { class: 'codicon codicon-tag' }), h('span', { class: 'waits-label' }, 'Tags')) : null,
+      h('button', {
+        class: 'btn-secondary waits-toggle', type: 'button', 'aria-pressed': waitingOnly ? 'true' : 'false', 'data-focus': 'waits',
+        'aria-label': 'Waits on you: ' + waiting, title: 'Show only the stories that wait on you',
+        onclick: () => { waitingOnly = !waitingOnly; saveState(); render(); },
+      }, h('span', { class: 'waits-dot' + (waiting ? '' : ' none') }), h('span', { class: 'waits-label' }, 'Waits on you'), h('span', { class: 'waits-count' }, String(waiting))),
+      h('button', { class: 'btn-primary tb-new', type: 'button', 'aria-label': 'New Story', title: 'New Story', onclick: openComposer },
+        h('span', { class: 'codicon codicon-add' }), h('span', { class: 'tb-new-label' }, 'New Story')));
   }
 
-  function repaintSearch(input) {
-    const full = board.phases[phase] || [];
-    const list = filterList(full);
-    updateSearchStatus(input.parentNode, list.length, full.length);
-    const results = document.querySelector('.results');
-    let built;
-    if (phase === 'done' || results.dataset.filtered !== String(isFiltered())) {
-      built = [renderResults(list, full)];
-      results.replaceWith(built[0]);
+  function mainKind() {
+    if (board.todoMissing) return 'setup';
+    if (overviewTag !== null) return 'tags';
+    if (!isSearching() && PHASE_META.every((p) => !phaseList(p.key).length)) return 'steps';
+    return 'columns';
+  }
+  function renderMain() {
+    const kind = mainKind();
+    if (kind === 'columns') return renderColumns();
+    const pane = h('div', { class: 'pane', 'data-main': kind, 'data-scroll': kind });
+    const inner = h('div', { class: 'pane-inner' });
+    if (kind === 'setup') {
+      inner.append(h('div', { class: 'pane-title' }, 'No LoopBoard workspace yet'));
+      inner.append(h('div', { class: 'pane-explainer' }, 'This workspace has no .loopboard/ tracker. Initialize it to scaffold TODO.md, LOOP.md and tasks/ and get started.'));
+      inner.append(h('button', { class: 'btn-primary', type: 'button', style: { width: 'auto', padding: '0 16px' }, onclick: () => post({ type: 'createFiles' }) },
+        'Initialize LoopBoard workspace'));
     } else {
-      built = syncCards(results.querySelector('.cards'), list);
-      updateEmptyNote(results, list, full);
+      inner.append(kind === 'tags' ? renderTagOverview() : renderFirstSteps());
     }
-    for (const el of built) el.querySelectorAll('textarea.field').forEach(autoGrow);
+    pane.append(inner);
+    return pane;
+  }
+
+  const FIRST_STEPS = [
+    ['Write a story', 'Press New Story and describe what you want in plain words.'],
+    ['Start the loop', 'Press ▶ beside Orchestrator in the sidebar. Claude turns your text into a plan.'],
+    ['Answer its questions', 'They appear on the story, often with a suggested answer to click.'],
+    ['Promote', 'Happy with the plan? Promote moves it to Backlog and Claude builds it.'],
+    ['Review and approve', 'Read what was delivered. Send it back with feedback, or approve it.'],
+  ];
+  function renderFirstSteps() {
+    return h('div', { class: 'first-steps' },
+      h('div', { class: 'first-steps-title' }, 'From idea to reviewed code in five steps'),
+      h('ol', {}, FIRST_STEPS.map(([title, text], i) => h('li', {},
+        h('span', { class: 'first-steps-no' }, String(i + 1)),
+        h('div', {}, h('b', {}, title), h('div', { class: 'muted-11' }, text))))),
+      h('button', { class: 'btn-primary', type: 'button', onclick: openComposer }, 'New Story'));
+  }
+
+  function renderColumns() {
+    return h('div', { class: 'cols', 'data-main': 'columns', 'data-scroll': 'columns' }, shownPhases().map(renderColumn));
+  }
+  function renderColumn(meta) {
+    const folded = isFolded(meta.key);
+    const column = h('div', { class: 'col' + (folded ? ' folded' : ''), 'data-phase': meta.key },
+      h('button', {
+        class: 'col-head', type: 'button', title: onlyPhase === null ? meta.explainer : 'Show the whole board',
+        'aria-expanded': onlyPhase !== null ? null : folded ? 'false' : 'true', 'data-focus': 'col:' + meta.key,
+        onclick: () => { if (onlyPhase === null) toggleFold(meta.key); else showPhase('all'); },
+      }, h('i', { class: 'col-dot', style: { background: TAG_PHASE_COLOR[meta.key] } }), h('span', { class: 'col-name' }, meta.label), h('span', { class: 'phase-count' })),
+      folded ? null : renderResults(meta.key));
+    wirePhaseDrop(column, meta.key);
+    updateCount(column, meta.key);
+    return column;
+  }
+  function updateCount(column, key) {
+    const total = phaseList(key).length;
+    const shown = filterList(phaseList(key)).length;
+    column.classList[shown || onlyPhase !== null ? 'remove' : 'add']('bare');
+    column.querySelector('.phase-count').textContent = shown === total ? String(total) : shown + '/' + total;
+  }
+  function renderResults(key) {
+    const list = filterList(phaseList(key));
+    const results = h('div', { class: 'results', 'data-filtered': String(isFiltered()), 'data-scroll': 'col:' + key },
+      key === 'new' ? NEW_GROUPS.map((g) => renderGroup(g, list)) : renderCards(key, null, list), h('div', { class: 'col-note muted-11' }));
+    updateNote(results, key, list);
+    return results;
+  }
+  function renderCards(key, group, list) {
+    const cards = h('div', { class: 'cards' }, list.map(renderSmallCard));
+    if (reorderable(key)) wireReorderDrop(cards, key, group);
+    return cards;
+  }
+  function renderGroup(meta, all) {
+    const list = all.filter((t) => groupOf(t) === meta.key);
+    const folded = isGroupFolded(meta.key);
+    const el = h('div', { class: 'group', 'data-group': meta.key },
+      h('button', {
+        class: 'group-head', type: 'button', 'aria-expanded': folded ? 'false' : 'true', 'data-focus': 'group:' + meta.key,
+        disabled: isFiltered() ? true : null, onclick: () => toggleGroup(meta.key),
+      }, h('span', { class: 'codicon codicon-chevron-' + (folded ? 'right' : 'down') }), h('span', { class: 'group-name' }, meta.label), h('span', { class: 'phase-count' })),
+      folded ? null : renderCards('new', meta.key, list));
+    updateGroup(el, list);
+    return el;
+  }
+  function updateGroup(el, list) {
+    el.hidden = !list.length;
+    el.querySelector('.phase-count').textContent = String(list.length);
+  }
+  function updateNote(results, key, list) {
+    const total = phaseList(key).length;
+    results.querySelector('.col-note').textContent = list.length
+      ? (key === 'done' && total >= DONE_SHOWN ? 'The newest ' + DONE_SHOWN + '. Older ones are in DONE.md.' : '')
+      : total ? 'No match' : 'Empty';
+  }
+  const DONE_SHOWN = 50;
+
+  function repaintSearch(input) {
+    updateSearchStatus(input.parentNode);
+    const main = document.querySelector('[data-main]');
+    if (overviewTag !== null && isSearching()) { overviewTag = null; saveState(); }
+    if (main.dataset.main !== mainKind()) main.replaceWith(renderMain());
+    else if (mainKind() === 'columns') document.querySelectorAll('.col').forEach(repaintColumn);
+    repaintStoryNav();
     repaintToasts();
+  }
+  function repaintColumn(column) {
+    const key = column.dataset.phase;
+    updateCount(column, key);
+    const results = column.querySelector('.results');
+    if (!results) return;
+    if (results.dataset.filtered !== String(isFiltered())) { results.replaceWith(renderResults(key)); return; }
+    const list = filterList(phaseList(key));
+    if (key === 'new') {
+      results.querySelectorAll('.group').forEach((el) => {
+        const own = list.filter((t) => groupOf(t) === el.dataset.group);
+        updateGroup(el, own);
+        const cards = el.querySelector('.cards');
+        if (cards) syncCards(cards, own);
+      });
+    } else syncCards(results.querySelector('.cards'), list);
+    updateNote(results, key, list);
   }
   function syncCards(cards, list) {
     const wanted = new Set(list.map((t) => t.id));
-    for (const card of Array.from(cards.children)) if (!wanted.has(card.dataset.task)) card.remove();
-    const built = [];
+    for (const card of Array.from(cards.children)) if (!wanted.has(card.dataset.card)) card.remove();
     let at = cards.firstElementChild;
     for (const t of list) {
-      if (at && at.dataset.task === t.id) { at = at.nextElementSibling; continue; }
-      const card = renderListed(t);
-      cards.insertBefore(card, at);
-      built.push(card);
+      if (at && at.dataset.card === t.id) { at = at.nextElementSibling; continue; }
+      cards.insertBefore(renderSmallCard(t), at);
     }
-    return built;
   }
   function repaintToasts() {
     const old = document.querySelector('.toasts');
@@ -710,78 +839,201 @@
     if (drawn !== toasts.map((t) => t.id).join()) old.replaceWith(renderToasts());
   }
 
-  function renderTopbar() {
-    const bar = h('div', { class: 'topbar' });
-    bar.append(h('div', { class: 'tb-heading' },
-      h('div', { class: 'rail-title' }, board.workspaceName)));
-
-    const tabs = h('div', { class: 'tabs' });
-    for (const meta of PHASE_META) {
-      const selected = phase === meta.key && !composerOpen && !overviewSelected;
-      const count = (board.phases[meta.key] || []).length;
-      const tab = h('button', {
-        class: 'tab' + (selected ? ' selected' : '') + (meta.key === 'done' ? ' done-tab' : ''),
-        type: 'button',
-        'aria-current': selected ? 'true' : 'false',
-        onclick: () => { phase = meta.key; composerOpen = false; overviewSelected = false; clearView(); saveState(); render(); },
-      });
-      tab.append(h('span', { class: 'codicon codicon-split-horizontal tab-icon' }));
-      tab.append(h('span', { class: 'tab-label' }, meta.label));
-      if (phaseAttention(meta.key)) {
-        tab.append(h('span', { class: 'attn-dot pulse' }));
-        tab.append(h('span', { class: 'sr-only' }, 'needs your attention'));
-      }
-      tab.append(h('span', { class: 'phase-count' }, String(count)));
-      tabs.append(tab);
-    }
-    if (overviewTag !== null) {
-      const selected = overviewSelected && !composerOpen;
-      tabs.append(h('span', { class: 'tab tag-tab' + (selected ? ' selected' : '') },
+  function plainTitle(t) { return t.isDraft ? draftHeadline(t) || t.id : t.title.replace(/^\[x\]\s*/, ''); }
+  function renderSmallCard(t) {
+    const u = getUi(t.id);
+    const open = openId === t.id && !composerOpen;
+    const card = h('div', {
+      class: 'card' + (!t.waitsFor && isHeld(t) ? ' on-hold' : '') + (t.waitsFor ? ' waits' : '') + (open ? ' on' : '') + (u.conflict ? ' conflict' : '') + (u.acting ? ' acting' : ''),
+      'data-card': t.id,
+    },
+      t._flash ? h('div', { class: 'flash-overlay flash' }) : null,
+      h('div', { class: 'card-top' }, dragHandle(t),
         h('button', {
-          class: 'tag-tab-btn', type: 'button', 'aria-current': selected ? 'true' : 'false',
-          onclick: () => openTagOverview(overviewTag),
-        }, '# ' + overviewTag),
-        h('button', {
-          class: 'icon-btn tag-tab-close', type: 'button', 'aria-label': 'Close tag overview', title: 'Close tag overview',
-          onclick: closeTagOverview,
-        }, icon(SVG.x))));
+          class: 'card-open', type: 'button', title: plainTitle(t), 'aria-current': open ? 'true' : null, 'data-focus': 'card:' + t.id,
+          onclick: () => { focusNext = 'panel:close'; openStory(t.id); },
+        }, h('span', { class: 'card-name' }, plainTitle(t)))),
+      h('div', { class: 'card-meta' }, h('span', { class: 'card-id' }, t.id), dependencyChips(t), tagNodes(t, false)),
+      h('div', { class: 'card-foot' }, cardStatus(t), cardAction(t)));
+    if (t.phase !== 'done') wireAttachDropAndPaste(card, t.id, t.isDraft ? undefined : (file) => attachToFeedback(t.id, file));
+    return card;
+  }
+  function cardAction(t) {
+    const button = t.waitsFor === 'promote' ? promoteButton(t, () => commitGate(t, 'promote', true))
+      : t.waitsFor === 'review' ? approveButton(t)
+      : t.phase === 'backlog' ? demoteButton(t, 'secondary') : null;
+    if (!button) return null;
+    button.setAttribute('data-focus', 'gate:' + t.phase + ':' + t.id);
+    button.addEventListener('pointerdown', (e) => { if (e.button === 0) button.focus({ preventScroll: true }); });
+    return button;
+  }
+  const WAIT_ICON = { questions: 'comment-discussion', review: 'eye', promote: 'check-all' };
+  function cardStatus(t) {
+    const waits = t.waitsFor;
+    const armed = t.autoPromote && waits !== 'promote'
+      ? h('span', { class: 'card-armed', title: 'Promotes automatically once every question is answered and folded in' }, icon(SVG.spinner, 'spin')) : null;
+    const words = [waits ? h('span', { class: 'codicon codicon-' + WAIT_ICON[waits] }) : null,
+      h('span', {}, waits ? waitsLabel(t) : nextLine(t))];
+    return h('div', { class: 'card-status' + (waits ? ' waits' : '') },
+      waits === 'questions'
+        ? h('button', { class: 'card-questions', type: 'button', title: 'Open the questions', 'data-focus': 'questions:' + t.id, onclick: () => openQuestions(t.id) }, words)
+        : words, armed);
+  }
+  function openQuestions(taskId) {
+    unfoldSection(taskId, 'questions');
+    focusNext = 'fold:' + taskId + ':questions';
+    openStory(taskId);
+    setTimeout(() => {
+      const panel = document.querySelector('.story .qa-panel');
+      if (panel) panel.scrollIntoView({ block: 'start' });
+    }, 30);
+  }
+  function waitsLabel(t) {
+    if (t.waitsFor === 'review') return 'Read and approve';
+    if (t.waitsFor === 'promote') return 'Ready';
+    const s = questionStatus(t);
+    const open = Math.max(1, s.total - s.answered);
+    return open + (open === 1 ? ' question' : ' questions');
+  }
+  function isHeld(t) { return t.groomer === GROOMER_HOLD && (t.phase === 'new' || t.phase === 'feedback'); }
+  function nextLine(t) {
+    if (t.phase === 'done') return t.completed || '';
+    if (t.phase === 'inprogress') return 'Working';
+    if (isHeld(t)) return 'On hold';
+    if (t.isDraft) return 'Will be planned';
+    if (t.feedback.length) return t.phase === 'new' ? 'Feedback gets folded in' : 'Goes back to work';
+    if (t.phase === 'backlog') {
+      const unmet = (t.dependsOn || []).filter((d) => d.phase !== 'done');
+      const waiting = unmet.filter((d) => d.phase).length;
+      if (waiting) return 'Waits for ' + (waiting === 1 ? 'another story' : waiting + ' stories');
+      return unmet.length ? 'Dependency not found' : 'In line';
     }
-    bar.append(tabs);
-
-    bar.append(h('button', {
-      class: 'btn-secondary tb-collapse-all', type: 'button',
-      onclick: () => (phaseDefaultCollapsed() ? expandAll() : collapseAll()),
-    }, phaseDefaultCollapsed() ? 'Expand all' : 'Collapse all'));
-
-    bar.append(h('div', { class: 'rail-sync', id: 'sync-line' }, syncText()));
-
-    bar.append(h('button', { class: 'btn-primary tb-new', type: 'button', onclick: () => { composerOpen = true; overviewSelected = false; composerNeedsFocus = true; resetSearch(); saveState(); render(); } },
-      'New Story'));
-    return bar;
+    return t.questions.length ? 'Answers get folded in' : 'Returns to Backlog';
+  }
+  function refreshCardStatus(t) {
+    const old = document.querySelector('[data-card="' + t.id + '"] .card-status');
+    if (old) old.replaceWith(cardStatus(t));
   }
 
-  function renderPane(scrollTop) {
-    const pane = h('div', { class: 'pane' });
-    const inner = h('div', { class: 'pane-inner' });
-    if (board.todoMissing) {
-      inner.append(h('div', { class: 'pane-title' }, 'No LoopBoard workspace yet'));
-      inner.append(h('div', { class: 'pane-explainer' }, 'This workspace has no .loopboard/ tracker. Initialize it to scaffold TODO.md, LOOP.md and tasks/ and get started.'));
-      inner.append(h('button', { class: 'btn-primary', type: 'button', style: { width: 'auto', padding: '0 16px' }, onclick: () => post({ type: 'createFiles' }) },
-        'Initialize LoopBoard workspace'));
-    } else if (composerOpen) {
-      inner.append(renderComposer());
-    } else if (overviewSelected && overviewTag !== null) {
-      inner.append(renderTagOverview());
-    } else {
-      const meta = PHASE_META.find((m) => m.key === phase);
-      inner.append(h('div', { class: 'pane-title' }, meta.label));
-      inner.append(h('div', { class: 'pane-explainer' }, meta.explainer));
-      const full = board.phases[phase] || [];
-      const list = filterList(full);
-      inner.append(renderSearchBar(list.length, full.length), renderResults(list, full));
-    }
-    pane.append(inner);
-    return pane;
+  const PANEL_SIZE = {
+    right: { size: 470, min: 300, axis: 'clientX', side: 'width', grow: 'ArrowLeft', shrink: 'ArrowRight' },
+    bottom: { size: 340, min: 160, axis: 'clientY', side: 'height', grow: 'ArrowUp', shrink: 'ArrowDown' },
+  };
+  const PANEL_LEAVES = 48;
+  const PANEL_KEY_STEP = 24;
+  function panelPosition() { return board && board.storyPanel && board.storyPanel.position === 'bottom' ? 'bottom' : 'right'; }
+  function panelSize() {
+    const position = panelPosition();
+    return draggedSizes[position] || (board.storyPanel && board.storyPanel.sizes[position]) || PANEL_SIZE[position].size;
+  }
+  function renderPanelEdge(stage, panel) {
+    const position = panelPosition();
+    const spec = PANEL_SIZE[position];
+    const edge = h('div', {
+      class: 'panel-edge', role: 'separator', tabindex: '0', 'aria-label': 'Resize the story panel', 'data-focus': 'panel:edge',
+      'aria-orientation': position === 'right' ? 'vertical' : 'horizontal', title: 'Drag to resize, double-click to reset',
+    });
+    const room = () => stage.getBoundingClientRect()[spec.side] - PANEL_LEAVES;
+    const measure = () => {
+      const max = Math.max(0, Math.round(room()));
+      edge.setAttribute('aria-valuemin', String(Math.min(spec.min, max)));
+      edge.setAttribute('aria-valuemax', String(max));
+      edge.setAttribute('aria-valuenow', String(Math.min(panelSize(), max)));
+    };
+    const resize = (size) => {
+      draggedSizes[position] = Math.round(Math.max(spec.min, Math.min(size, room())));
+      stage.style.setProperty('--panel-size', draggedSizes[position] + 'px');
+      measure();
+    };
+    const keep = () => post({ type: 'panelSize', position, size: draggedSizes[position] });
+    const drawnSize = () => panel.getBoundingClientRect()[spec.side];
+    edge.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      edge.setPointerCapture(e.pointerId);
+      panelDrag = { from: e[spec.axis], size: drawnSize(), moved: false };
+    });
+    edge.addEventListener('pointermove', (e) => {
+      if (!panelDrag) return;
+      panelDrag.moved = true;
+      resize(panelDrag.size + panelDrag.from - e[spec.axis]);
+    });
+    edge.addEventListener('lostpointercapture', () => {
+      if (!panelDrag) return;
+      const moved = panelDrag.moved;
+      panelDrag = null;
+      if (moved) keep();
+      flushDeferred();
+    });
+    edge.addEventListener('dblclick', () => { resize(spec.size); keep(); });
+    edge.addEventListener('keydown', (e) => {
+      if (e.key !== spec.grow && e.key !== spec.shrink) return;
+      e.preventDefault();
+      resize(drawnSize() + (e.key === spec.grow ? PANEL_KEY_STEP : -PANEL_KEY_STEP));
+      keep();
+    });
+    edge.addEventListener('focus', measure);
+    stage.style.setProperty('--panel-size', panelSize() + 'px');
+    return { el: edge, measure };
+  }
+  function panelPositionButton() {
+    const next = panelPosition() === 'right' ? 'bottom' : 'right';
+    const label = next === 'bottom' ? 'Move the panel to the bottom' : 'Move the panel to the right';
+    return h('button', {
+      class: 'icon-btn', type: 'button', 'aria-label': label, title: label, 'data-focus': 'panel:position',
+      onclick: () => {
+        board.storyPanel = { sizes: {}, ...board.storyPanel, position: next };
+        post({ type: 'panelPosition', position: next });
+        render();
+      },
+    }, h('span', { class: 'codicon codicon-layout-' + (next === 'bottom' ? 'panel' : 'sidebar-right') }));
+  }
+
+  function renderPanel() {
+    const t = !composerOpen && openId !== null ? findBoardTask(openId) : null;
+    if (!t && !composerOpen) return null;
+    return h('aside', { class: 'drawer', 'aria-label': composerOpen ? 'New story' : 'Story', 'data-scroll': composerOpen ? 'composer' : 'story:' + t.id },
+      composerOpen ? renderComposer() : renderStory(t));
+  }
+  function renderStory(t) { return t.phase === 'done' ? renderDone(t) : t.isDraft ? renderDraft(t) : renderCard(t); }
+  function closePanelButton(label) {
+    return h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', title: label, 'data-focus': 'panel:close', onclick: closePanel },
+      h('span', { class: 'codicon codicon-close' }));
+  }
+  function deleteButton(label, onclick) {
+    return h('button', { class: 'icon-btn story-delete', type: 'button', 'aria-label': label, title: label, onclick }, h('span', { class: 'codicon codicon-trash' }));
+  }
+  function storyHead(t, action, del) {
+    const meta = PHASE_META.find((p) => p.key === t.phase);
+    return h('div', { class: 'story-head' },
+      closePanelButton('Close'),
+      storyNav(t.id),
+      panelPositionButton(),
+      h('span', { class: 'tag-status', style: { background: TAG_PHASE_COLOR[t.phase] } }, meta.label),
+      h('span', { class: 'spacer' }),
+      action,
+      del);
+  }
+  function storyNav(id) {
+    const step = (dir, label, glyph, target) => h('button', {
+      class: 'icon-btn', type: 'button', 'aria-label': label, title: label, 'data-focus': 'panel:' + dir, disabled: target ? null : true,
+      onclick: () => { focusNext = 'panel:' + dir; openStory(target); },
+    }, h('span', { class: 'codicon codicon-' + glyph }));
+    const near = neighbours(id);
+    return h('span', { class: 'story-nav' }, step('prev', 'Previous story', 'chevron-up', near.prev), step('next', 'Next story', 'chevron-down', near.next));
+  }
+  function repaintStoryNav() {
+    const old = document.querySelector('.story-nav');
+    if (old && openId !== null) old.replaceWith(storyNav(openId));
+  }
+  function neighbours(id) {
+    const groups = overviewTag !== null
+      ? PHASE_META.map((p) => (((board.tagOverviews || {})[overviewTag] || { phases: {} }).phases[p.key] || []).filter((r) => findBoardTask(r.id)))
+      : PHASE_META.map((p) => shownOrder(p.key).filter((t) => t.id === id || (!isFolded(p.key) && !(groupOf(t) && isGroupFolded(groupOf(t))) && filterList([t]).length)));
+    const ids = groups.flat().map((t) => t.id);
+    const at = ids.indexOf(id);
+    if (at < 0) return { prev: null, next: ids[0] || null };
+    return { prev: ids[at - 1] || null, next: ids[at + 1] || null };
   }
 
   function composerRouting() {
@@ -800,11 +1052,13 @@
       sel.append(o);
     }
     sel.addEventListener('change', (e) => onchange(normModelValue(e.target.value, leadOpt)));
-    return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+    return h('span', { class: 'routing-pick' },
       h('span', { class: 'muted-11' }, label), sel);
   }
 
-  function closeComposer() { composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting(); composerAttachments = []; phase = 'new'; resetSearch(); saveState(); render(); }
+  function clearComposer() { composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting(); composerAttachments = []; }
+  function closeComposer() { composerOpen = false; clearComposer(); saveState(); render(); }
+  function openComposer() { composerOpen = true; openId = null; composerNeedsFocus = true; saveState(); render(); }
 
   function renderComposer() {
     const area = h('textarea', {
@@ -830,7 +1084,7 @@
         sel.append(o);
       }
       sel.addEventListener('change', (e) => onchange(isGroomer ? normGroomerValue(e.target.value, defOpt) : normModelValue(e.target.value, defOpt)));
-      return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+      return h('span', { class: 'routing-pick' },
         h('span', { class: 'muted-11' }, label), sel);
     };
     const commitDraft = () => {
@@ -907,81 +1161,54 @@
         input.click();
       },
     }, '＋ Attach');
-    const reviewEffortSpan = plainComposerSelect('Review effort', composerReviewerEffort, effortDefaultOpt(board && board.defaultReviewerEffort), EFFORT_VALUES, (v) => { composerReviewerEffort = v; saveState(); });
+    const picked = () => { saveState(); models.querySelector('.desc-preview').textContent = modelsSummary(composerRouting()); };
+    const reviewEffortSpan = plainComposerSelect('Review effort', composerReviewerEffort, effortDefaultOpt(board && board.defaultReviewerEffort), EFFORT_VALUES, (v) => { composerReviewerEffort = v; picked(); });
     reviewEffortSpan.querySelector('select').disabled = reviewsNothing(composerReviewer);
-    return h('div', {},
+    const models = modelsBox(composerRouting(), composerModelsOpen, 'models:composer', () => { composerModelsOpen = !composerModelsOpen; render(); },
+      h('div', { class: 'card-selects' },
+        modelSelect('Groom with', composerGroomer, groomerDefaultOpt(), (v) => { composerGroomer = v; picked(); }, true),
+        plainComposerSelect('Groom effort', composerGroomerEffort, effortDefaultOpt(board && board.defaultGroomerEffort), EFFORT_VALUES, (v) => { composerGroomerEffort = v; picked(); }),
+        modelSelect('Work with', composerModel, workerDefaultOpt(), (v) => { composerModel = v; picked(); }),
+        plainComposerSelect('Work effort', composerEffort, effortDefaultOpt(board && board.defaultWorkerEffort), EFFORT_VALUES, (v) => { composerEffort = v; picked(); }),
+        plainComposerSelect('Review with', composerReviewer, reviewerDefaultOpt(), reviewerValues(), (v) => {
+          composerReviewer = v; picked();
+          reviewEffortSpan.querySelector('select').disabled = reviewsNothing(v);
+        }),
+        reviewEffortSpan));
+    return h('div', { class: 'story composer' },
+      h('div', { class: 'story-head' }, closePanelButton('Close, your text is kept'), panelPositionButton()),
+      h('div', { class: 'story-body' },
       h('div', { class: 'composer-header' }, 'New story'),
-      h('div', { class: 'pane-explainer' }, 'Describe the story in your own words — an agent structures it for you.'),
+      h('div', { class: 'pane-explainer' }, 'Claude turns it into a problem, a plan and goals.'),
       titleInput,
       area,
       pendingEl,
+      models,
       h('div', { class: 'composer-actions' },
         saveBtn,
-        h('button', { class: 'btn-secondary', type: 'button', onclick: () => { composerOpen = false; composerSaving = false; composerTitle = ''; composerText = ''; resetComposerRouting(); composerAttachments = []; saveState(); render(); } }, 'Cancel'),
-        attachBtn,
-        modelSelect('Groom with', composerGroomer, groomerDefaultOpt(), (v) => { composerGroomer = v; saveState(); }, true),
-        plainComposerSelect('Groom effort', composerGroomerEffort, effortDefaultOpt(board && board.defaultGroomerEffort), EFFORT_VALUES, (v) => { composerGroomerEffort = v; saveState(); }),
-        modelSelect('Work with', composerModel, workerDefaultOpt(), (v) => { composerModel = v; saveState(); }),
-        plainComposerSelect('Work effort', composerEffort, effortDefaultOpt(board && board.defaultWorkerEffort), EFFORT_VALUES, (v) => { composerEffort = v; saveState(); }),
-        plainComposerSelect('Review with', composerReviewer, reviewerDefaultOpt(), reviewerValues(), (v) => {
-          composerReviewer = v; saveState();
-          reviewEffortSpan.querySelector('select').disabled = reviewsNothing(v);
-        }),
-        reviewEffortSpan,
-        h('span', { class: 'muted-11' }, 'Saved into the New column as a draft. No formatting needed. ⌘V pastes screenshots.'))
-    );
+        h('button', { class: 'btn-secondary', type: 'button', onclick: closeComposer }, 'Cancel'),
+        attachBtn),
+      h('div', { class: 'muted-11 composer-note' }, 'Saved into the New column as a draft. No formatting needed. ⌘V pastes screenshots.')));
   }
 
-  function renderDone(list) {
-    const wrap = h('div', {});
-    if (list.length === 0 && effectiveQuery().trim()) {
-      wrap.append(h('div', { class: 'muted-11' }, 'No matches in this tab for “' + effectiveQuery().trim() + '”.'));
-      return wrap;
-    }
-    for (const t of list) {
-      const u = getUi(t.id);
-      const doneSections = [
-        ['delivered', 'Delivered', t.delivered],
-        ['problem', 'Problem', t.problem],
-        ['description', 'Description', t.description],
-        ['goals', 'Goals', t.goals],
-        ['approach', 'Approach', t.approach],
-      ].filter(([, , text]) => text && text.trim());
-      const hasDetail = doneSections.length > 0;
-      const toggleOpen = () => { u.doneOpen = !u.doneOpen; render(); };
-      const row = h('div', {
-        class: 'done-row-item' + (hasDetail ? ' clickable' : ''),
-        onclick: hasDetail ? toggleOpen : undefined,
-      },
-        icon(SVG.checkGreen),
-        h('span', { class: 'done-title' }, t.title.replace(/^\[x\]\s*/, '')),
-        idChip(t.id),
-        h('span', { class: 'chip mono', style: { background: 'none', opacity: 1, padding: 0 } }, t.completed || ''));
-      if (t.links && t.links.length) row.append(linkAnchor(t.links[0]));
-      const doneTags = tagNodes(t, false);
-      if (doneTags) row.append(doneTags);
-      if (hasDetail) {
-        row.append(h('button', {
-          class: 'icon-btn done-chevron' + (u.doneOpen ? ' open' : ''), type: 'button',
-          'aria-expanded': u.doneOpen ? 'true' : 'false',
-          'aria-label': u.doneOpen ? 'Collapse details' : 'Expand details',
-          title: u.doneOpen ? 'Collapse details' : 'Expand details',
-          onclick: (e) => { e.stopPropagation(); toggleOpen(); },
-        }, icon(SVG.chevron)));
-      }
-      row.append(h('button', {
-        class: 'icon-btn', type: 'button', 'aria-label': 'Delete from archive', title: 'Delete from archive',
-        onclick: (e) => { e.stopPropagation(); post({ type: 'gate', taskId: t.id, action: 'deleteDone' }); },
-      }, icon(SVG.x)));
-      wrap.append(row);
-      if (hasDetail && u.doneOpen) {
-        const detail = h('div', { class: 'done-detail' });
-        for (const [name, label, text] of doneSections) detail.append(renderReadOnlySection(t, name, label, text));
-        wrap.append(detail);
-      }
-    }
-    wrap.append(h('div', { class: 'muted-11', style: { padding: '12px 0' } }, 'Showing last 50'));
-    return wrap;
+  function renderDone(t) {
+    const doneSections = [
+      ['delivered', 'Delivered', t.delivered],
+      ['problem', 'Problem', t.problem],
+      ['description', 'Description', t.description],
+      ['goals', 'Goals', t.goals],
+      ['approach', 'Approach', t.approach],
+    ].filter(([, , text]) => text && text.trim());
+    const body = h('div', { class: 'story-body' },
+      h('div', { class: 'card-title static' }, plainTitle(t)),
+      h('div', { class: 'chips' }, idChip(t.id),
+        h('span', { class: 'chip mono' }, 'done ' + (t.completed || '')),
+        (t.links || []).map(linkAnchor),
+        tagNodes(t, false)));
+    for (const [name, label, text] of doneSections) body.append(renderReadOnlySection(t, name, label, text));
+    return h('div', { class: 'story done', 'data-task': t.id },
+      storyHead(t, null, deleteButton('Delete from archive', () => post({ type: 'gate', taskId: t.id, action: 'deleteDone' }))),
+      body);
   }
 
   function normTag(name) {
@@ -1093,7 +1320,7 @@
 
   function tagNodes(t, editable) {
     const nodes = (t.tags || []).map((name) => tagChip(t, name, editable));
-    if (editable && (!isCollapsed(t.id) || getUi(t.id).tagAdding)) nodes.push(tagAdder(t));
+    if (editable) nodes.push(tagAdder(t));
     return nodes.length ? h('span', { class: 'tag-cluster' }, nodes) : null;
   }
 
@@ -1104,20 +1331,19 @@
   };
   function openTagOverview(tag) {
     if (!board) return;
-    const inUse = board.tagsInUse || [];
-    const name = normTag(tag || '') || (inUse.includes(lastTag) ? lastTag : (inUse[0] || ''));
+    const known = (board.tags || []).map((g) => g.name);
+    const name = normTag(tag || '') || (known.includes(lastTag) ? lastTag : ((board.tagsInUse || [])[0] || known[0] || ''));
     if (!name) return;
+    onlyPhase = null;
     overviewTag = name;
     lastTag = name;
-    overviewSelected = true;
     composerOpen = false;
-    clearView();
+    openId = null;
     saveState();
     render();
   }
   function closeTagOverview() {
     overviewTag = null;
-    overviewSelected = false;
     saveState();
     render();
   }
@@ -1126,12 +1352,12 @@
     const tag = overviewTag;
     const wrap = h('div', { class: 'tag-ov' });
     const pill = (name, big) => h('span', { class: 'tagpill ' + tagColorClass(tagColor(name)) + (big ? ' big' : '') }, name);
-    wrap.append(h('div', { class: 'pane-title tag-ov-head' }, 'Tag overview', pill(tag, true)));
+    wrap.append(h('div', { class: 'pane-title tag-ov-head' }, 'Tag overview', pill(tag, true),
+      h('button', { class: 'btn-secondary tag-ov-close', type: 'button', 'aria-label': 'Close tag overview', title: 'Close tag overview', onclick: closeTagOverview }, 'Back to the board')));
     wrap.append(h('div', { class: 'pane-explainer' }, 'Every task carrying this tag, across all phases'));
 
-    const inUse = (board.tags || []).filter((g) => (board.tagsInUse || []).includes(g.name));
     const picker = h('div', { class: 'tag-picker' });
-    for (const g of inUse) {
+    for (const g of board.tags || []) {
       const total = g.open + g.done;
       const pct = total ? Math.round(100 * g.done / total) : 0;
       picker.append(h('button', {
@@ -1178,7 +1404,7 @@
       const folded = !!tagGroups[p.key];
       const group = h('div', { class: 'tag-group', id: 'tag-group-' + p.key });
       group.append(h('button', {
-        class: 'tag-ghead', type: 'button', 'aria-expanded': folded ? 'false' : 'true',
+        class: 'tag-ghead', type: 'button', 'aria-expanded': folded ? 'false' : 'true', 'data-focus': 'group:' + p.key,
         onclick: () => { tagGroups[p.key] = !folded; saveState(); render(); },
       }, h('span', { class: 'tag-caret' }, folded ? '▸' : '▾'),
       h('span', { class: 'tag-status', style: { background: TAG_PHASE_COLOR[p.key] } }, p.label),
@@ -1186,8 +1412,8 @@
       if (!folded) {
         for (const r of rows) {
           group.append(h('button', {
-            class: 'tag-row', type: 'button', title: 'Open ' + r.id + ' on the ' + p.label + ' tab',
-            onclick: () => revealTask(r.id, p.key, false, 'task:' + r.id),
+            class: 'tag-row', type: 'button', title: 'Open ' + r.id,
+            onclick: () => revealTask(r.id, p.key),
           },
           h('span', { class: 'tag-ring', style: { borderColor: TAG_PHASE_COLOR[p.key], background: p.key === 'done' ? TAG_PHASE_COLOR[p.key] : 'none' } }),
           h('span', { class: 'chip mono' }, r.id),
@@ -1232,7 +1458,6 @@
 
   function renderDraft(t) {
     const u = getUi(t.id);
-    const isCollapsedCard = isCollapsed(t.id);
     let textEl;
     const draftView = () => h('button', { class: 'draft-text draft-text-btn', type: 'button', title: 'Click to edit',
       onclick: () => { u.editingDraft = true; u.draftText = t.title; u.draftNeedsFocus = true; render(); } }, t.title);
@@ -1299,54 +1524,35 @@
     if ((t.description || '').trim()) {
       const paths = extractAttachments(t.description, t.id).map((a) => a.path);
       const desc = paths.length ? stripAttachmentLinks(t.description, paths) : t.description;
-      descEl = desc ? h('div', { class: 'done-detail-text draft-desc', style: { marginTop: '8px' }, html: mdToHtml(desc) }) : null;
-      if (descEl) descEl.querySelectorAll('a[data-mdlink]').forEach((a) => {
-        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); post({ type: 'openLink', url: a.getAttribute('data-mdlink') }); });
-      });
+      descEl = desc ? renderReadOnlySection(t, 'description', 'Description', desc) : null;
     }
 
-    let cls = 'card draft';
-    if (isCollapsedCard) cls += ' collapsed';
-
-    const card = h('div', { class: cls, 'data-task': t.id },
+    const card = h('div', { class: 'story draft' + (u.conflict ? ' conflict' : ''), 'data-task': t.id },
       t._flash ? h('div', { class: 'flash-overlay flash' }) : null,
-      h('div', { class: 'card-head' },
-        dragHandle(t),
-        h('button', {
-          class: 'icon-btn collapse-toggle', type: 'button',
-          'aria-expanded': isCollapsedCard ? 'false' : 'true',
-          'aria-label': isCollapsedCard ? 'Expand draft' : 'Collapse draft',
-          title: isCollapsedCard ? 'Expand draft' : 'Collapse draft',
-          onclick: () => toggleCollapse(t.id),
-        }, icon(SVG.chevron)),
-        icon(SVG.robot, 'muted head-icon'),
-        h('div', { class: 'draft-head-main', style: { flex: '1' } },
-          h('div', { class: 'draft-head-row', style: { display: 'flex', alignItems: 'center', gap: '8px' } },
-            h('span', { class: 'draft-badge' }, 'Draft'),
-            idChip(t.id),
-            holdBadge(t),
-            h('span', { class: 'muted-11 draft-headline', title: draftHeadline(t) || undefined }, draftHeadline(t) || (t.groomer === GROOMER_HOLD
-              ? 'on hold: pick a groomer to have the loop structure this into a story'
-              : 'the loop will structure this into a story'))),
-          h('div', { class: 'chips draft-tags' }, tagNodes(t, true)),
-          isCollapsedCard ? null : h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', marginBottom: '8px', flexWrap: 'wrap' } },
-            h('span', { class: 'muted-11' }, 'Groom with'),
-            groomSel,
-            groomEffortSelect(t),
-            h('span', { class: 'muted-11' }, 'Work with'),
-            workSel,
-            workEffortSelect(t),
-            h('span', { class: 'muted-11' }, 'Review with'),
-            reviewSelect(t),
-            reviewEffortSelect(t)),
-          isCollapsedCard ? null : textEl,
-          isCollapsedCard ? null : descEl,
-          isCollapsedCard ? null : attachEl,
-          isCollapsedCard || !(t.questions.length || rescuedAnswers[t.id]) ? null : renderQuestions(t),
-          isCollapsedCard ? null : renderFeedback(t),
-          isCollapsedCard ? null : h('div', { class: 'muted-11', style: { marginTop: '8px' } }, 'added ' + (t.added || ''))),
-        promoteButton(t, null),
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete draft', title: 'Delete draft', onclick: () => post({ type: 'gate', taskId: t.id, action: 'delete' }) }, icon(SVG.x))));
+      storyHead(t, promoteButton(t, null), deleteButton('Delete draft', () => post({ type: 'gate', taskId: t.id, action: 'delete' }))),
+      h('div', { class: 'story-body' },
+        textEl,
+        h('div', { class: 'chips' },
+          h('span', { class: 'draft-badge' }, 'Draft'),
+          idChip(t.id),
+          holdBadge(t),
+          t.added ? h('span', { class: 'chip mono' }, 'added ' + t.added) : null,
+          dependencyChips(t),
+          tagNodes(t, true)),
+        modelPicks(t, h('div', { class: 'card-selects' },
+          h('span', { class: 'muted-11' }, 'Groom with'),
+          groomSel,
+          groomEffortSelect(t),
+          h('span', { class: 'muted-11' }, 'Work with'),
+          workSel,
+          workEffortSelect(t),
+          h('span', { class: 'muted-11' }, 'Review with'),
+          reviewSelect(t),
+          reviewEffortSelect(t))),
+        t.questions.length || rescuedAnswers[t.id] ? renderQuestions(t) : null,
+        renderFeedback(t),
+        descEl,
+        attachEl));
     wireAttachDropAndPaste(card, t.id);
     return card;
   }
@@ -1394,22 +1600,24 @@
       if (liveSave) liveSave.disabled = live.value.trim().length === 0;
       return;
     }
-    if (isCollapsed(taskId)) { phaseOverrides()[taskId] = false; saveState(); render(); }
+    if (openId !== taskId || composerOpen) openStory(taskId);
     if (u.feedbackOpen) {
       const draft = u.feedbackDraft || '';
       u.feedbackDraft = draft + (draft && !/\s$/.test(draft) ? ' ' : '') + link;
       keepRescuedFeedback(taskId, u.feedbackDraft);
       u.feedbackNeedsFocus = true;
+      unfoldSection(taskId, 'feedback');
       render();
       return;
     }
     openFeedbackComposer(u, -1, link);
   }
-  function findBoardTask(taskId) {
-    if (!board) return null;
-    for (const key in board.phases) for (const t of board.phases[key]) if (t.id === taskId) return t;
+  function findIn(source, taskId) {
+    if (!source) return null;
+    for (const key in source.phases) for (const t of source.phases[key]) if (t.id === taskId) return t;
     return null;
   }
+  function findBoardTask(taskId) { return findIn(board, taskId); }
   function applyAttachedMirror(taskId, msg) {
     const t = findBoardTask(taskId);
     if (!t) return;
@@ -1420,8 +1628,10 @@
     repaintCard(t);
   }
   function repaintCard(t) {
+    const small = document.querySelector('[data-card="' + t.id + '"]');
+    if (small) small.replaceWith(renderSmallCard(t));
     const old = document.querySelector('[data-task="' + t.id + '"]');
-    if (!old) { scheduleRender(); return; }
+    if (!old) { if (!small) scheduleRender(); return; }
     const active = document.activeElement;
     let restore = null;
     if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'SELECT') && old.contains(active)) {
@@ -1443,18 +1653,18 @@
     el.focus();
     if (restore.start != null) { try { el.setSelectionRange(restore.start, restore.end); } catch (e) {  } }
   }
-  function reorderableTab(key) {
-    return (key === 'new' || key === 'backlog') && !effectiveQuery().trim()
-      && !!board && (board.phases[key] || []).length > 1;
+  function reorderable(key) {
+    return (key === 'new' || key === 'backlog') && !isFiltered() && phaseList(key).length > 1;
   }
   function dragHandle(t) {
-    if (!reorderableTab(t.phase)) return null;
-    return h('span', {
-      class: 'drag-handle codicon codicon-gripper', draggable: 'true', role: 'img',
-      title: 'Drag to reorder — the loops take this tab top down', 'aria-label': 'Drag to reorder',
+    if (!reorderable(t.phase) || peersOf(t).length < 2) return null;
+    return h('button', {
+      class: 'drag-handle codicon codicon-gripper', type: 'button', draggable: 'true', 'data-focus': 'grip:' + t.id,
+      title: 'Drag, or press the up and down arrow keys, to change the order. The loops take the top story first.',
+      'aria-label': 'Move ' + plainTitle(t) + '. The up and down arrow keys work too.',
       ondragstart: (e) => {
         const card = e.currentTarget.closest('.card');
-        reorderDrag = { taskId: t.id, phase: t.phase };
+        reorderDrag = { taskId: t.id, phase: t.phase, group: groupOf(t) };
         e.dataTransfer.setData(REORDER_TYPE, t.id);
         e.dataTransfer.effectAllowed = 'move';
         if (card) { e.dataTransfer.setDragImage(card, 12, 12); card.classList.add('dragging'); }
@@ -1465,23 +1675,57 @@
         if (card) card.classList.remove('dragging');
         showDropLine(document, undefined);
       },
+      onkeydown: (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        postReorder(t.id, t.phase, groupOf(t), keyAnchor(peersOf(t).map((x) => x.id), t.id, e.key));
+      },
     });
+  }
+  // `null` is the end of the shown group; the index holds all groups of New in one list, so it becomes the entry after the last peer.
+  function postReorder(taskId, phase, group, anchor) {
+    if (anchor === undefined || gateInFlight) return;
+    let beforeId = anchor;
+    if (anchor === null) {
+      const others = phaseList(phase).filter((x) => x.id !== taskId);
+      const next = others[others.map(groupOf).lastIndexOf(group) + 1];
+      beforeId = next ? next.id : null;
+    }
+    gateInFlight = true;
+    post({ type: 'reorder', taskId, phase, beforeId });
+  }
+  function keyAnchor(ids, id, key) {
+    const at = ids.indexOf(id);
+    if (key === 'ArrowUp') return at > 0 ? ids[at - 1] : undefined;
+    if (at < 0 || at === ids.length - 1) return undefined;
+    return at + 2 < ids.length ? ids[at + 2] : null;
   }
   function showDropLine(root, anchor) {
     for (const c of root.querySelectorAll('.drop-before, .drop-after')) c.classList.remove('drop-before', 'drop-after');
     if (anchor === undefined || root === document) return;
-    const cards = Array.from(root.children).filter((c) => c.dataset && c.dataset.task);
-    const target = anchor === null ? cards[cards.length - 1] : cards.find((c) => c.dataset.task === anchor);
+    const cards = Array.from(root.children).filter((c) => c.dataset && c.dataset.card);
+    const target = anchor === null ? cards[cards.length - 1] : cards.find((c) => c.dataset.card === anchor);
     if (target) target.classList.add(anchor === null ? 'drop-after' : 'drop-before');
   }
-  function wireReorderDrop(list) {
+  function wirePhaseDrop(column, phase) {
+    const foreign = (e) => !!reorderDrag && reorderDrag.phase !== phase && isReorderDrag(e.dataTransfer);
+    column.addEventListener('dragover', (e) => { if (foreign(e)) e.preventDefault(); });
+    column.addEventListener('drop', (e) => {
+      if (!foreign(e)) return;
+      e.preventDefault();
+      reorderDrag = null;
+      pushToast('info', 'Phases change with Promote, Approve or Demote, not by dragging.');
+    });
+  }
+  function wireReorderDrop(list, phase, group) {
+    const mine = (e) => !!reorderDrag && reorderDrag.phase === phase && reorderDrag.group === group && isReorderDrag(e.dataTransfer);
     const anchorAt = (y) => {
-      const cards = Array.from(list.children).filter((c) => c.dataset && c.dataset.task);
+      const cards = Array.from(list.children).filter((c) => c.dataset && c.dataset.card);
       const mids = cards.map((c) => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; });
-      return reorderAnchor(cards.map((c) => c.dataset.task), mids, reorderDrag.taskId, y);
+      return reorderAnchor(cards.map((c) => c.dataset.card), mids, reorderDrag.taskId, y);
     };
     list.addEventListener('dragover', (e) => {
-      if (!reorderDrag || !isReorderDrag(e.dataTransfer)) return;
+      if (!mine(e)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       showDropLine(list, anchorAt(e.clientY));
@@ -1490,15 +1734,13 @@
       if (!list.contains(e.relatedTarget)) showDropLine(list, undefined);
     });
     list.addEventListener('drop', (e) => {
-      if (!reorderDrag || !isReorderDrag(e.dataTransfer)) return;
+      if (!mine(e)) return;
       e.preventDefault();
       showDropLine(list, undefined);
       const beforeId = anchorAt(e.clientY);
       const drag = reorderDrag;
       reorderDrag = null;
-      if (beforeId === undefined || gateInFlight) return;
-      gateInFlight = true;
-      post({ type: 'reorder', taskId: drag.taskId, phase: drag.phase, beforeId });
+      postReorder(drag.taskId, drag.phase, drag.group, beforeId);
     });
   }
   function wireAttachDropAndPaste(card, taskId, onFile) {
@@ -1629,9 +1871,10 @@
   function renderAttachmentsArea(t) {
     const items = extractAttachments(t.isDraft ? (t.title || '') + '\n' + (t.description || '') : t.description, t.id);
     if (!items.length) return null;
-    return h('div', { style: { marginTop: '8px' } },
-      h('div', { class: 'muted-11', style: { marginBottom: '4px' } }, 'Attachments'),
-      h('div', { class: 'qa-attachments' }, items.map((it) => attachmentChip(it, t.isDraft ? () => detachAttachment(t.id, it.path) : null))));
+    const folded = isSectionCollapsed(t.id, 'attachments');
+    return h('div', { class: 'attachments-wrap' },
+      countedHead(t.id, 'attachments', 'Attachments', items.length + (items.length === 1 ? ' file' : ' files'), folded ? items.map((it) => it.label).join(', ') : ''),
+      folded ? null : h('div', { class: 'qa-attachments' }, items.map((it) => attachmentChip(it, t.isDraft ? () => detachAttachment(t.id, it.path) : null))));
   }
   function renderFieldAttachmentsArea(text, commit, ownerId) {
     const items = extractAttachments(text, ownerId);
@@ -1644,29 +1887,9 @@
   function renderCard(t) {
     const u = getUi(t.id);
     const variant = t.phase;
-    const isCollapsedCard = isCollapsed(t.id);
-    let cls = 'card';
-    if (variant === 'feedback') cls += ' feedback';
-    else if (variant === 'review') cls += ' review';
-    if (u.conflict) cls += ' conflict';
-    if (isCollapsedCard) cls += ' collapsed';
-    if (u.acting) cls += ' acting';
-    const card = h('div', { class: cls, 'data-task': t.id });
+    const card = h('div', { class: 'story' + (u.conflict ? ' conflict' : '') + (u.acting ? ' acting' : ''), 'data-task': t.id });
     if (t._flash) card.append(h('div', { class: 'flash-overlay flash' }));
-
-    const head = h('div', { class: 'card-head' });
-
-    const grip = dragHandle(t);
-    if (grip) head.append(grip);
-    head.append(h('button', {
-      class: 'icon-btn collapse-toggle', type: 'button',
-      'aria-expanded': isCollapsedCard ? 'false' : 'true',
-      'aria-label': isCollapsedCard ? 'Expand card' : 'Collapse card',
-      title: isCollapsedCard ? 'Expand card' : 'Collapse card',
-      onclick: () => toggleCollapse(t.id),
-    }, icon(SVG.chevron)));
-
-    head.append(h('span', { class: 'codicon codicon-project card-type-icon' }));
+    const body = h('div', { class: 'story-body' });
 
     const titleWrap = h('div', { class: 'card-title-wrap' });
     const titleView = () => h('button', { class: 'card-title', type: 'button', onclick: () => { u.editingTitle = true; u.titleDraft = t.title; u.titleNeedsFocus = true; render(); } }, t.title);
@@ -1699,7 +1922,7 @@
     } else {
       titleWrap.append(titleView());
     }
-    head.append(titleWrap);
+    body.append(titleWrap);
 
     const workDefOpt = workerDefaultOpt();
     const workVal = t.model || workDefOpt;
@@ -1719,7 +1942,7 @@
       groomSel.append(o);
     }
     groomSel.addEventListener('change', (e) => commitSelect(t, 'groomer', normGroomerValue(e.target.value, groomDefOpt)));
-    const selectsRow = h('div', { class: 'card-selects', style: { display: 'flex', alignItems: 'center', gap: '6px', marginTop: '8px', flexWrap: 'wrap' } },
+    const selectsRow = h('div', { class: 'card-selects' },
       h('span', { class: 'muted-11' }, 'Groom with'),
       groomSel,
       groomEffortSelect(t),
@@ -1729,93 +1952,113 @@
       h('span', { class: 'muted-11' }, 'Review with'),
       reviewSelect(t),
       reviewEffortSelect(t));
-    if (variant === 'new') {
-      const commitPromote = () => {
-        if (gateInFlight) return;
-        gateInFlight = true;
-        if (t.questions.length > 0) {
-          post({ type: 'gate', taskId: t.id, action: 'promote' });
-        } else {
-          getUi(t.id).acting = true;
-          card.classList.add('acting');
-          post({ type: 'gate', taskId: t.id, action: 'promote' });
-        }
-      };
-      head.append(promoteButton(t, commitPromote));
-    }
+    let action = null;
+    if (variant === 'new') action = promoteButton(t, () => commitGate(t, 'promote', t.questions.length === 0));
     if (variant === 'backlog') {
-      head.append(h('button', {
-        class: 'btn-sm primary demote-btn', type: 'button',
-        'aria-label': 'Demote to New', title: 'Demote to New',
-        onclick: () => {
-          if (gateInFlight) return;
-          gateInFlight = true;
-          getUi(t.id).acting = true;
-          card.classList.add('acting');
-          post({ type: 'gate', taskId: t.id, action: 'demote' });
-        },
-      }, icon(SVG.undo), 'Demote'));
+      action = demoteButton(t, 'primary');
     }
     if (variant === 'review') {
-      const commitAccept = () => {
-        if (gateInFlight) return;
-        gateInFlight = true;
-        getUi(t.id).acting = true;
-        card.classList.add('acting');
-        post({ type: 'gate', taskId: t.id, action: 'accept' });
-      };
-      head.append(makeGateButton({
-        class: 'btn-sm primary approve-btn', type: 'button',
-        'aria-label': 'Approve — accept and archive to DONE.md', title: 'Approve — accept and archive to DONE.md',
-      }, commitAccept, icon(SVG.check), 'Approve'));
+      action = approveButton(t);
     }
-    head.append(h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete task', title: 'Delete task', onclick: () => post({ type: 'gate', taskId: t.id, action: 'delete' }) }, icon(SVG.x)));
-    card.append(head);
+    card.append(storyHead(t, action, deleteButton('Delete task', () => post({ type: 'gate', taskId: t.id, action: 'delete' }))), body);
     wireAttachDropAndPaste(card, t.id, (file) => attachToFeedback(t.id, file));
 
-    card.append(renderChips(t));
+    body.append(renderChips(t));
 
-    if (u.acting) card.append(h('div', { class: 'working' }, h('span', { class: 'loop-dot on pulse' }), 'working…'));
+    if (u.acting) body.append(h('div', { class: 'working' }, h('span', { class: 'loop-dot on pulse' }), 'working…'));
 
-    if (!isCollapsedCard) {
-      card.append(selectsRow);
-
-      if (!t.hasDetailFile) {
-        card.append(h('div', { class: 'muted-11', style: { marginTop: '6px' } }, 'No detail file yet — tasks/' + t.id + '.md is created on the first edit.'));
-      }
-
-      if (t.unparsedLines) {
-        const btn = h('button', { class: 'chip button', type: 'button', onclick: () => { u.unparsedOpen = !u.unparsedOpen; render(); } },
-          t.unparsedLines.length + ' unparsed line' + (t.unparsedLines.length === 1 ? '' : 's'), icon(SVG.chevron));
-        const chipRow = card.querySelector('.chips');
-        chipRow.insertBefore(btn, chipRow.querySelector('.tag-cluster'));
-        if (u.unparsedOpen) {
-          card.append(h('div', { class: 'unparsed-box' },
-            h('div', { class: 'unparsed-text' }, t.unparsedLines.join('\n')),
-            h('div', { class: 'unparsed-help' }, 'Kept verbatim in TODO.md — edit the file directly to fix them.')));
-        }
-      }
-
-      for (const [name, label] of STORY_SECTIONS) {
-        if ((t[name] || '').trim()) card.append(renderReadOnlySection(t, name, label, t[name]));
-      }
-
-      const attArea = renderAttachmentsArea(t);
-      if (attArea) card.append(attArea);
-
-      if (variant === 'inprogress') {
-        card.append(h('div', { class: 'working' }, h('span', { class: 'loop-dot on pulse' }), 'Worker is on it · last activity today'));
-      }
-
-      if (variant === 'feedback' || (variant === 'new' && ((t.questions && t.questions.length) || rescuedAnswers[t.id]))) card.append(renderQuestions(t));
-
-      const reviewEl = variant === 'review' ? renderReview(t) : null;
-      if (reviewEl) card.append(reviewEl);
-
-      card.append(renderFeedback(t));
+    if (!t.hasDetailFile) {
+      body.append(h('div', { class: 'muted-11', style: { marginTop: '6px' } }, 'No detail file yet: tasks/' + t.id + '.md is created on the first edit.'));
     }
 
+    if (t.unparsedLines) {
+      const btn = h('button', { class: 'chip button', type: 'button', 'aria-expanded': u.unparsedOpen ? 'true' : 'false', 'data-focus': 'unparsed:' + t.id, onclick: () => { u.unparsedOpen = !u.unparsedOpen; render(); } },
+        t.unparsedLines.length + ' unparsed line' + (t.unparsedLines.length === 1 ? '' : 's'), icon(SVG.chevron));
+      const chipRow = card.querySelector('.chips');
+      chipRow.insertBefore(btn, chipRow.querySelector('.tag-cluster'));
+      if (u.unparsedOpen) {
+        body.append(h('div', { class: 'unparsed-box' },
+          h('div', { class: 'unparsed-text' }, t.unparsedLines.join('\n')),
+          h('div', { class: 'unparsed-help' }, 'Kept verbatim in TODO.md. Edit the file directly to fix them.')));
+      }
+    }
+
+    if (variant === 'inprogress') {
+      body.append(h('div', { class: 'working' }, h('span', { class: 'loop-dot on pulse' }), 'Worker is on it · last activity today'));
+    }
+
+    body.append(modelPicks(t, selectsRow));
+    if (variant === 'feedback' || (variant === 'new' && ((t.questions && t.questions.length) || rescuedAnswers[t.id]))) body.append(renderQuestions(t));
+    body.append(renderFeedback(t));
+
+    const reviewEl = variant === 'review' ? renderReview(t) : null;
+    if (reviewEl) body.append(reviewEl);
+
+    for (const [name, label] of STORY_SECTIONS) {
+      if ((t[name] || '').trim()) body.append(renderReadOnlySection(t, name, label, t[name]));
+      else body.append(missingSection(label));
+    }
+
+    const attArea = renderAttachmentsArea(t);
+    if (attArea) body.append(attArea);
+
     return card;
+  }
+
+  function isRepeatedPress() {
+    const now = Date.now();
+    const repeated = now - lastGatePress < DOUBLE_PRESS_MS;
+    lastGatePress = now;
+    return repeated;
+  }
+  function releaseRefresh() {
+    if (isEditing()) document.activeElement.blur();
+    if (hasBoardSelection()) document.getSelection().removeAllRanges();
+  }
+  function commitGate(t, action, acting) {
+    if (isRepeatedPress()) return;
+    releaseRefresh();
+    if (gateInFlight) return;
+    gateInFlight = true;
+    if (acting) {
+      getUi(t.id).acting = true;
+      document.querySelectorAll('[data-task="' + t.id + '"], [data-card="' + t.id + '"]').forEach((el) => el.classList.add('acting'));
+    }
+    post({ type: 'gate', taskId: t.id, action });
+  }
+
+  function demoteButton(t, look) {
+    return h('button', {
+      class: 'btn-sm ' + look + ' demote-btn', type: 'button',
+      'aria-label': 'Demote to New', title: 'Demote to New',
+      onclick: () => commitGate(t, 'demote', true),
+    }, icon(SVG.undo), 'Demote');
+  }
+  function approveButton(t) {
+    return makeGateButton({
+      class: 'btn-sm primary approve-btn', type: 'button',
+      'aria-label': 'Approve: accept and archive to DONE.md', title: 'Approve: accept and archive to DONE.md',
+    }, () => commitGate(t, 'accept', true), icon(SVG.check), 'Approve');
+  }
+
+  function modelsSummary(r) {
+    const pick = (value, fallback, effort, fallbackEffort) => (value || fallback || 'opus') + ' ' + (effort || fallbackEffort || 'medium');
+    return [
+      'Groom ' + (r.groomer === GROOMER_HOLD ? 'on hold' : pick(r.groomer, board.defaultGroomerModel, r.groomerEffort, board.defaultGroomerEffort)),
+      'Work ' + pick(r.model, board.defaultWorkerModel, r.effort, board.defaultWorkerEffort),
+      'Review ' + (reviewsNothing(r.reviewer) ? NO_REVIEW : pick(r.reviewer, board.defaultReviewerModel, r.reviewerEffort, board.defaultReviewerEffort)),
+    ].join(' · ');
+  }
+  function modelsBox(picks, open, focusKey, toggle, row) {
+    return h('div', { class: 'model-picks' },
+      h('button', {
+        class: 'desc-head model-picks-btn', type: 'button', 'aria-expanded': open ? 'true' : 'false', 'data-focus': focusKey,
+        title: 'Model and effort for planning, building and reviewing this story', onclick: toggle,
+      }, h('span', { class: 'head-mark' }, icon(SVG.chevron)), h('span', { class: 'section-title' }, 'Models'), h('span', { class: 'desc-preview' }, modelsSummary(picks))),
+      open ? row : null);
+  }
+  function modelPicks(t, row) {
+    return modelsBox(t, !isSectionCollapsed(t.id, 'models'), 'models:' + t.id, () => toggleSection(t.id, 'models'), row);
   }
 
   function holdBadge(t) {
@@ -1867,6 +2110,24 @@
     return { label: dep.draft ? 'Draft' : meta.label, color: colors[meta.key], icon: null, unmet: true };
   }
 
+  function dependencyChips(t) {
+    return (t.dependsOn || []).map((dep) => {
+      const state = dependencyState(dep, PHASE_META, TAG_PHASE_COLOR);
+      const tip = 'Open ' + dep.id + ' (' + state.label + ')';
+      return h('button', {
+        class: 'chip dep' + (state.unmet ? ' unmet' : ''), type: 'button', title: tip, 'aria-label': tip,
+        onclick: () => {
+          if (!dep.phase) { pushToast('warning', dep.id + ' not found'); return; }
+          focusNext = 'panel:close';
+          revealTask(dep.id, dep.phase);
+        },
+      }, 'depends on ' + dep.id + ' ',
+      state.icon ? h('span', { class: 'codicon codicon-' + state.icon }) : null,
+      state.color ? h('span', { class: 'tag-status', style: { background: state.color } }, state.label) : null,
+      state.icon === 'warning' ? ' ' + state.label : null);
+    });
+  }
+
   function renderChips(t) {
     const chips = h('div', { class: 'chips' });
     chips.append(idChip(t.id));
@@ -1880,20 +2141,7 @@
       chips.append(h('span', { class: 'chip mono help', title: t.worklog.join(', ') }, t.worklog.length + ' active day' + (t.worklog.length === 1 ? '' : 's')));
     }
     for (const link of t.links || []) chips.append(linkAnchor(link));
-    for (const dep of t.dependsOn || []) {
-      const state = dependencyState(dep, PHASE_META, TAG_PHASE_COLOR);
-      const tip = 'Filter to ' + dep.id + ' (' + state.label + ')';
-      chips.append(h('button', {
-        class: 'chip dep' + (state.unmet ? ' unmet' : ''), type: 'button', title: tip, 'aria-label': tip,
-        onclick: () => {
-          if (!dep.phase) { pushToast('warning', dep.id + ' not found'); return; }
-          revealTask(dep.id, dep.phase, false, 'task:' + dep.id);
-        },
-      }, 'depends on ' + dep.id + ' ',
-      state.icon ? h('span', { class: 'codicon codicon-' + state.icon }) : null,
-      state.color ? h('span', { class: 'tag-status', style: { background: state.color } }, state.label) : null,
-      state.icon === 'warning' ? ' ' + state.label : null));
-    }
+    chips.append(...dependencyChips(t));
     const tags = tagNodes(t, true);
     if (tags) chips.append(tags);
     return chips;
@@ -1906,9 +2154,17 @@
     return h('button', {
       class: 'icon-btn collapse-toggle', type: 'button',
       'aria-expanded': folded ? 'false' : 'true',
-      'aria-label': verb + label, title: verb + label,
+      'aria-label': verb + label, title: verb + label, 'data-focus': 'fold:' + taskId + ':' + name,
       onclick: () => toggleSection(taskId, name),
     }, icon(SVG.chevron));
+  }
+
+  function countedHead(taskId, name, label, count, preview) {
+    return h('div', { class: 'desc-head' },
+      sectionToggle(taskId, name, label.toLowerCase()),
+      h('div', { class: 'section-title' }, label),
+      count ? h('span', { class: 'qa-count' }, count) : null,
+      preview ? h('div', { class: 'desc-preview', title: preview }, preview) : null);
   }
 
   function descPreview(text) {
@@ -1930,6 +2186,10 @@
 
   const STORY_SECTIONS = [['problem', 'Problem'], ['description', 'Description'], ['goals', 'Goals'], ['approach', 'Approach']];
 
+  function missingSection(label) {
+    return h('div', { class: 'desc-wrap missing' },
+      h('div', { class: 'desc-head' }, h('div', { class: 'section-title' }, label), h('div', { class: 'desc-preview' }, 'Not written yet')));
+  }
   function renderReadOnlySection(t, name, label, text) {
     const wrap = h('div', { class: 'desc-wrap' });
     const folded = isSectionCollapsed(t.id, name);
@@ -1983,7 +2243,8 @@
       pendingEl.hidden = !s.regroomPending;
       countEl.title = s.waiting ? WAIT_TIP : '';
       meter.title = s.waiting ? WAIT_TIP : 'Progress';
-      const card = panel.closest('.card');
+      refreshCardStatus(t);
+      const card = panel.closest('.story');
       const oldChip = card && card.querySelector('.chips [data-qchip]');
       const newChip = oldChip && questionChip(t);
       if (newChip) oldChip.replaceWith(newChip);
@@ -2236,6 +2497,7 @@
   }
 
   function openFeedbackComposer(u, edit, text) {
+    unfoldSection(u.taskId, 'feedback');
     const pending = (u.feedbackDraft || '').trim();
     if (u.feedbackOpen && pending && pending !== (u.feedbackEdit >= 0 ? u.feedbackBase : '')) {
       u.feedbackNeedsFocus = true;
@@ -2341,14 +2603,23 @@
       u.feedbackBase = rescued.base;
       u.feedbackDraft = rescued.text;
     }
-    const wrap = h('div', { class: 'feedback-wrap' });
+    const folded = isSectionCollapsed(t.id, 'feedback');
+    const typed = u.feedbackOpen && differsFrom(u.feedbackDraft, u.feedbackEdit >= 0 ? u.feedbackBase : '') ? u.feedbackDraft : '';
+    const foldable = items.length > 0 || (u.feedbackOpen && (!folded || !!typed));
+    const wrap = h('div', { class: 'feedback-wrap' + (foldable && folded ? ' folded' : '') });
+    if (foldable) {
+      wrap.append(countedHead(t.id, 'feedback', 'Feedback', items.length ? items.length + (items.length === 1 ? ' entry' : ' entries') : '',
+        !folded ? '' : typed ? 'Not saved: ' + typed : descPreview(items[0])));
+    }
     let editAt = -1;
     if (u.feedbackOpen && u.feedbackEdit >= 0) {
       editAt = items[u.feedbackEdit] === u.feedbackBase ? u.feedbackEdit : items.indexOf(u.feedbackBase);
     }
-    items.forEach((text, i) => wrap.append(i === editAt ? renderFeedbackComposer(t, u) : renderFeedbackRow(t, u, text, i)));
-    if (u.feedbackOpen && editAt < 0) wrap.append(renderFeedbackComposer(t, u));
-    wrap.append(makeGateButton({ class: 'feedback-add', type: 'button' }, () => openFeedbackComposer(u, -1, ''), '＋ Feedback'));
+    if (!folded) {
+      items.forEach((text, i) => wrap.append(i === editAt ? renderFeedbackComposer(t, u) : renderFeedbackRow(t, u, text, i)));
+      if (u.feedbackOpen && editAt < 0) wrap.append(renderFeedbackComposer(t, u));
+    }
+    wrap.append(makeGateButton({ class: 'feedback-add', type: 'button', 'data-focus': foldable ? 'add:' + t.id : 'fold:' + t.id + ':feedback' }, () => openFeedbackComposer(u, -1, ''), '＋ Feedback'));
     return wrap;
   }
 
@@ -2370,15 +2641,6 @@
     ta.style.height = Math.max(ta.scrollHeight, 34) + 'px';
   }
 
-  function syncText() {
-    const secs = Math.round((Date.now() - lastSyncTs) / 1000);
-    return 'last synced ' + secs + 's ago';
-  }
-  setInterval(() => {
-    const el = document.getElementById('sync-line');
-    if (el) el.textContent = syncText();
-  }, 1000);
-
   window.addEventListener('message', (event) => {
     const msg = event.data;
     if (msg.type === 'board') {
@@ -2394,7 +2656,7 @@
     } else if (msg.type === 'toast') {
       if (msg.kind === 'sameFieldConflict') forceNextBoard = true;
       if (msg.taskId) { getUi(msg.taskId).conflict = true; setTimeout(() => { getUi(msg.taskId).conflict = false; scheduleRender(); }, 3000); }
-      const action = msg.taskId ? { label: 'Review', onClick: () => { revealTask(msg.taskId); } } : null;
+      const action = msg.taskId ? { label: 'Review', onClick: () => revealTask(msg.taskId) } : null;
       pushToast(msg.level, msg.text, action, msg.icon);
     } else if (msg.type === 'patchResult') {
       const patch = pendingPatches[msg.reqId];
@@ -2406,11 +2668,14 @@
     } else if (msg.type === 'draftResult') {
       if (!composerSaving) return;
       composerSaving = false;
+      if (msg.status === 'applied') { folds.new = false; folds[composerGroomer === GROOMER_HOLD ? 'new:hold' : 'new:plan'] = false; if (onlyPhase !== 'new') onlyPhase = null; resetSearch(); waitingOnly = false; }
       if (msg.status === 'applied') closeComposer();
       else { composerNeedsFocus = true; render(); }
     } else if (msg.type === 'reveal') {
       if (typeof msg.tag === 'string') openTagOverview(msg.tag);
-      else revealTask(msg.taskId, msg.phase, msg.composer, msg.search);
+      else if (msg.composer) openComposer();
+      else if (msg.columns) showPhase(msg.columns);
+      else if (msg.taskId) revealTask(msg.taskId, msg.phase);
     } else if (msg.type === 'attachStaged' || msg.type === 'attachRemoved') {
       const onStaged = pendingAttach[msg.reqId];
       delete pendingAttach[msg.reqId];
@@ -2429,8 +2694,7 @@
     applyRescues(incoming);
     pendingRender = false;
     board = incoming;
-    if (applyCardsStartSetting(incoming.cardsStartCollapsed)) saveState();
-    lastSyncTs = Date.now();
+    if (openId !== null && !findBoardTask(openId)) { openId = null; saveState(); }
     gateInFlight = false;
     for (const id in ui) ui[id].acting = false;
     for (const key in board.phases) for (const t of board.phases[key]) t._flash = flashSet.has(t.id);
@@ -2451,61 +2715,108 @@
   }
   function stripFlash(t) { const { _flash, ...rest } = t; return rest; }
 
-  function revealTask(taskId, targetPhase, openComposer, search) {
+  function showPhase(key) {
     if (!board) return;
-    if (openComposer) {
-      phase = targetPhase || 'new';
-      overviewSelected = false;
-      composerOpen = true;
-      composerSaving = false;
-      composerTitle = '';
-      composerText = '';
-      resetComposerRouting();
-      composerAttachments = [];
-      composerNeedsFocus = true;
-      saveState();
-      render();
-      return;
-    }
-    let found = targetPhase;
-    if (!found) {
-      for (const key in board.phases) if ((board.phases[key] || []).some((t) => t.id === taskId)) { found = key; break; }
-    }
-    if (found) {
-      phase = found;
-      composerOpen = false;
-      overviewSelected = false;
-      if (search != null) {
-        viewQuery = search;
-      } else if (taskId) {
-        resetSearch();
-      } else {
-        clearView();
-      }
-      saveState();
-    }
-    getUi(taskId).conflict = true;
+    onlyPhase = PHASE_META.some((p) => p.key === key) ? key : null;
+    if (onlyPhase === null) folds = groupFolds();
+    resetSearch();
+    waitingOnly = false;
+    overviewTag = null;
+    composerOpen = false;
+    openId = null;
+    saveState();
+    render();
+  }
+  function groupFolds() { return Object.fromEntries(Object.entries(folds).filter(([key]) => key.startsWith('new:'))); }
+  function openStory(taskId) {
+    openId = taskId;
+    composerOpen = false;
+    saveState();
     render();
     setTimeout(() => {
-      const el = document.querySelector('[data-task="' + taskId + '"]');
-      if (el) el.scrollIntoView({ block: 'center' });
+      const el = document.querySelector('[data-card="' + taskId + '"]');
+      if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }, 30);
-    setTimeout(() => { getUi(taskId).conflict = false; scheduleRender(); }, 3000);
+  }
+  function closePanel() {
+    if (openId !== null) focusNext = 'card:' + openId;
+    openId = null;
+    composerOpen = false;
+    saveState();
+    render();
+  }
+  function revealTask(taskId, phase) {
+    if (!board) return;
+    if (!findBoardTask(taskId) && findIn(pendingBoard, taskId)) applyBoard(pendingBoard);
+    if (findBoardTask(taskId)) { openStory(taskId); return; }
+    if (phase === 'done') pushToast('info', taskId + ' is done. The board loads the newest 50 done stories, this one is in DONE.md.');
+    else pushToast('warning', taskId + ' not found');
+  }
+
+  function differsFrom(draft, base) { return draft != null && canonAnswer(draft) !== canonAnswer(base); }
+  function unsavedTexts() {
+    if (composerOpen) return composerHasContent() ? [['New Story', composerTitle, composerText]] : [];
+    const t = findBoardTask(openId);
+    const u = getUi(openId);
+    return [
+      ['the title', u.titleDraft, t.title],
+      ['the draft text', u.draftText, t.title],
+      ['the new tag', u.tagDraft, ''],
+      ['the feedback', u.feedbackDraft, u.feedbackEdit >= 0 ? u.feedbackBase : ''],
+      ...Object.keys(u.answerDrafts || {}).filter((i) => t.questions[i])
+        .map((i) => ['answer ' + (Number(i) + 1), u.answerDrafts[i], heldAnswer(t.id, i) || t.questions[i].answer]),
+    ].filter(([, draft, base]) => differsFrom(draft, base));
+  }
+  function unsavedHint(place) {
+    return composerOpen
+      ? 'New Story holds your text. Save Draft keeps it as a story, Cancel discards it, Close leaves it for later.'
+      : 'This story stays open: ' + place + ' is not saved. Save it, or press Escape in its field to discard it.';
+  }
+  let unsavedAtEscape = [];
+  function escapePanel(e) {
+    if (e.defaultPrevented || e.isComposing || !board || (!composerOpen && openId === null)) return;
+    if (e.target.id === 'search-input') return;
+    if (openId !== null && getUi(openId).tagPalette) { getUi(openId).tagPalette = null; render(); return; }
+    if (!unsavedAtEscape.length) { closePanel(); return; }
+    const left = unsavedTexts();
+    if (JSON.stringify(left) !== JSON.stringify(unsavedAtEscape)) return;
+    const hint = unsavedHint(left[0][0]);
+    if (toasts.some((x) => x.text === hint)) return;
+    pushToast('info', hint);
+    repaintToasts();
   }
 
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { escapePanel(e); return; }
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
-      if (!board || board.todoMissing || composerOpen) return;
+      if (!board || board.todoMissing) return;
       e.preventDefault();
       openSearch();
     }
   });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') unsavedAtEscape = board && (composerOpen || openId !== null) ? unsavedTexts() : [];
+  }, true);
 
   function flushDeferred() {
     if (holdsRefresh()) return;
     if (pendingBoard) { const b = pendingBoard; pendingBoard = null; applyBoard(b); }
     else if (pendingRender) { pendingRender = false; render(); }
   }
+  function startPress(e) {
+    if (e.button !== 0) return;
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(endPress, PRESS_HOLD_MAX_MS);
+  }
+  function endPress() {
+    if (pressTimer === null) return;
+    clearTimeout(pressTimer);
+    pressTimer = null;
+    setTimeout(flushDeferred, 50);
+  }
+  document.getElementById('root').addEventListener('pointerdown', startPress, true);
+  for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, endPress, true);
+  window.addEventListener('blur', endPress);
   document.addEventListener('focusout', () => {
     setTimeout(flushDeferred, 50);
   });

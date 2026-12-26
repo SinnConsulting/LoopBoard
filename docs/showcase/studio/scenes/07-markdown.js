@@ -1,11 +1,9 @@
-/* Markdown is the source of truth: a board click rewrites TODO.md, and a hand edit to TODO.md
- * repaints the board. */
 'use strict';
 
 const { files } = require('../lib/workspace');
 const ui = require('../lib/ui');
 
-const SPLIT = 350; // height of the TODO.md editor group (split down)
+const SPLIT = 330;
 
 function changedLines(before, after) {
   const pool = new Map();
@@ -20,14 +18,12 @@ function changedLines(before, after) {
 }
 
 module.exports = {
+  viewport: { width: 1000, height: 820 },
   workspace: () => ({ files: files(['t-4f2a', 't-9c1d']) }),
   layout: {
     sidebar: false, panel: false, split: true, splitHeight: SPLIT, feature: 'Markdown is the source of truth',
     tabs: [{ label: 'LoopBoard', icon: 'loopboard', active: true }],
     rightTabs: [{ label: 'TODO.md', icon: 'md', active: true }],
-  },
-  webviewState: {
-    board: { phase: 'new', collapsedDefault: { new: true, backlog: true } },
   },
   async run(rec, ctx) {
     const { host } = ctx;
@@ -37,7 +33,6 @@ module.exports = {
       sidebar: false, panel: false, split: true, tabs: [{ label: 'LoopBoard', icon: 'loopboard', active: true }],
       rightTabs: [{ label: 'TODO.md', icon: 'md', active: true, dirty: d }],
     }), dirty);
-    // Highlight the lines a write changed, fading out like an editor's change marker.
     const flashDiff = async (before, after, holdMs) => {
       const hl = changedLines(before, after);
       await md(after, { hl, hlAlpha: 1 });
@@ -48,19 +43,19 @@ module.exports = {
     let pending = null;
 
     await md(host.read('TODO.md'));
-    await rec.placeCursor(760, 300);
+    await rec.placeCursor(560, 330);
     await rec.caption('1', 'The board is a live view of <b>.loopboard/TODO.md</b>');
     await rec.hold(1300);
 
-    await rec.caption('2', 'Click on the board → the markdown is rewritten');
-    await rec.click(ui.promote(ctx, 't-4f2a'));
+    await rec.caption('2', 'A click on the board rewrites the markdown');
+    await rec.click(ui.promoteCard(ctx, 't-4f2a'));
     if (pending) { await flashDiff(pending.before, pending.after, 1500); pending = null; }
 
-    await rec.caption('3', 'Edit the file → the board follows');
+    await rec.caption('3', 'Edit the file and the board follows');
     let text = host.read('TODO.md');
     const lines = text.split('\n');
     const qi = lines.findIndex((l) => l.includes('question: Include line items'));
-    const ai = qi + 1; // `    - answer:`
+    const ai = qi + 1;
     const box = await rec.page.locator('#md-lines .ln').nth(ai + 1 - first()).boundingBox();
     await rec.moveTo(box.x + 190, box.y + 10, 600);
     await md(text, { caret: ai + 1 });
@@ -73,18 +68,17 @@ module.exports = {
       await rec.snap(i === typed.length ? 300 : 55);
     }
     const saved = lines.join('\n');
-    await rec.stage(([x, y]) => window.stage.keycap('⌘ S', x, y, 1), [box.x + 330, box.y - 40]);
+    await rec.stage(([x, y]) => window.stage.keycap('⌘ S', x, y, 1), [box.x + 300, box.y - 40]);
     await rec.snap(500);
     await rec.stage(() => window.stage.keycap('', 0, 0, 0));
     await tabs(false);
-    // What the file watcher does in the extension: the file changed on disk → reload + repaint.
     host.write('TODO.md', saved);
     await host.refresh();
     pending = null;
     await md(saved, { hl: [ai + 1], hlAlpha: 1 });
     await rec.hold(500);
-    await rec.moveTo(760, 300, 500);
-    await rec.spotlight(ctx.board.locator('[data-task="t-9c1d"]'));
+    await rec.moveTo(560, 330, 500);
+    await rec.spotlight(ui.card(ctx, 't-9c1d'));
     await rec.hold(2000);
     await rec.spotlight(null);
     await rec.hideCaption();
