@@ -2,8 +2,8 @@ import { LOOPS, LoopId, Model, Effort, BUILTIN_MODEL_IDS, EFFORT_LEVELS, isLoopI
 import { buildClaudeBase, loopTerminalName, LEGACY_LOOP_TERMINALS } from './loop';
 import { ContextAction, describeContext, describeThreshold, shouldClearTrip, shouldTrip, TRIP_RESET_BAND } from './context';
 import { RestartSchedule, describeSchedule, MAX_MINUTES } from './schedule';
-import { IdleState } from './idle';
-import { UnitJobs } from './unitjobs';
+import { IdleGround, IdleState, RoleIdleView } from './idle';
+import { UnitJobs, UnitRead } from './unitjobs';
 
 export const ROLE_ID_MAX = 24;
 export const ROLE_ID_PATTERN = '^[a-z][a-z0-9]{0,23}$';
@@ -336,6 +336,42 @@ export function unitHold(status: string | undefined, liveSubagent: boolean, jobs
   return 'unknown';
 }
 
+export interface RoleUnit {
+  status?: string;
+  waitingFor?: string;
+  statusUpdatedAt?: number;
+  live: boolean;
+  jobs?: UnitRead;
+}
+
+const OPEN_QUESTION = 'input needed';
+
+export function idleGround(unit: RoleUnit, orchestrator: boolean): IdleGround | undefined {
+  const hold = unitHold(unit.status, unit.live, unit.jobs);
+  if (hold === 'none') return 'between';
+  if (hold === 'monitor') return orchestrator ? undefined : 'monitor';
+  if (hold === 'answer' && unit.waitingFor === OPEN_QUESTION && unit.jobs?.commands.length === 0) return 'question';
+  return undefined;
+}
+
+export function idleHold(unit: RoleUnit, orchestrator: boolean): UnitHold {
+  return idleGround(unit, orchestrator) ? 'none' : unitHold(unit.status, unit.live, unit.jobs);
+}
+
+export function roleIdleView(unit: RoleUnit | undefined, orchestrator: boolean, held: boolean): RoleIdleView {
+  if (!unit) return { busyTurn: false, awaitsExpiry: false, orchestrator };
+  const { status, live, jobs } = unit;
+  return {
+    ground: held ? undefined : idleGround(unit, orchestrator),
+    question: status === 'waiting' ? unit.statusUpdatedAt : undefined,
+    activityAt: jobs?.activityAt,
+    opener: jobs?.opener,
+    busyTurn: status === 'busy' && !live,
+    awaitsExpiry: status === 'shell' && !live && jobs?.commands.length === 0 && jobs.monitors.length === 0,
+    orchestrator,
+  };
+}
+
 export function heldRoleLoops(running: readonly LoopId[], holds: ReadonlyMap<LoopId, UnitHold>): LoopId[] {
   return running.filter((loop) => !isLoopId(loop) && holds.get(loop) !== 'none');
 }
@@ -348,17 +384,17 @@ export function midUnitRoleLoops(running: readonly LoopId[], holds: ReadonlyMap<
   return running.filter((loop) => !isLoopId(loop) && !turnOver(holds.get(loop)));
 }
 
-function statusText(status: string | undefined): string {
+export function statusText(status: string | undefined): string {
   return status === undefined ? 'session status unreadable' : `session status ${quoteForLog(status, 30)}`;
 }
 
-export function describeUnit(status: string | undefined, hold: UnitHold, subagents: string, jobs = ''): string {
+export function describeUnit(status: string | undefined, hold: UnitHold, subagents: string, jobs = '', question = false): string {
   const session = `${statusText(status)}${jobs ? `, ${jobs}` : ''}`;
   if (hold === 'none') return `between two units (${statusText(status)}, ${subagents})`;
-  if (hold === 'monitor') return `turn over, only monitors open (${session}, ${subagents}): a restart or stop may act, the idle stop and the cold-cache restart may not`;
+  if (hold === 'monitor') return `turn over, only monitors open (${session}, ${subagents}): a restart or stop may act, the idle stop only while the Orchestrator is not running, the cold-cache restart may not`;
   if (hold === 'unknown') return `not between two units: ${statusText(status)}, no automatic action`;
   if (hold === 'subagent') return `not between two units: ${subagents} (${session})`;
-  return `not between two units: ${session}${hold === 'answer' ? ' (waits for your answer)' : ''}`;
+  return `not between two units: ${session}${hold === 'answer' ? ` (waits for your answer)${question ? ': only the idle stop may act' : ''}` : ''}`;
 }
 
 export function roleBusyReason(status: string | undefined, hold: UnitHold): string {
@@ -367,13 +403,25 @@ export function roleBusyReason(status: string | undefined, hold: UnitHold): stri
   return hold === 'none' || (hold === 'subagent' && status === 'idle') ? '' : statusText(status);
 }
 
-export function describeRoleIdleBasis(status: string | undefined, subagentsUnreadable: boolean): string {
-  return `${statusText(status)}, ${subagentsUnreadable ? 'no live subagents seen (subagents unreadable, counted as none, fail-open)' : 'no live subagents seen'}`;
+export function describeRoleIdleHold(unit: RoleUnit | undefined, orchestrator: boolean): string {
+  const hold = unit ? idleHold(unit, orchestrator) : 'unknown';
+  if (hold === 'subagent') return 'a live subagent';
+  return `${roleBusyReason(unit?.status, hold) || 'busy'}${hold === 'monitor' ? ' while the Orchestrator is running' : ''}`;
 }
 
-export function describeRoleIdleStop(state: IdleState, now: number, status: string | undefined, subagentsUnreadable: boolean): string {
+const IDLE_GROUND_TEXT: Record<IdleGround, string> = {
+  between: '',
+  question: 'an open question waits for your answer, ',
+  monitor: 'only monitors open and the Orchestrator is not running, ',
+};
+
+export function describeRoleIdleBasis(status: string | undefined, subagentsUnreadable: boolean, ground: IdleGround = 'between'): string {
+  return `${IDLE_GROUND_TEXT[ground]}${statusText(status)}, ${subagentsUnreadable ? 'no live subagents seen (subagents unreadable, counted as none, fail-open)' : 'no live subagents seen'}`;
+}
+
+export function describeRoleIdleStop(state: IdleState, now: number, status: string | undefined, subagentsUnreadable: boolean, ground?: IdleGround): string {
   const idle = state.idleSince === undefined ? 0 : Math.max(0, Math.floor((now - state.idleSince) / 60000));
-  return `idle ${idle}m, ${describeRoleIdleBasis(status, subagentsUnreadable)}`;
+  return `idle ${idle}m, ${describeRoleIdleBasis(status, subagentsUnreadable, ground)}`;
 }
 
 export function describeLoopSchedule(schedule: RestartSchedule, now: number, hold?: UnitHold): string {

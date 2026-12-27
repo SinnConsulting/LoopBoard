@@ -419,6 +419,7 @@ test('the role idle input: idle, busy, waiting, shell, unknown and unreadable, w
       const busy = busyLoops([], live ? ['scout'] : []).concat(R.heldRoleLoops(['orchestrator', 'scout'], holds));
       const after = observeIdle(resetIdle(), 'scout', busy, 1000);
       assert.equal(after.idleSince !== undefined, status === 'idle' && !live, `${status} live=${live}`);
+      assert.equal(R.idleGround({ status, live }, false), status === 'idle' && !live ? 'between' : undefined, `${status} live=${live}`);
     }
   }
   assert.deepEqual(R.heldRoleLoops(['orchestrator', 'scout', 'bill'], new Map([['scout', 'none']])), ['bill'], 'a running role loop with no status read yet is held; the Orchestrator never');
@@ -441,6 +442,8 @@ test('unit and busy wording names the session status, never a task', () => {
   assert.equal(R.describeUnit('idle', 'none', 'no live subagents'), 'between two units (session status "idle", no live subagents)');
   assert.equal(R.describeUnit(undefined, 'unknown', 'no live subagents'), 'not between two units: session status unreadable, no automatic action');
   assert.match(R.describeUnit('waiting', 'answer', 'x'), /waits for your answer/);
+  assert.equal(R.describeUnit('waiting', 'answer', 'x', '', true), 'not between two units: session status "waiting" (waits for your answer): only the idle stop may act');
+  assert.equal(R.describeUnit('waiting', 'answer', 'x'), 'not between two units: session status "waiting" (waits for your answer)');
   assert.equal(R.roleBusyReason('busy', 'turn'), 'session status "busy"');
   assert.equal(R.roleBusyReason(undefined, 'unknown'), 'session status unreadable');
   assert.equal(R.roleBusyReason('idle', 'subagent'), '');
@@ -535,7 +538,7 @@ test('cold cache: due after the minutes between two units, over the floor, unles
 });
 
 test('controller: the role busy set, idle coverage, clicks, unlocked force and the cold-cache restart', () => {
-  assert.match(methodBody('busyLoops'), /busyLoops\(board\.tasks, \[\.\.\.this\.agentBusy, \.\.\.heldRoleLoops\(running, this\.roleHolds\)\]\)/);
+  assert.match(methodBody('busyLoops'), /busyLoops\(board\.tasks, \[\.\.\.this\.agentBusy, \.\.\.heldRoleLoops\(running, this\.idleHolds\(\)\)\]\)/);
   const observe = methodBody('observeIdleClocks');
   assert.ok(!observe.includes('for (const loop of LOOP_IDS)'), 'role loops have idle clocks');
   assert.match(observe, /for \(const loop of covered\)/);

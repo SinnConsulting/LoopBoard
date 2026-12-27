@@ -2166,9 +2166,11 @@ and likewise cannot be verified headless.
       `0`); `"120k"` puts it at 120k of the window with the tooltip `restart at 120k`, and a value at
       or above the window draws no zone; the trip follows it (`context-trip` names `contextLimit`).
     - Idle stop with `loopBoard.idleStop.enabled` on: the role row shows `idle <N>m · stop at <M>m`
-      only while between two units, then `stopping in <N>s` with the warning titled by id; Cancel
-      keeps it running; with no click it stops like ■ (schedule cancelled). A turn, a subagent or a
-      question clears the clock. A flagged entry or a broken `LOOP.json` has no clock.
+      only while between two units, on an open question to you, or with only monitors open while the
+      Orchestrator is not running (item 97), then `stopping in <N>s` with the warning titled by id; Cancel
+      keeps it running; with no click it stops like ■ (schedule cancelled). A turn or a subagent
+      clears the clock, except a turn opened only by a monitor's expiry or start snapshot; a question
+      starts a new one. A flagged entry or a broken `LOOP.json` has no clock.
     - Cold-cache restart: with the idle stop off (or its minutes longer) and a short
       `loopBoard.coldCacheRestart.minutes`, a role loop idle that long whose context grew 20,000
       tokens since its first reading is restarted with its command (`cold-restart`); a fresh session
@@ -2257,7 +2259,8 @@ and likewise cannot be verified headless.
       at its time.
     - With a background command (`sleep 300`) open beside the monitor the bar reads "restart waiting for
       a background command"; it restarts on the first poll after the command and the turn it wakes ended.
-    - With `loopBoard.idleStop.enabled` on, the row shows no idle clock while a monitor is open.
+    - With `loopBoard.idleStop.enabled` on, the row shows no idle clock while a monitor is open and the
+      Orchestrator runs; with the Orchestrator stopped it shows one (item 97).
     - After the restart the launch command starts its monitor again without a prompt from you.
     - `loop-unit` (debug `verbose`) names the open jobs by count and id and holds no text of them.
 93. **Flow layout in a real window (t-bad9): UNTESTED in the F5 host (headless session).** Widths and
@@ -2369,3 +2372,24 @@ and likewise cannot be verified headless.
        400 ms later.
     Flickers in 1, 2 and 5 but not in 3 and 4, and still in 6, are VS Code's double key handling in
     webviews on macOS (microsoft/vscode#109702 is the same symptom), not a LoopBoard bug.
+97. **Idle stop on an open question or with only monitors open (t-540f): UNTESTED in the F5 host (headless
+    session).** The states, the clock, the quiet turns and the read before the stop are unit-tested in
+    Docker (`test/role-monitor.test.js`, `test/unitjobs.test.js`) with synthetic session files. With
+    `loopBoard.idleStop.enabled` on, `loopBoard.idleStop.minutes` at `2`, `loopBoard.debug` at `verbose` and
+    a real role loop:
+    - It asks you a question and you leave it: the row shows `waiting for you` and `idle <N>m`, the warning
+      comes after 1:30 and the loop stops at 2:00, also while the Orchestrator runs. `idle-start` and
+      `idle-stop` name the open question. ▶ starts it again; it asks again only if its command wrote the
+      question to its state file.
+    - Answer the question while the warning is open: the warning closes and nothing stops.
+    - **Which `waitingFor` value a permission prompt writes is not known.** Let the loop run into a permission
+      prompt and read `status` and `waitingFor` in its `~/.claude/sessions/<pid>.json`. With `input needed` the
+      idle stop would end that loop as well; with any other value, or none, it holds. Note the same for a
+      plan approval and a sandbox request.
+    - Only a monitor open and the Orchestrator stopped: the clock runs and the loop stops. Start the
+      Orchestrator during the clock, then in a second run during the warning: both go away and the loop stays.
+    - A monitor with a timeout of one minute that the loop starts again after each expiry, minutes at `3`: the
+      row keeps counting over the expiry (`idle-keep`) and the loop stops at 3:00, or 30 seconds after the
+      turn when an expiry falls into the warning.
+    - Type something in the terminal, or let a monitor report twice: the row starts again at `idle 0m`.
+    - No line in `.loopboard/debug.log` holds text of a question, a command or a monitor event.

@@ -12,9 +12,15 @@ const started = (toolUseResult) => ({ type: 'user', timestamp: new Date().toISOS
 const monitor = (id = 'm1', extra = {}) => started({ taskId: id, timeoutMs: 30 * MIN, persistent: false, ...extra });
 const command = (id = 'b1') => started({ stdout: 'SECRET-OUTPUT', backgroundTaskId: id });
 const ended = (id) => ({ type: 'queue-operation', operation: 'enqueue', content: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n<summary>SECRET-TEXT</summary>\n</task-notification>` });
+const eventText = (id, text, status = '') => `<task-notification>\n<task-id>${id}</task-id>\n${status}<summary>SECRET-SUMMARY</summary>\n<event>${text}</event>\n</task-notification>`;
+const stamp = () => new Date().toISOString();
+const queuedEvent = (id, text) => ({ type: 'queue-operation', operation: 'enqueue', timestamp: stamp(), content: eventText(id, text) });
+const opened = (content, over = { origin: { kind: 'task-notification' }, promptSource: 'system' }) => ({ type: 'user', timestamp: stamp(), message: { content }, ...over });
+const event = (id, text) => [queuedEvent(id, text), opened(eventText(id, text))];
+const typed = () => opened('SECRET-INPUT', { origin: { kind: 'human' }, promptSource: 'typed' });
 const usage = (used) => ({ type: 'assistant', message: { model: 'claude-opus-5-5', usage: { input_tokens: used, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 } } });
 
-async function withHost(run, { settings = {}, loop = 'bugs', used = 900000 } = {}) {
+async function withHost(run, { settings = {}, loop = 'bugs', used = 900000, orchestrator = false } = {}) {
   const before = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = '/claude';
   const files = new Map([[TRANSCRIPT, jsonl(usage(used))]]);
@@ -37,7 +43,7 @@ async function withHost(run, { settings = {}, loop = 'bugs', used = 900000 } = {
   const terminals = {
     onDidChangeStatus() {}, canSpawn: () => true, nudge: () => true,
     status: () => [
-      { id: 'orchestrator', name: 'Orchestrator', running: loop === 'orchestrator', hint: '' },
+      { id: 'orchestrator', name: 'Orchestrator', running: loop === 'orchestrator' || host.orchestrator, hint: '' },
       { id: 'bugs', name: 'bugs', running: loop === 'bugs', hint: '', role: true },
     ],
     recycle: (id) => acts.push(`restart ${id}`),
@@ -48,10 +54,10 @@ async function withHost(run, { settings = {}, loop = 'bugs', used = 900000 } = {
   const controller = new Controller({ path: '/ext' }, store, terminals, { onMessage() {}, post() {}, setBadge() {} }, { get: () => undefined });
   controller.lastBoard = board;
   const host = {
-    controller, files, logged, acts, board, settings,
+    orchestrator, controller, files, logged, acts, board, settings,
     of: (event) => logged.filter((l) => l[1] === event).map((l) => l[2]),
     say: (...entries) => files.set(TRANSCRIPT, files.get(TRANSCRIPT) + jsonl(...entries)),
-    status: (status) => files.set('/claude/sessions/1.json', JSON.stringify({ sessionId: 's1', cwd: '/ws', name: `loopboard-ws-${loop}-0001`, updatedAt: 1, status })),
+    status: (status, more = {}) => files.set('/claude/sessions/1.json', JSON.stringify({ sessionId: 's1', cwd: '/ws', name: `loopboard-ws-${loop}-0001`, updatedAt: 1, status, ...more })),
     liveAgent: () => {
       files.set('/claude/projects/slug/s1/subagents/agent-a1.meta.json', JSON.stringify({ agentType: 'x', toolUseId: 'tool-1', description: 'd' }));
       files.set('/claude/projects/slug/s1/subagents/agent-a1.jsonl', jsonl({ type: 'user', timestamp: new Date().toISOString() }));
@@ -204,12 +210,26 @@ test('the row says what the restart waits for, and repaints when a turn leaves a
   assert.match(host.of('restart-defer')[0], /a background command still runs/);
 }));
 
-test('the idle stop and the cold-cache restart act on status idle only, never on an open monitor', async () => {
+test('with only a monitor open the idle clock runs while the Orchestrator does not, the cold-cache clock never', async () => {
   const settings = { 'idleStop.enabled': true, 'idleStop.minutes': 90, 'coldCacheRestart.minutes': 60 };
   const clocks = async (host) => {
     await host.poll();
     return [host.controller.idleStates.get('bugs')?.idleSince !== undefined, host.controller.coldSince.has('bugs')];
   };
+  await withHost(async (host) => {
+    host.status('shell');
+    host.say(monitor());
+    assert.deepEqual(await clocks(host), [true, false]);
+    host.status('idle');
+    assert.deepEqual(await clocks(host), [true, true]);
+    host.status('shell');
+    assert.deepEqual(await clocks(host), [true, false]);
+    assert.equal(host.controller.idleFireContext('bugs').busy, false);
+    host.status('idle');
+    host.liveAgent();
+    assert.deepEqual(await clocks(host), [false, false]);
+    assert.deepEqual(host.acts, []);
+  }, { ...UNDER_LIMIT, settings });
   await withHost(async (host) => {
     host.status('shell');
     host.say(monitor());
@@ -219,11 +239,7 @@ test('the idle stop and the cold-cache restart act on status idle only, never on
     host.status('shell');
     assert.deepEqual(await clocks(host), [false, false]);
     assert.equal(host.controller.idleFireContext('bugs').busy, true);
-    host.status('idle');
-    host.liveAgent();
-    assert.deepEqual(await clocks(host), [false, false]);
-    assert.deepEqual(host.acts, []);
-  }, { ...UNDER_LIMIT, settings });
+  }, { ...UNDER_LIMIT, settings, orchestrator: true });
   for (const [status, acts] of [['shell', []], ['idle', ['restart bugs']]]) {
     await withHost(async (host) => {
       host.status(status);
@@ -251,14 +267,16 @@ test('nothing of this is read for the Orchestrator, whose restart waits on tasks
   assert.deepEqual([host.statusReads, host.jobReads], [0, 0]);
 }, { loop: 'orchestrator' }));
 
-test('jobs are read for status shell only, and no line holds text of a monitor or command', () => withHost(async (host) => {
+test('jobs are read on every status but named for shell only, and no line holds text of a monitor, an event or a command', () => withHost(async (host) => {
   host.say(monitor('m1', { description: 'SECRET-WATCH' }), command());
+  host.say(...event('m1', 'SECRET-EVENT'));
   host.status('busy');
   await host.poll();
-  assert.equal(host.jobReads, 0);
+  assert.equal(host.jobReads, 1);
+  assert.ok(!host.of('loop-unit').join().includes('m1'));
   host.status('shell');
   await host.poll();
-  assert.equal(host.jobReads, 1);
+  assert.equal(host.jobReads, 2);
   assert.match(host.of('loop-unit').at(-1), /1 open monitor \(m1\) and 1 open background command \(b1\)/);
   host.say(ended('b1'));
   await host.poll();
@@ -281,3 +299,295 @@ test('a second click and Force end what still runs, and the line says so', () =>
   assert.deepEqual(host.acts, ['restart bugs', 'stop bugs']);
   assert.match(host.of('restart-fire')[0], /ends 1 monitor and 1 background command$/);
 }, UNDER_LIMIT));
+
+const HOUR_STOP = { ...UNDER_LIMIT, settings: { 'idleStop.enabled': true, 'idleStop.minutes': 59, 'coldCacheRestart.minutes': 0 } };
+const EXPIRED = '[Monitor expired after 30m, SECRET-EXPIRY]';
+const SEC = 1000;
+const QUESTION = (at = 1) => ['waiting', { waitingFor: 'input needed', statusUpdatedAt: at }];
+
+function timed(name, run, options = HOUR_STOP) {
+  test(name, (t) => {
+    const T0 = Date.parse('2026-12-27T08:00:00.000Z');
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: T0 });
+    return withHost(async (host) => {
+      host.until = async (ms, polls = true) => {
+        while (Date.now() - T0 < ms) {
+          t.mock.timers.tick(Math.min(500, ms - (Date.now() - T0)));
+          if (polls && (Date.now() - T0) % (30 * SEC) === 0) await host.poll();
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+      };
+      host.clock = () => { const since = host.controller.idleStates.get('bugs')?.idleSince; return since === undefined ? undefined : since - T0; };
+      host.warned = () => host.controller.idleWarnings.has('bugs');
+      host.refresh = async () => { host.controller.observeIdleClocks(host.board); await host.poll(); };
+      host.watching = async () => { host.status('shell'); host.say(monitor()); await host.poll(); };
+      await run(host);
+      assert.ok(!JSON.stringify(host.logged).includes('SECRET'), 'no line holds session text');
+    }, options);
+  });
+}
+
+const STATES = {
+  'between two units': [true, (h) => h.status('idle')],
+  'between two units, the Orchestrator running': [true, (h) => h.status('idle'), true],
+  'an open question': [true, (h) => h.status(...QUESTION())],
+  'an open question, the Orchestrator running': [true, (h) => h.status(...QUESTION()), true],
+  'only monitors, no Orchestrator': [true, (h) => { h.status('shell'); h.say(monitor('m1', { timeoutMs: 0 })); }],
+  'only monitors, the Orchestrator running': [false, (h) => { h.status('shell'); h.say(monitor('m1', { timeoutMs: 0 })); }, true],
+  'waiting for something else': [false, (h) => h.status('waiting', { waitingFor: 'permission prompt', statusUpdatedAt: 1 })],
+  'waiting without a reason': [false, (h) => h.status('waiting')],
+  'a question with a background command open': [false, (h) => { h.status(...QUESTION()); h.say(command()); }],
+  'a question with an unreadable transcript': [false, (h) => { h.status(...QUESTION()); h.controller.contextReader.readJobs = async () => undefined; }],
+  'a live subagent': [false, (h) => { h.status('idle'); h.controller.contextReader.readSubagents = async () => ({ sessionId: 's1', rows: [{ id: 'a1', description: 'd', type: 'x' }] }); }],
+  'a background command': [false, (h) => { h.status('shell'); h.say(monitor(), command()); }],
+  'a turn': [false, (h) => h.status('busy')],
+  'an unknown status': [false, (h) => h.status('compacting')],
+  'an unreadable status': [false, () => {}],
+};
+
+for (const [name, [stops, arrange, orchestrator = false]] of Object.entries(STATES)) {
+  timed(`idle stop, ${name}: ${stops ? 'stops after the minutes' : 'holds'}`, async (host) => {
+    arrange(host);
+    await host.poll();
+    assert.equal(host.clock(), stops ? 0 : undefined);
+    const acts = () => host.acts.filter((act) => act.endsWith(' bugs'));
+    await host.until(59 * MIN - SEC);
+    assert.deepEqual(acts(), []);
+    assert.equal(host.warned(), stops);
+    await host.until(62 * MIN);
+    assert.deepEqual(acts().slice(0, 1), stops ? ['stop bugs'] : []);
+  }, { ...HOUR_STOP, orchestrator });
+}
+
+timed('the idle-start and idle-stop lines name the question or the monitors', async (host) => {
+  await host.watching();
+  assert.match(host.of('idle-start')[0], /^bugs: only monitors open and the Orchestrator is not running, session status "shell"/);
+  host.status(...QUESTION());
+  await host.poll();
+  assert.match(host.of('idle-start')[1], /^bugs: an open question waits for your answer, session status "waiting"/);
+  assert.match(host.of('loop-unit').at(-1), /only the idle stop may act$/);
+  await host.until(59 * MIN);
+  assert.match(host.of('idle-stop')[0], /^bugs idle 59m, an open question waits for your answer, session status "waiting"/);
+});
+
+const rearm = (host, id) => host.say(...event(id === 'm2' ? 'm1' : 'm2', EXPIRED), monitor(id));
+
+for (const polled of [true, false]) {
+  timed(`an expired and re-armed monitor keeps the clock, the busy turn ${polled ? 'seen' : 'not seen'} by a poll`, async (host) => {
+    await host.watching();
+    await host.until(30 * MIN + 10 * SEC);
+    host.status('busy');
+    rearm(host, 'm2');
+    if (polled) await host.poll();
+    await host.until(30 * MIN + 13 * SEC);
+    host.say(...event('m2', 'SECRET-SNAPSHOT'));
+    if (polled) await host.poll();
+    await host.until(30 * MIN + 15 * SEC);
+    host.status('shell');
+    await host.until(58 * MIN + 29 * SEC);
+    assert.equal(host.clock(), 0);
+    assert.equal(host.warned(), false);
+    await host.until(58 * MIN + 30 * SEC);
+    assert.equal(host.warned(), true);
+    await host.until(59 * MIN - 500);
+    assert.deepEqual(host.acts, []);
+    await host.until(59 * MIN);
+    assert.deepEqual(host.acts, ['stop bugs']);
+    assert.equal(host.of('idle-keep').length, polled ? 2 : 1);
+  });
+}
+
+timed('a quiet turn closes an open warning, holds the stop and gets new 30 seconds, not a new wait', async (host) => {
+  host.status('shell');
+  host.say(monitor('m1', { timeoutMs: 58 * MIN + 40 * SEC }));
+  await host.poll();
+  await host.until(58 * MIN + 41 * SEC);
+  assert.equal(host.warned(), true);
+  host.status('busy');
+  host.say(...event('m1', EXPIRED));
+  await host.poll();
+  assert.equal(host.warned(), false);
+  assert.match(host.of('idle-hold')[0], /warning closed, clock kept$/);
+  await host.until(70 * MIN + 10 * SEC);
+  assert.deepEqual([host.acts, host.of('idle-warn').length, host.clock()], [[], 1, 0], 'nothing while the turn is busy');
+  assert.equal(host.of('idle-keep').length, 1);
+  host.status('idle');
+  await host.poll();
+  await host.until(70 * MIN + 11 * SEC);
+  assert.equal(host.warned(), true);
+  await host.until(70 * MIN + 39 * SEC);
+  assert.deepEqual(host.acts, []);
+  await host.until(70 * MIN + 42 * SEC);
+  assert.deepEqual(host.acts, ['stop bugs']);
+});
+
+timed('a quiet turn found only by the read before the stop closes the warning as well', async (host) => {
+  host.status('shell');
+  host.say(monitor('m1', { timeoutMs: 58 * MIN + 40 * SEC }));
+  await host.poll();
+  await host.until(58 * MIN + 45 * SEC);
+  host.status('busy');
+  host.say(...event('m1', EXPIRED));
+  await host.until(59 * MIN, false);
+  assert.deepEqual([host.acts, host.warned(), host.clock()], [[], false, 0]);
+  await host.until(59 * MIN + 10 * SEC);
+  host.status('idle');
+  await host.until(59 * MIN + 31 * SEC);
+  assert.equal(host.warned(), true);
+  await host.until(60 * MIN + 1 * SEC);
+  assert.deepEqual(host.acts, ['stop bugs']);
+});
+
+timed('between a deadline and its expiry notice the clock stays and nothing stops', async (host) => {
+  host.status('shell');
+  host.say(monitor('m1', { timeoutMs: 58 * MIN }));
+  await host.poll();
+  await host.until(61 * MIN);
+  assert.deepEqual([host.clock(), host.acts, host.warned()], [0, [], false]);
+  host.status('busy');
+  host.say(...event('m1', EXPIRED));
+  await host.poll();
+  host.status('idle');
+  await host.poll();
+  assert.equal(host.clock(), 0);
+  await host.until(61 * MIN + 31 * SEC);
+  assert.deepEqual(host.acts, ['stop bugs']);
+});
+
+const RESETS = {
+  'a second event of a monitor': (h) => h.say(...event('m1', 'SECRET')),
+  'user input': (h) => h.say(typed()),
+  'a started background command that ended': (h) => h.say({ ...command() }, ended('b1')),
+  'a started subagent': (h) => h.say(started({ agentId: 'a1' })),
+};
+
+for (const [name, act] of Object.entries(RESETS)) {
+  timed(`${name} starts a new clock, though the turn lay between two polls`, async (host) => {
+    host.status('shell');
+    host.say(monitor('m1', { timeoutMs: 0 }), ...event('m1', 'SECRET-SNAPSHOT'));
+    await host.poll();
+    await host.until(20 * MIN + 10 * SEC);
+    assert.equal(host.clock(), 0);
+    act(host);
+    await host.until(20 * MIN + 30 * SEC);
+    assert.equal(host.clock(), 20 * MIN + 30 * SEC);
+    assert.match(host.of('idle-reset').at(-1), /new activity in the session/);
+  });
+}
+
+timed('a first event queued more than 5 seconds after arming starts a new clock', async (host) => {
+  await host.watching();
+  await host.until(5 * SEC + 500);
+  host.say(...event('m1', 'SECRET'));
+  await host.until(30 * SEC);
+  assert.equal(host.clock(), 30 * SEC);
+});
+
+timed('a question answered and followed by a new one between two polls starts a new clock', async (host) => {
+  host.status(...QUESTION(1));
+  await host.poll();
+  await host.until(20 * MIN);
+  assert.equal(host.clock(), 0);
+  host.status(...QUESTION(2));
+  await host.poll();
+  assert.equal(host.clock(), 20 * MIN);
+  assert.match(host.of('idle-reset').at(-1), /a new question is open/);
+});
+
+timed('events only queued while a question is open keep its clock', async (host) => {
+  host.say(monitor('m1', { timeoutMs: 0 }));
+  host.status(...QUESTION());
+  await host.poll();
+  for (let i = 1; i < 58; i++) {
+    await host.until(i * MIN);
+    host.say(queuedEvent('m1', 'SECRET'));
+  }
+  assert.equal(host.clock(), 0);
+  await host.until(59 * MIN);
+  assert.deepEqual(host.acts, ['stop bugs']);
+});
+
+for (const [when, at] of [['the clock', 30 * MIN], ['the warning', 58 * MIN + 40 * SEC]]) {
+  timed(`the Orchestrator starting during ${when} prevents the stop of a monitor-only loop`, async (host) => {
+    host.status('shell');
+    host.say(monitor('m1', { timeoutMs: 0 }));
+    await host.poll();
+    await host.until(at);
+    assert.equal(host.warned(), at > 58 * MIN);
+    host.orchestrator = true;
+    await host.refresh();
+    assert.deepEqual([host.clock(), host.warned()], [undefined, false]);
+    assert.equal(host.of('idle-hold').length, at > 58 * MIN ? 1 : 0);
+    await host.until(65 * MIN);
+    assert.deepEqual(host.acts, []);
+    host.orchestrator = false;
+    await host.refresh();
+    assert.equal(host.clock(), 65 * MIN, 'a new clock once it stopped');
+  });
+}
+
+timed('a status that turned busy after the last poll is read before the stop and prevents it', async (host) => {
+  host.status(...QUESTION());
+  await host.poll();
+  await host.until(58 * MIN + 45 * SEC);
+  host.status('busy');
+  await host.until(59 * MIN + SEC, false);
+  assert.deepEqual([host.acts, host.warned(), host.clock()], [[], false, undefined]);
+  assert.match(host.of('idle-hold')[0], /no open question seen any more during the idle warning, stop cancelled$/);
+});
+
+timed('a session that cannot be read before the stop is not stopped', async (host) => {
+  host.status('idle');
+  await host.poll();
+  await host.until(58 * MIN + 45 * SEC);
+  host.controller.contextReader.readStatus = async () => { throw new Error('gone'); };
+  await host.until(59 * MIN + SEC, false);
+  assert.deepEqual([host.acts, host.warned()], [[], false]);
+});
+
+timed('Cancel while the session is read before the stop keeps the loop and its question', async (host) => {
+  host.status(...QUESTION());
+  await host.poll();
+  await host.until(58 * MIN + 45 * SEC);
+  const { stamp: warning } = host.controller.idleWarnings.get('bugs');
+  const read = host.controller.contextReader.readStatus;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  host.controller.contextReader.readStatus = async (...a) => { await gate; return read(...a); };
+  await host.until(59 * MIN, false);
+  assert.deepEqual(host.acts, []);
+  host.controller.onIdleKeep('bugs', warning);
+  release();
+  await host.until(59 * MIN + 30 * SEC);
+  assert.deepEqual([host.acts, host.clock(), host.warned()], [[], 59 * MIN, false]);
+});
+
+timed('the read before the stop waits for a running poll', async (host) => {
+  host.status('idle');
+  await host.poll();
+  await host.until(58 * MIN + 45 * SEC);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const read = host.controller.contextReader.read;
+  host.controller.contextReader.read = async (...a) => { await gate; return read(...a); };
+  const poll = host.poll();
+  const before = host.statusReads;
+  await host.until(59 * MIN + SEC, false);
+  assert.deepEqual([host.acts, host.statusReads <= before + 1], [[], true]);
+  release();
+  await poll;
+  await host.until(59 * MIN + 2 * SEC, false);
+  assert.deepEqual(host.acts, ['stop bugs']);
+});
+
+timed('a quiet turn does not carry a clock over the start of the Orchestrator', async (host) => {
+  await host.watching();
+  await host.until(30 * MIN + SEC);
+  host.status('busy');
+  host.say(...event('m1', EXPIRED));
+  await host.poll();
+  assert.equal(host.clock(), 0);
+  host.orchestrator = true;
+  await host.refresh();
+  assert.equal(host.clock(), undefined);
+});

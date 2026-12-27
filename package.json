@@ -470,7 +470,7 @@
             "order": 90,
             "default": false,
             "loopBoardApplies": "live",
-            "markdownDescription": "Off (default): a loop runs until you stop it. On: stop a loop that has been idle for `loopBoard.idleStop.minutes`. For the Orchestrator, idle means it owns no In Progress task and its session has no live subagent, the same busy test the context-limit restart waits on. For a role loop from `.loopboard/LOOP.json`, idle means it is between two units: its session status reads `idle` and it has no live subagent; any other or unreadable status holds the stop. A warning counts down the 30 seconds before the stop; its **Cancel** button keeps the loop running (restarts the idle clock), and with no click the stop goes ahead. The warning closes itself once the loop stops, turns busy or is stopped or restarted by hand. The stop is exactly the ■ button: the terminal closes and any scheduled start/restart/stop for that loop is cancelled. A busy loop is never stopped, and a loop that turns busy during the 30 seconds keeps running. Start it again with ▶."
+            "markdownDescription": "Off (default): a loop runs until you stop it. On: stop a loop that has been idle for `loopBoard.idleStop.minutes`. For the Orchestrator, idle means it owns no In Progress task and its session has no live subagent, the same busy test the context-limit restart waits on. For a role loop from `.loopboard/LOOP.json`, idle means one of three states without a live subagent: it is between two units (session status `idle`); it waits for your answer to an open question and has no background command open; or only its monitors are open and the Orchestrator is not running in this window. Anything else holds the stop, an unreadable status included. An open question is lost with the stop, so the loop's command should write it to its state file before asking. A warning counts down the 30 seconds before the stop; its **Cancel** button keeps the loop running (restarts the idle clock), and with no click the stop goes ahead. The warning closes itself once the loop stops, turns busy or is stopped or restarted by hand. The stop is exactly the ■ button: the terminal closes and any scheduled start/restart/stop for that loop is cancelled. A busy loop is never stopped, and a loop that turns busy during the 30 seconds keeps running. Start it again with ▶."
           },
           "loopBoard.idleStop.minutes": {
             "type": "integer",
@@ -480,7 +480,7 @@
             "default": 60,
             "loopBoardApplies": "live",
             "loopBoardDependsOn": "loopBoard.idleStop.enabled",
-            "markdownDescription": "Only applies while `loopBoard.idleStop.enabled` is on. How many minutes a loop must be idle (for a role loop: between two units) before it is stopped; `60` (default). The warning appears 30 seconds before that mark, and the stop behaves exactly like the ■ button. An invalid value falls back to 60."
+            "markdownDescription": "Only applies while `loopBoard.idleStop.enabled` is on. How many minutes a loop must be idle before it is stopped (for a role loop: between two units, waiting for your answer to an open question, or with only monitors open while the Orchestrator is not running); `60` (default). The warning appears 30 seconds before that mark, and the stop behaves exactly like the ■ button. An invalid value falls back to 60."
           },
           "loopBoard.coldCacheRestart.minutes": {
             "type": "integer",

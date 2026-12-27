@@ -479,28 +479,38 @@ while `LOOP.json` only lists role loops. The Orchestrator never loads it.
   Claude session file its context bar measures. A role loop is between two units when that status
   is `idle` and its session has no live subagent. Every automatic action on a role loop waits for
   that moment, and a busy or waiting status, any other value, or no readable status holds them all
-  (fail closed): a loop whose session file is not found, or that stays in `busy`, is never
-  restarted or stopped on its own; a second click and a forced schedule still work. A board task
+  (fail closed), with two exceptions: only monitors open (**Background work**) and, for the idle
+  stop alone, an open question to you (**Automatic actions**). So a loop whose session file is not
+  found, or that stays in `busy`, is never restarted or stopped on its own; a second click and a forced schedule still work. A board task
   In Progress never holds a role loop, and a role loop never holds the Orchestrator. The status
   is at most one poll (30 s) old, so a unit that starts right after that poll can still be cut.
 - **Background work.** When its turn is over but something still runs in the background, Claude
   Code reports the status `shell`, and LoopBoard reads the session's transcript to see what it is.
   If only monitors are open, the context limit, a click and a schedule without Force restart or
-  stop the loop as if it were between two units; the idle stop and the cold-cache restart leave it
-  alone, because a loop that watches something is working. A background command of the loop itself,
+  stop the loop as if it were between two units. The idle stop acts too, but only while the
+  Orchestrator is not running in this window: while it runs, the board changes the loop watches for
+  may still come. The cold-cache restart leaves such a loop alone. A background command of the loop itself,
   for example a build, holds all of them until it ends. So does a transcript that cannot be read or
   that shows neither. A restart or stop ends the loop's monitors with its terminal, and LoopBoard
   does not start them again: the launch command has to do that, from its state file. What happens
   between the two moments is seen only if the command compares with its saved state when it starts.
-- **Automatic actions.** Three reach a role loop, each only between two units (the context
-  limit also while only monitors are open). The context limit:
+- **Automatic actions.** Three reach a role loop, each between two units (the context
+  limit also while only monitors are open, the idle stop also in the two states named below). The context limit:
   once its own reading reaches its limit it is restarted like the restart button does, with the
   entry's current command, always a restart, also with `loopBoard.contextLimit.action` set to
   `clear`; while it waits the bar turns to the pending colour and its label says what it waits for
   ("restart waiting for subagent", "for this unit", "for a background command", "for your
   answer", or "session status unknown"). The idle stop: with `loopBoard.idleStop.enabled` on, a
-  loop between two units for `loopBoard.idleStop.minutes` gets the Orchestrator's row line,
-  30-second warning and Cancel, then the stop button's stop; ▶ starts it again and it resumes from its state file. The cold-cache
+  loop gets the Orchestrator's row line, 30-second warning and Cancel, then the stop button's stop,
+  once it has been for `loopBoard.idleStop.minutes` between two units, or waiting for your answer to
+  an open question (also while the Orchestrator runs), or with only monitors open while the
+  Orchestrator is not running. It holds during a turn, with a live subagent or a background command
+  open, when the session waits for anything else, and when the status, or for a question the
+  transcript, cannot be read. A monitor that expires and is started again keeps the clock; your
+  input, a new question, any other monitor event, a subagent or a background command starts it
+  again. ▶ starts the loop again and it resumes from its state file. An open question is lost with
+  the stop, because it exists only in the dialog: the loop's command should write each question to
+  its state file before asking and ask it again after a start. LoopBoard cannot check that. The cold-cache
   restart: a loop between two units for `loopBoard.coldCacheRestart.minutes` (default 60, longer
   than the prompt cache lives) whose context grew at least 20,000 tokens since the first reading
   of that session is restarted with its launch command and resumes from its state file; when the
