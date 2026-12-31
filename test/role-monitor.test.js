@@ -33,6 +33,7 @@ async function withHost(run, { settings = {}, loop = 'bugs', used = 900000, orch
   vscode.window = { withProgress: async () => {} };
   const logged = [];
   const acts = [];
+  const pasted = [];
   const { Controller } = loadHost('controller', vscode);
   const { ContextReader } = loadHost('contextreader', vscode);
   const board = { preamble: '', tasks: [], done: [] };
@@ -41,7 +42,7 @@ async function withHost(run, { settings = {}, loop = 'bugs', used = 900000, orch
     roleLoops: parseRoleLoops(JSON.stringify({ loops: [{ id: 'bugs', command: '/bugs' }] })), modelsText: undefined, workspaceName: 'ws',
   };
   const terminals = {
-    onDidChangeStatus() {}, canSpawn: () => true, nudge: () => true,
+    onDidChangeStatus() {}, canSpawn: () => true, nudge: (id, text) => host.terminal && pasted.push([id, text]) > 0,
     status: () => [
       { id: 'orchestrator', name: 'Orchestrator', running: loop === 'orchestrator' || host.orchestrator, hint: '' },
       { id: 'bugs', name: 'bugs', running: loop === 'bugs', hint: '', role: true },
@@ -54,7 +55,7 @@ async function withHost(run, { settings = {}, loop = 'bugs', used = 900000, orch
   const controller = new Controller({ path: '/ext' }, store, terminals, { onMessage() {}, post() {}, setBadge() {} }, { get: () => undefined });
   controller.lastBoard = board;
   const host = {
-    orchestrator, controller, files, logged, acts, board, settings,
+    orchestrator, terminal: true, pasted, controller, files, logged, acts, board, settings,
     of: (event) => logged.filter((l) => l[1] === event).map((l) => l[2]),
     say: (...entries) => files.set(TRANSCRIPT, files.get(TRANSCRIPT) + jsonl(...entries)),
     status: (status, more = {}) => files.set('/claude/sessions/1.json', JSON.stringify({ sessionId: 's1', cwd: '/ws', name: `loopboard-ws-${loop}-0001`, updatedAt: 1, status, ...more })),
@@ -266,6 +267,111 @@ test('nothing of this is read for the Orchestrator, whose restart waits on tasks
   assert.match(host.of('context-fire')[0], /no live subagents$/);
   assert.deepEqual([host.statusReads, host.jobReads], [0, 0]);
 }, { loop: 'orchestrator' }));
+
+const NOTICE = (percent) => ['orchestrator', `LoopBoard: context limit reached (${percent}%). Take no new tasks: finish only the task In Progress and let running groomers finish, then end the pass. LoopBoard restarts you once you are idle.`];
+const claimed = () => ({ id: 't-1', title: 'T', phase: 'inprogress', questions: [], worklog: [], links: [], dependsOn: [], feedback: [], unknownLines: [], raw: '' });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const refreshed = async (host) => { await host.controller.refresh(); await host.controller.contextRead; await settle(); };
+const ORCHESTRATOR = { loop: 'orchestrator' };
+
+const CAUSES = {
+  'a task In Progress': [(h) => h.board.tasks.push(claimed()), (h) => { h.board.tasks.length = 0; }],
+  'a live subagent': [(h) => h.liveAgent(), (h) => h.files.delete('/claude/projects/slug/s1/subagents/agent-a1.meta.json')],
+};
+
+for (const [cause, [hold, release]] of Object.entries(CAUSES)) {
+  test(`a trip deferred by ${cause} tells the Orchestrator once, then restarts it`, () => withHost(async (host) => {
+    host.status('busy');
+    hold(host);
+    await host.poll();
+    assert.deepEqual(host.pasted, [NOTICE(90)]);
+    await host.poll();
+    await refreshed(host);
+    await refreshed(host);
+    assert.deepEqual(host.pasted, [NOTICE(90)]);
+    assert.deepEqual(host.of('context-notice'), ['orchestrator: sent at 90%']);
+    assert.equal(host.logged.find((l) => l[1] === 'context-notice')[0], 'info');
+    assert.deepEqual(host.acts, []);
+    release(host);
+    await host.poll();
+    await refreshed(host);
+    assert.deepEqual(host.acts, ['restart orchestrator']);
+    assert.equal(host.pasted.length, 1);
+  }, ORCHESTRATOR));
+}
+
+test('a trip of an idle Orchestrator restarts at once and sends no line', () => withHost(async (host) => {
+  host.status('idle');
+  await host.poll();
+  assert.deepEqual(host.acts, ['restart orchestrator']);
+  assert.deepEqual([host.pasted, host.of('context-notice')], [[], []]);
+}, ORCHESTRATOR));
+
+test('a trip before the board is loaded waits: idle restarts without a line, work gets exactly one', async () => {
+  for (const [tasks, acts, pasted] of [[[], ['restart orchestrator'], []], [[claimed()], [], [NOTICE(90)]]]) {
+    await withHost(async (host) => {
+      host.status('busy');
+      host.board.tasks.push(...tasks);
+      host.controller.lastBoard = undefined;
+      await host.poll();
+      await host.poll();
+      assert.match(host.of('context-defer')[0], /board not loaded yet/);
+      assert.deepEqual([host.pasted, host.acts], [[], []]);
+      await refreshed(host);
+      await refreshed(host);
+      assert.deepEqual([host.pasted, host.acts], [pasted, acts]);
+    }, { ...ORCHESTRATOR, settings: { nudgeLoops: false } });
+  }
+});
+
+test('a drop of 5 points re-arms the line, a smaller dip does not, and the restart stays pending', () => withHost(async (host) => {
+  host.status('busy');
+  host.board.tasks.push(claimed());
+  for (const [used, lines] of [[360000, 1], [310000, 1], [370000, 1], [300000, 1], [380000, 2], [390000, 2]]) {
+    host.say(usage(used));
+    await host.poll();
+    assert.equal(host.pasted.length, lines, String(used));
+  }
+  assert.deepEqual(host.pasted, [NOTICE(36), NOTICE(38)]);
+  assert.equal(host.of('context-notice').length, host.of('context-trip').length);
+  host.board.tasks.length = 0;
+  await refreshed(host);
+  assert.deepEqual(host.acts, ['restart orchestrator']);
+}, { ...ORCHESTRATOR, used: 1000 }));
+
+test('the line needs neither nudgeLoops nor debug, and a limit of 0 sends none', async () => {
+  for (const [percent, lines] of [[35, 1], [0, 0]]) {
+    await withHost(async (host) => {
+      host.status('busy');
+      host.board.tasks.push(claimed());
+      await host.poll();
+      await refreshed(host);
+      assert.equal(host.pasted.length, lines);
+      assert.equal(host.of('context-trip').length, lines);
+    }, { ...ORCHESTRATOR, settings: { nudgeLoops: false, debug: 'off', 'contextLimit.percent': percent } });
+  }
+});
+
+test('a role loop never gets the line', () => withHost(async (host) => {
+  host.status('busy');
+  await host.poll();
+  await refreshed(host);
+  assert.equal(host.of('context-defer').length, 1);
+  assert.deepEqual([host.pasted, host.of('context-notice')], [[], []]);
+}));
+
+test('a line that finds no terminal is dropped, logged once and not sent later', () => withHost(async (host) => {
+  host.status('busy');
+  host.board.tasks.push(claimed());
+  host.terminal = false;
+  await host.poll();
+  assert.deepEqual(host.of('context-notice'), ['orchestrator: no terminal, not sent']);
+  host.terminal = true;
+  await host.poll();
+  await refreshed(host);
+  assert.deepEqual(host.pasted, []);
+  assert.equal(host.of('context-notice').length, 1);
+}, ORCHESTRATOR));
 
 test('jobs are read on every status but named for shell only, and no line holds text of a monitor, an event or a command', () => withHost(async (host) => {
   host.say(monitor('m1', { description: 'SECRET-WATCH' }), command());

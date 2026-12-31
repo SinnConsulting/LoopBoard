@@ -212,7 +212,8 @@ the role default; it never picks one for you. The prompt names the defaults and 
 
 - **Context bar**: the session restarts (or `/clear`s) at the `loopBoard.contextLimit.percent` mark
   (default 35%, `0` = off). It never interrupts a task In Progress or a live subagent; the restart
-  waits.
+  waits. A waiting Orchestrator is told once, with a line in its terminal, to take no new tasks, also
+  with `loopBoard.nudgeLoops` off.
 - **♻ / ■**: restart with a fresh context, or stop. **Right-click** ▶ ♻ ■ to schedule it.
 - **Coming from per-model loops?** Old `Claude Opus`/`Sonnet`/`Fable` terminals that survive the
   update get one prompt to stop them, and once `LOOP.md` is synced a leftover one stands down.

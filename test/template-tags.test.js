@@ -1,6 +1,4 @@
 'use strict';
-// t-0b10: the standing instructions every loop re-reads carry the tag rules. Budget (228 lines) and
-// sync behaviour are asserted by test/template-budget.test.js and test/sync.test.js.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,14 +22,12 @@ test('Rule 14 tells the groomer how to assign tags', () => {
   assert.ok(rule.includes('never editing or removing an existing line there'));
 });
 
-// t-0e99: an implementer that finished but whose orchestrator reset before finishing must not
-// strand the task on `phase: inprogress`.
 test('Rule 16 names delivered.md as the implementer\'s only .loopboard/ write', () => {
   const start = text.indexOf('16. Subagents are board-blind');
   const rule = text.slice(start, text.indexOf('**Subagents**', start)).replace(/\s+/g, ' ');
   assert.ok(rule.includes('`.loopboard/tasks/<id>/delivered.md`'));
   assert.ok(rule.includes('never TODO.md, the task file or a phase'));
-  assert.ok(rule.includes("anything under `.loopboard/` except delivered.md (below)"));
+  assert.ok(rule.includes('writes ONLY delivered.md (below), never the task file'));
   assert.ok(rule.indexOf('no option letter.') < rule.indexOf('an implementer\'s LAST action'), 'exception follows the groom paragraph');
 });
 
@@ -39,6 +35,7 @@ test('Automation runs a recovery step (0) for delivered.md and orphaned In Progr
   const auto = text.slice(text.indexOf('## Automation'));
   assert.ok(auto.includes('(0) RECOVERY, before (1)'));
   assert.ok(auto.includes('delete delivered.md only after that'));
+  assert.ok(auto.includes('a delivered.md of a task that is not In Progress is a leftover: delete it, never apply it'));
   assert.ok(auto.includes('SendMessage that worker first'));
   assert.ok(auto.includes('record `worker: <agent-id> @ <timestamp>`'));
   assert.ok(!auto.includes('leaves the task `phase: inprogress` with no worker'));

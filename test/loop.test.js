@@ -290,7 +290,7 @@ test('template Automation block: delegation is always on, the review runs on the
   assert.match(fence, /writes any `\.loopboard\/` file/, 'subagents never write the tracker');
   assert.match(fence, /If the task's resolved reviewer is `none`: take the returned PR straight through the finishing order above/);
   assert.match(fence, /review subagent on the resolved reviewer model at the resolved reviewer effort of the task, to review the PR/);
-  assert.match(fence, /returns its URL, branch, commit shas, a per-goal account, deviations, anything unverified and its `complexity:` line/);
+  assert.match(fence, /writes the full report to \.loopboard\/tasks\/<id>\/delivered\.md, and returns the short reply of Rule 16/);
   assert.ok(!fence.includes('gh pr merge'), 'the loop never merges a PR (merging is the human action alone)');
   assert.match(fence, /NEVER merge a PR/, 'the prohibition is stated, not merely implied by absence');
   assert.match(fence, /Review = delivered with its PR still OPEN/, 'an open PR is the normal successful end state');
@@ -345,8 +345,8 @@ test('template: the Automation fence writes, revises, guides by and reviews agai
   assert.match(fence, /fold each incorporated decision into ## Problem\/## Description\/## Goals\/## Approach as it belongs \(a re-groom may revise all four\)/);
   assert.match(fence, /\(7\) If a referenced path\/file\/PR\/dependency changed since a task was written, update the task file \(its ## Description and ## Approach included\) to match reality/);
   assert.match(fence, /FIRST write ## Delivered \(naming how each ## Goals bullet was met, and any that was not, plus each reported deviation from the ## Approach with its reason\)/);
-  assert.match(fence, /and its `complexity:` line; its brief carries the ## Approach, which it follows by default \(deviating only where the code disagrees and returning each deviation with its reason\); it never asks for, recommends or offers another worker effort, worker model or reviewer and never weighs the complexity record against `effort:`/);
-  assert.match(fence, /review the PR against the ## Goals you put in its brief \(with the ## Approach and the reported deviations; pass or fail comes from the Goals alone: a justified deviation is no fail, an unjustified or unreported one is a finding\) and return pass or fail/);
+  assert.match(fence, /it follows the ## Approach in the task file by default \(deviating only where the code disagrees and returning each deviation with its reason\); it never asks for, recommends or offers another worker effort, worker model or reviewer and never weighs the complexity record against `effort:`/);
+  assert.match(fence, /review the PR against the ## Goals in the task file \(with its ## Approach, and the reported deviations from its brief; pass or fail comes from the Goals alone: a justified deviation is no fail, an unjustified or unreported one is a finding\) and return pass or fail/);
 });
 
 test('template: a Feedback or Review task whose answers or feedback change the story goes back through a groomer first (t-0e99 FB9)', () => {
@@ -356,7 +356,7 @@ test('template: a Feedback or Review task whose answers or feedback change the s
   const order = [
     'FOLD it (Rule 10)',
     'spawn a GROOM subagent on its resolved groomer and groomer-effort',
-    'write the returned sections to the task file',
+    'copy the sections of its groom.md to the task file by script (Rule 16)',
     'delete the folded question/answer pairs from the index',
     'as the LAST action set `phase: backlog`',
   ].map((x) => step4.indexOf(x));

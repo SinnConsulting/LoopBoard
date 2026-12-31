@@ -27,7 +27,7 @@ import {
   IdleState, IdleFireContext, RoleIdleOutcome, IdleGround, IDLE_WARN_MS, resetIdle, observeIdle, observeRoleIdle, pauseIdle, idleWarnAt, markWarned, keepRunning,
   describeIdle, describeIdleStop, sanitizeIdleMinutes, decideIdleWarn, decideIdleStop,
 } from './idle';
-import { computeNudges, formatNudge, mergeNudgeItems, NudgeItem } from './nudge';
+import { computeNudges, formatContextNotice, formatNudge, mergeNudgeItems, NudgeItem } from './nudge';
 import { ModelsCheck, checkModels, describeModelsEdge, legacyLoopTerminals, modelsHint, parseModelsFile } from './loop';
 import {
   RoleLoopEntry, configuredRoleIds, contextActionFor, contextStep, contextWaitNote, describeContextFire, describeLoopContext, diffRoleLoops, isStartable,
@@ -88,7 +88,7 @@ export class Controller {
   private pendingNudges: NudgeItem[] = [];
   private contextUsage = new Map<LoopId, ContextReading>();
   private contextTripped = new Map<LoopId, string>();
-  private contextPending = new Set<LoopId>();
+  private contextPending = new Map<LoopId, { noticeDue?: number }>();
   private contextSkipped = new Map<LoopId, string>();
   private contextEnded = new Map<LoopId, string>();
   private agentBusy = new Set<LoopId>();
@@ -391,9 +391,10 @@ export class Controller {
       this.contextTripped.set(loop, reading.sessionId);
       this.store.debugLog('info', 'context-trip', `${loop} ${reached}`);
       if (step === 'defer') {
-        this.contextPending.add(loop);
+        this.contextPending.set(loop, isBuiltinLoop(loop) ? { noticeDue: reading.percent } : {});
         const why = this.lastBoard ? this.describeBusy(loop, this.lastBoard) : 'board not loaded yet';
         this.store.debugLog('info', 'context-defer', `${loop}: ${why}, waiting for idle`);
+        if (this.lastBoard) this.sendContextNotice(loop);
         changed = true;
         continue;
       }
@@ -608,9 +609,18 @@ export class Controller {
     if (this.contextPending.size === 0) return;
     const busy = this.midUnitLoops(board);
     const configured = this.config().contextAction;
-    for (const loop of [...this.contextPending]) {
+    for (const loop of [...this.contextPending.keys()]) {
       if (!busy.includes(loop)) this.fireContextRestart(loop, configured);
+      else this.sendContextNotice(loop);
     }
+  }
+
+  private sendContextNotice(loop: LoopId): void {
+    const percent = this.contextPending.get(loop)?.noticeDue;
+    if (percent === undefined) return;
+    this.contextPending.set(loop, {});
+    const sent = this.terminals.nudge(loop, formatContextNotice(percent));
+    this.store.debugLog('info', 'context-notice', `${loop}: ${sent ? `sent at ${percent}%` : 'no terminal, not sent'}`);
   }
 
   private clearContextTrip(loop: LoopId, reason: string): void {

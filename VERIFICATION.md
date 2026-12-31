@@ -203,11 +203,14 @@ questions, an HTML-comment template) and `index-unknown.md`:
   reference; the orchestrator `.effort` description in `package.json` says subagents get their
   effort per spawn and states the max-effort caveat. Whether loops really agree on a level is
   manual (item 68, untested).
-- Rule 16 (board-blind subagents): the rule sits in the rules sync markers; its key phrases (ONLY
-  writer, no subagent reads or writes `.loopboard/`, the GROOM report fields, the
-  `/tmp/loopboard/<workspace>/<id>/groom.md` path, the newer-than recovery with "recovered", the
-  complete-answer `suggestion:`) and the Rule 14 / Automation-fence hand-offs are pinned; what a
-  live loop does with them is item 69 (untested).
+- Rule 16 (board-blind subagents, short reports): the rule sits in the rules sync markers; its key
+  phrases are pinned: ONLY writer; a subagent reads only its own `tasks/<id>.md` and writes only
+  `delivered.md`; a brief names the task file and never repeats its text; replies of at most 25 lines
+  (review PASS 15) beside the full report in `/tmp/loopboard/<workspace>/<id>/groom.md` or
+  `delivered.md`; the shape of `groom.md`; the copy by script; the newer-than recovery with
+  "recovered", also after a cut between task file and index; the complete-answer `suggestion:`. The
+  Rule 14 / Automation-fence hand-offs and the context limit order (t-540f) are pinned too. What a
+  live loop does with them is items 69 and 98 (untested).
 
 ### Orchestrator loop and per-task routing (t-0e99)
 - `test/loop.test.js`: no rule or Automation step routes or claims by a loop's own model; the legacy
@@ -1773,18 +1776,20 @@ and likewise cannot be verified headless.
 69. **Board-blind subagents, the loop as the only board writer (t-716f Rule 16) — UNTESTED in a
     live loop:** the wording is pinned by `test/loop-delegation.test.js`; the behaviour needs a
     running loop.
-    - Give a loop two DRAFTs with a grooming cap of 2: both grooming subagents' transcripts show no
-      Read/Edit/Write of any `.loopboard/` path; each writes `/tmp/loopboard/<workspace>/<id>/groom.md`
-      before returning; the LOOP then writes each `tasks/<id>.md` (with a `<today>` Worklog line)
-      and afterwards the index entry (title, `phase: new`, `question:` + blank `answer:` +
+    - Give a loop two DRAFTs with a grooming cap of 2: both grooming subagents' transcripts show a
+      Read of their own `tasks/<id>.md` at most and no other `.loopboard/` path, and no write there;
+      each writes `/tmp/loopboard/<workspace>/<id>/groom.md` before returning and returns at most 25
+      lines; the LOOP then copies the story into each `tasks/<id>.md` by script (with a `<today>`
+      Worklog line) and afterwards the index entry (title, `phase: new`, `question:` + blank `answer:` +
       `suggestion:` lines). Neither entry is lost or garbled in `TODO.md`.
     - Every `suggestion:` reads as a complete answer (what the human gets, number, consequence),
       with no `A`/`B`/`C` option letter.
     - Recovery: interrupt a loop (■) after a groomer returned but before the loop wrote the board
       (or hand-place a `groom.md` newer than the task file of a New task); on the next pass the
       loop applies it, notes "recovered" in its Worklog and spawns no groomer for that task.
-    - With `loopBoard.delegateWork` on: the implementer and review subagents read no `.loopboard/`
-      file; the review brief carries the task's `## Goals`.
+    - The implementer and review subagents read no `.loopboard/` file but their own `tasks/<id>.md`;
+      the implementer writes only `delivered.md`, the reviewer nothing. Their briefs name the task
+      file and repeat none of its text.
 
 70. **Story tags, the `tag:` filter and the tag overview (t-0b10) — UNTESTED in the live webview:**
     the pure parts are pinned by `test/tags.test.js`, `test/taskfile.test.js`, `test/merge.test.js`,
@@ -2393,3 +2398,22 @@ and likewise cannot be verified headless.
       turn when an expiry falls into the warning.
     - Type something in the terminal, or let a monitor report twice: the row starts again at `idle 0m`.
     - No line in `.loopboard/debug.log` holds text of a question, a command or a monitor event.
+98. **Context limit line, its order, and short reports by script (t-540f): UNTESTED in the F5 host and in a
+    live loop (headless session).** Sending, "once per trip" and the board that is not loaded yet are
+    unit-tested in Docker (`test/role-monitor.test.js`, `test/nudge.test.js`), the wording of the template
+    in `test/loop-delegation.test.js`. With `loopBoard.contextLimit.percent` at a value the running
+    Orchestrator soon reaches, `loopBoard.nudgeLoops` off and `loopBoard.debug` at `info`:
+    - With a task In Progress the terminal gets `LoopBoard: context limit reached (<n>%). ...` once and
+      submits it; nothing running is interrupted. `debug.log` has one `context-notice` line for the trip.
+    - From then on the loop claims no task and starts no groomer, fold or helper, also on later `/loop`
+      passes and after a "board changed" line (nudges on). The task In Progress still gets its review and
+      reaches Review or Feedback. The pass ends with `context limit reached, waiting for the restart`.
+    - LoopBoard then restarts the terminal, and the new session claims the next task.
+    - With only a groomer running at the limit: its report is on the board after the restart, with every
+      question once, also when the restart cut the writing ("recovered" in the Worklog).
+    - A `delivered.md` left beside a task in Review is deleted by the next pass and starts no rework.
+    - Trip while idle: restart at once, no line. Role loop over its limit: no line.
+    - A nudge and the line pasted within 1.5 s arrive as one message; the loop still follows the order.
+    - In the Orchestrator's transcript no `groom.md`, `delivered.md` or task file is printed whole. After a
+      copy `git diff --no-index` (or a compare by eye) of the story sections and the task file shows no lost
+      line, and the board flags no unknown text under Delivered.
