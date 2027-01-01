@@ -203,11 +203,14 @@ questions, an HTML-comment template) and `index-unknown.md`:
   reference; the orchestrator `.effort` description in `package.json` says subagents get their
   effort per spawn and states the max-effort caveat. Whether loops really agree on a level is
   manual (item 68, untested).
-- Rule 16 (board-blind subagents): the rule sits in the rules sync markers; its key phrases (ONLY
-  writer, no subagent reads or writes `.loopboard/`, the GROOM report fields, the
-  `/tmp/loopboard/<workspace>/<id>/groom.md` path, the newer-than recovery with "recovered", the
-  complete-answer `suggestion:`) and the Rule 14 / Automation-fence hand-offs are pinned; what a
-  live loop does with them is item 69 (untested).
+- Rule 16 (board-blind subagents, short reports): the rule sits in the rules sync markers; its key
+  phrases are pinned: ONLY writer; a subagent reads only its own `tasks/<id>.md` and writes only
+  `delivered.md`; a brief names the task file and never repeats its text; replies of at most 25 lines
+  (review PASS 15) beside the full report in `/tmp/loopboard/<workspace>/<id>/groom.md` or
+  `delivered.md`; the shape of `groom.md`; the copy by script; the newer-than recovery with
+  "recovered", also after a cut between task file and index; the complete-answer `suggestion:`. The
+  Rule 14 / Automation-fence hand-offs and the context limit order (t-540f) are pinned too. What a
+  live loop does with them is items 69 and 98 (untested).
 
 ### Orchestrator loop and per-task routing (t-0e99)
 - `test/loop.test.js`: no rule or Automation step routes or claims by a loop's own model; the legacy
@@ -1773,18 +1776,20 @@ and likewise cannot be verified headless.
 69. **Board-blind subagents, the loop as the only board writer (t-716f Rule 16) — UNTESTED in a
     live loop:** the wording is pinned by `test/loop-delegation.test.js`; the behaviour needs a
     running loop.
-    - Give a loop two DRAFTs with a grooming cap of 2: both grooming subagents' transcripts show no
-      Read/Edit/Write of any `.loopboard/` path; each writes `/tmp/loopboard/<workspace>/<id>/groom.md`
-      before returning; the LOOP then writes each `tasks/<id>.md` (with a `<today>` Worklog line)
-      and afterwards the index entry (title, `phase: new`, `question:` + blank `answer:` +
+    - Give a loop two DRAFTs with a grooming cap of 2: both grooming subagents' transcripts show a
+      Read of their own `tasks/<id>.md` at most and no other `.loopboard/` path, and no write there;
+      each writes `/tmp/loopboard/<workspace>/<id>/groom.md` before returning and returns at most 25
+      lines; the LOOP then copies the story into each `tasks/<id>.md` by script (with a `<today>`
+      Worklog line) and afterwards the index entry (title, `phase: new`, `question:` + blank `answer:` +
       `suggestion:` lines). Neither entry is lost or garbled in `TODO.md`.
     - Every `suggestion:` reads as a complete answer (what the human gets, number, consequence),
       with no `A`/`B`/`C` option letter.
     - Recovery: interrupt a loop (■) after a groomer returned but before the loop wrote the board
       (or hand-place a `groom.md` newer than the task file of a New task); on the next pass the
       loop applies it, notes "recovered" in its Worklog and spawns no groomer for that task.
-    - With `loopBoard.delegateWork` on: the implementer and review subagents read no `.loopboard/`
-      file; the review brief carries the task's `## Goals`.
+    - The implementer and review subagents read no `.loopboard/` file but their own `tasks/<id>.md`;
+      the implementer writes only `delivered.md`, the reviewer nothing. Their briefs name the task
+      file and repeat none of its text.
 
 70. **Story tags, the `tag:` filter and the tag overview (t-0b10) — UNTESTED in the live webview:**
     the pure parts are pinned by `test/tags.test.js`, `test/taskfile.test.js`, `test/merge.test.js`,
@@ -2166,9 +2171,11 @@ and likewise cannot be verified headless.
       `0`); `"120k"` puts it at 120k of the window with the tooltip `restart at 120k`, and a value at
       or above the window draws no zone; the trip follows it (`context-trip` names `contextLimit`).
     - Idle stop with `loopBoard.idleStop.enabled` on: the role row shows `idle <N>m · stop at <M>m`
-      only while between two units, then `stopping in <N>s` with the warning titled by id; Cancel
-      keeps it running; with no click it stops like ■ (schedule cancelled). A turn, a subagent or a
-      question clears the clock. A flagged entry or a broken `LOOP.json` has no clock.
+      only while between two units, on an open question to you, or with only monitors open while the
+      Orchestrator is not running (item 97), then `stopping in <N>s` with the warning titled by id; Cancel
+      keeps it running; with no click it stops like ■ (schedule cancelled). A turn or a subagent
+      clears the clock, except a turn opened only by a monitor's expiry or start snapshot; a question
+      starts a new one. A flagged entry or a broken `LOOP.json` has no clock.
     - Cold-cache restart: with the idle stop off (or its minutes longer) and a short
       `loopBoard.coldCacheRestart.minutes`, a role loop idle that long whose context grew 20,000
       tokens since its first reading is restarted with its command (`cold-restart`); a fresh session
@@ -2257,7 +2264,8 @@ and likewise cannot be verified headless.
       at its time.
     - With a background command (`sleep 300`) open beside the monitor the bar reads "restart waiting for
       a background command"; it restarts on the first poll after the command and the turn it wakes ended.
-    - With `loopBoard.idleStop.enabled` on, the row shows no idle clock while a monitor is open.
+    - With `loopBoard.idleStop.enabled` on, the row shows no idle clock while a monitor is open and the
+      Orchestrator runs; with the Orchestrator stopped it shows one (item 97).
     - After the restart the launch command starts its monitor again without a prompt from you.
     - `loop-unit` (debug `verbose`) names the open jobs by count and id and holds no text of them.
 93. **Flow layout in a real window (t-bad9): UNTESTED in the F5 host (headless session).** Widths and
@@ -2369,3 +2377,43 @@ and likewise cannot be verified headless.
        400 ms later.
     Flickers in 1, 2 and 5 but not in 3 and 4, and still in 6, are VS Code's double key handling in
     webviews on macOS (microsoft/vscode#109702 is the same symptom), not a LoopBoard bug.
+97. **Idle stop on an open question or with only monitors open (t-540f): UNTESTED in the F5 host (headless
+    session).** The states, the clock, the quiet turns and the read before the stop are unit-tested in
+    Docker (`test/role-monitor.test.js`, `test/unitjobs.test.js`) with synthetic session files. With
+    `loopBoard.idleStop.enabled` on, `loopBoard.idleStop.minutes` at `2`, `loopBoard.debug` at `verbose` and
+    a real role loop:
+    - It asks you a question and you leave it: the row shows `waiting for you` and `idle <N>m`, the warning
+      comes after 1:30 and the loop stops at 2:00, also while the Orchestrator runs. `idle-start` and
+      `idle-stop` name the open question. ▶ starts it again; it asks again only if its command wrote the
+      question to its state file.
+    - Answer the question while the warning is open: the warning closes and nothing stops.
+    - **Which `waitingFor` value a permission prompt writes is not known.** Let the loop run into a permission
+      prompt and read `status` and `waitingFor` in its `~/.claude/sessions/<pid>.json`. With `input needed` the
+      idle stop would end that loop as well; with any other value, or none, it holds. Note the same for a
+      plan approval and a sandbox request.
+    - Only a monitor open and the Orchestrator stopped: the clock runs and the loop stops. Start the
+      Orchestrator during the clock, then in a second run during the warning: both go away and the loop stays.
+    - A monitor with a timeout of one minute that the loop starts again after each expiry, minutes at `3`: the
+      row keeps counting over the expiry (`idle-keep`) and the loop stops at 3:00, or 30 seconds after the
+      turn when an expiry falls into the warning.
+    - Type something in the terminal, or let a monitor report twice: the row starts again at `idle 0m`.
+    - No line in `.loopboard/debug.log` holds text of a question, a command or a monitor event.
+98. **Context limit line, its order, and short reports by script (t-540f): UNTESTED in the F5 host and in a
+    live loop (headless session).** Sending, "once per trip" and the board that is not loaded yet are
+    unit-tested in Docker (`test/role-monitor.test.js`, `test/nudge.test.js`), the wording of the template
+    in `test/loop-delegation.test.js`. With `loopBoard.contextLimit.percent` at a value the running
+    Orchestrator soon reaches, `loopBoard.nudgeLoops` off and `loopBoard.debug` at `info`:
+    - With a task In Progress the terminal gets `LoopBoard: context limit reached (<n>%). ...` once and
+      submits it; nothing running is interrupted. `debug.log` has one `context-notice` line for the trip.
+    - From then on the loop claims no task and starts no groomer, fold or helper, also on later `/loop`
+      passes and after a "board changed" line (nudges on). The task In Progress still gets its review and
+      reaches Review or Feedback. The pass ends with `context limit reached, waiting for the restart`.
+    - LoopBoard then restarts the terminal, and the new session claims the next task.
+    - With only a groomer running at the limit: its report is on the board after the restart, with every
+      question once, also when the restart cut the writing ("recovered" in the Worklog).
+    - A `delivered.md` left beside a task in Review is deleted by the next pass and starts no rework.
+    - Trip while idle: restart at once, no line. Role loop over its limit: no line.
+    - A nudge and the line pasted within 1.5 s arrive as one message; the loop still follows the order.
+    - In the Orchestrator's transcript no `groom.md`, `delivered.md` or task file is printed whole. After a
+      copy `git diff --no-index` (or a compare by eye) of the story sections and the task file shows no lost
+      line, and the board flags no unknown text under Delivered.

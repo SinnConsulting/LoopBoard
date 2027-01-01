@@ -143,3 +143,9 @@ export function formatNudge(items: NudgeItem[]): string {
   return `LoopBoard: the board changed — ${named}${rest}. Re-read .loopboard/LOOP.md and .loopboard/TODO.md and act per the rules as on any pass.`
     .replace(/\s+/g, ' ');
 }
+
+export const CONTEXT_NOTICE_OPENING = 'LoopBoard: context limit reached';
+
+export function formatContextNotice(percent: number): string {
+  return `${CONTEXT_NOTICE_OPENING} (${percent}%). Take no new tasks: finish only the task In Progress and let running groomers finish, then end the pass. LoopBoard restarts you once you are idle.`;
+}

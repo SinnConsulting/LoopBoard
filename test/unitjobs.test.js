@@ -86,11 +86,85 @@ test('unitHold reads the open jobs for status shell only, a live subagent first'
   assert.equal(R.unitHold(undefined, false, jobs(['m1'], [])), 'unknown');
 });
 
-test('restart and stop leave out the monitor hold, the idle clocks keep it', () => {
+test('restart and stop leave out the monitor hold, the idle clocks keep it only while the Orchestrator runs', () => {
   const running = ['orchestrator', 'none', 'monitor', 'command', 'subagent', 'turn', 'answer', 'unknown', 'unread'];
   const holds = new Map(running.slice(1, -1).map((hold) => [hold, hold]));
   assert.deepEqual(R.midUnitRoleLoops(running, holds), ['command', 'subagent', 'turn', 'answer', 'unknown', 'unread']);
   assert.deepEqual(R.heldRoleLoops(running, holds), ['monitor', 'command', 'subagent', 'turn', 'answer', 'unknown', 'unread']);
+  const unit = { status: 'shell', live: false, jobs: jobs(['m1'], []) };
+  const idleSet = (orchestrator) => R.heldRoleLoops(['scout'], new Map([['scout', R.idleHold(unit, orchestrator)]]));
+  assert.deepEqual([idleSet(true), idleSet(false)], [['scout'], []]);
+});
+
+test('idleGround: every state that may stop, and every state that holds', () => {
+  const ground = (status, over = {}, orchestrator = false) => R.idleGround({ status, live: false, jobs: jobs([], []), ...over }, orchestrator);
+  const asks = { waitingFor: 'input needed' };
+  assert.deepEqual([ground('idle'), ground('idle', {}, true)], ['between', 'between']);
+  assert.deepEqual([ground('waiting', asks), ground('waiting', asks, true)], ['question', 'question']);
+  assert.equal(ground('waiting', { ...asks, jobs: jobs(['m1'], []) }), 'question');
+  assert.deepEqual([ground('shell', { jobs: jobs(['m1'], []) }), ground('shell', { jobs: jobs(['m1'], []) }, true)], ['monitor', undefined]);
+  for (const [status, over] of [
+    ['waiting', {}], ['waiting', { waitingFor: 'permission prompt' }], ['waiting', { ...asks, jobs: jobs([], ['b1']) }], ['waiting', { ...asks, jobs: undefined }],
+    ['waiting', { ...asks, live: true }], ['idle', { live: true }], ['shell', { live: true, jobs: jobs(['m1'], []) }], ['shell', { jobs: jobs(['m1'], ['b1']) }],
+    ['shell', {}], ['shell', { jobs: undefined }], ['busy', asks], ['compacting', {}], [undefined, {}],
+  ]) assert.equal(ground(status, over), undefined, JSON.stringify([status, over]));
+});
+
+test('the session file fields of a question are read only on request and only with the right type', () => {
+  const { parseSessionPointer } = require('../out-test/context.js');
+  const file = (over) => JSON.stringify({ sessionId: 's', cwd: '/', status: 'waiting', ...over });
+  const read = (over, keep = true) => { const p = parseSessionPointer(file(over), keep); return [p.waitingFor, p.statusUpdatedAt]; };
+  assert.deepEqual(read({ waitingFor: 'input needed', statusUpdatedAt: 5 }), ['input needed', 5]);
+  assert.deepEqual(read({ waitingFor: 7, statusUpdatedAt: '5' }), [undefined, undefined]);
+  assert.deepEqual(read({ waitingFor: 'input needed', statusUpdatedAt: 5 }, false), [undefined, undefined]);
+});
+
+const EXPIRY = '[Monitor expired after 30m, SECRET]';
+const event = (id, text) => `<task-notification>\n<task-id>${id}</task-id>\n<summary>x</summary>\n<event>${text}</event>\n</task-notification>`;
+const enqueue = (content, ms) => ({ ...queued(content), timestamp: at(ms) });
+const turn = (content, ms, over = { origin: { kind: 'task-notification' }, promptSource: 'system' }) => ({ type: 'user', timestamp: at(ms), message: { role: 'user', content }, ...over });
+const attached = (prompt, ms) => ({ type: 'attachment', timestamp: at(ms), attachment: { type: 'queued_command', prompt } });
+const seen = (...entries) => {
+  const { activityAt, opener } = scanJobs(jsonl(...entries));
+  return { active: activityAt === undefined ? undefined : activityAt - T0, opener: opener && [opener.at - T0, opener.quiet] };
+};
+const delivered = (id, text, queuedMs, deliveredMs = queuedMs) => [enqueue(event(id, text), queuedMs), turn(event(id, text), deliveredMs)];
+
+test('a turn is quiet when only an expiry notice or a start snapshot opened it', () => {
+  assert.deepEqual(seen(monitor('m1'), ...delivered('m1', 'x', 5000, 60000)), { active: undefined, opener: [60000, true] }, 'queued 5 s after arming, delivered later');
+  assert.deepEqual(seen(enqueue(event('m1', 'x'), 10), monitor('m1', 30 * MIN, 20), turn(event('m1', 'x'), 30)), { active: undefined, opener: [30, true] }, 'queued before the start record was written');
+  assert.deepEqual(seen(monitor('m1'), ...delivered('m1', 'x', 5001)), { active: 5001, opener: [5001, false] });
+  assert.deepEqual(seen(monitor('m1'), ...delivered('m1', 'x', 100), ...delivered('m1', 'x', 200)), { active: 200, opener: [200, false] }, 'only the first event is a snapshot');
+  assert.deepEqual(seen(monitor('m1'), ...delivered('m1', 'y', MIN), ...delivered('m1', EXPIRY, 30 * MIN - 59)), { active: MIN, opener: [30 * MIN - 59, true] });
+  assert.deepEqual(seen(monitor('m1'), ...delivered('m1', 'y', MIN), ...delivered('m1', 'other wording', 30 * MIN - 1000)), { active: MIN, opener: [30 * MIN - 1000, true] }, 'at the deadline the wording does not matter');
+  assert.deepEqual(seen(monitor('m1'), ...delivered('m1', 'y', MIN), ...delivered('m1', 'other wording', 30 * MIN - 1001)).opener, [30 * MIN - 1001, false]);
+  assert.deepEqual(seen(monitor('m1'), ...delivered('m1', 'y', MIN), ...delivered('m1', `${EXPIRY}\nreal`, 2 * MIN)).opener, [2 * MIN, false], 'an expiry event is one line');
+  assert.deepEqual(seen(monitor('m1'), attached(event('m1', EXPIRY), 30 * MIN)), { active: undefined, opener: undefined });
+  assert.deepEqual(seen(monitor('m1'), monitor('m2'), turn(event('m1', EXPIRY) + '\n' + event('m2', 'x'), 100)).opener, [100, true]);
+  assert.deepEqual(seen(monitor('m1'), turn(event('m1', EXPIRY) + '\n' + event('m2', 'x'), 100)).opener, [100, false], 'one other event is enough');
+  assert.deepEqual(seen(monitor('m1'), turn(event('m1', EXPIRY) + '\ntext', 100)).opener, [100, false]);
+});
+
+test('everything else that arrives or starts is activity, a queued event and a tool result are not', () => {
+  for (const [name, entry] of Object.entries({
+    'user input': turn('x', 100, { origin: { kind: 'human' }, promptSource: 'typed' }),
+    'a peer message': turn('x', 100, { origin: { kind: 'peer' }, promptSource: 'system', isMeta: true }),
+    'a scheduled prompt': turn('x', 100, { promptSource: 'system', isMeta: true }),
+    'an ended monitor': turn(note('m1', 'completed'), 100),
+    'user input during a turn': attached('x', 100),
+    'an answered question': result({ questions: [], answers: { a: 'b' } }, 100),
+    'a background command': { ...command('b1'), timestamp: at(100) },
+    'a subagent': result({ agentId: 'a1' }, 100),
+  })) assert.equal(seen(monitor('m1'), entry).active, 100, name);
+  assert.deepEqual(seen(monitor('m1'), enqueue(event('m1', 'x'), MIN), result({ stdout: 'x' }, MIN), turn('x', MIN, { isMeta: true })), { active: undefined, opener: undefined });
+});
+
+test('the opener scan does not depend on where a read cuts the transcript', () => {
+  const text = jsonl(monitor('m1'), ...delivered('m1', 'x', 100), ...delivered('m1', 'y', MIN), ...delivered('m1', EXPIRY, 30 * MIN));
+  for (let cut = 0; cut <= text.length; cut++) {
+    const both = scanJobs(text.slice(cut), scanJobs(text.slice(0, cut)));
+    assert.deepEqual([both.activityAt, both.opener], [T0 + MIN, { at: T0 + 30 * MIN, quiet: true }], `cut at ${cut}`);
+  }
 });
 
 test('the row names a background command; every other waiting text stays', () => {
@@ -114,8 +188,9 @@ test('the log wording counts jobs by id and names an unread transcript', () => {
   assert.equal(describeEndedJobs('shell', undefined), 'open monitors not read');
   assert.equal(describeEndedJobs('shell', jobs(['m1', 'm2'], [])), 'ends 2 monitors');
   assert.equal(describeEndedJobs('shell', jobs(['m1'], ['b1'])), 'ends 1 monitor and 1 background command');
+  assert.equal(describeEndedJobs('waiting', jobs(['m1'], [])), 'ends 1 monitor');
   assert.equal(R.describeUnit('shell', 'monitor', 'no live subagents', describeJobs(jobs(['m1'], []))),
-    'turn over, only monitors open (session status "shell", 1 open monitor (m1), no live subagents): a restart or stop may act, the idle stop and the cold-cache restart may not');
+    'turn over, only monitors open (session status "shell", 1 open monitor (m1), no live subagents): a restart or stop may act, the idle stop only while the Orchestrator is not running, the cold-cache restart may not');
   assert.equal(R.describeUnit('shell', 'turn', 'x', describeJobs(undefined)), 'not between two units: session status "shell", transcript not read');
   assert.equal(R.roleBusyReason('shell', 'command'), 'a background command still runs (session status "shell")');
   assert.equal(R.roleBusyReason('shell', 'monitor'), 'only monitors open (session status "shell")');

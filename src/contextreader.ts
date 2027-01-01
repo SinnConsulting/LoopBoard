@@ -8,7 +8,7 @@ import {
   AGENT_STALE_MS, AgentEntry, MarkerCarry, MarkerEvent, agentIdFromMetaName,
   agentTranscriptName, foldAgents, parseAgentMeta, parseAgentModel, parseAgentStart, scanMarkers, SubagentRead,
 } from './subagents';
-import { JobCarry, NO_JOBS, UnitJobs, openJobs, scanJobs } from './unitjobs';
+import { JobCarry, NO_JOBS, UnitRead, openJobs, scanJobs } from './unitjobs';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -24,6 +24,8 @@ export interface ContextReading {
   window: number;
   percent: number;
 }
+
+export type SessionStatus = Pick<SessionPointer, 'status' | 'waitingFor' | 'statusUpdatedAt'>;
 
 export class ContextReader {
   private cache = new Map<string, { size: number; usage: ContextUsage }>();
@@ -150,13 +152,14 @@ export class ContextReader {
     return { sessionId, used: usage.used, window, percent };
   }
 
-  async readStatus(loop: LoopId): Promise<string | undefined> {
+  async readStatus(loop: LoopId): Promise<SessionStatus | undefined> {
     const dir = this.claudeDir();
     if (!dir) return undefined;
-    return (await this.findSession(loop, dir))?.status;
+    const pointer = await this.findSession(loop, dir);
+    return pointer && { status: pointer.status, waitingFor: pointer.waitingFor, statusUpdatedAt: pointer.statusUpdatedAt };
   }
 
-  async readJobs(loop: LoopId, now: number): Promise<UnitJobs | undefined> {
+  async readJobs(loop: LoopId, now: number): Promise<UnitRead | undefined> {
     const dir = this.claudeDir();
     if (!dir) return undefined;
     const sessionId = (await this.findSession(loop, dir))?.sessionId;
@@ -175,7 +178,7 @@ export class ContextReader {
       return undefined;
     }
     this.jobs.set(sessionId, state);
-    return openJobs(state.carry, now);
+    return { ...openJobs(state.carry, now), activityAt: state.carry.activityAt, opener: state.carry.opener };
   }
 
   async readSubagents(loop: LoopId, now: number): Promise<SubagentRead | undefined> {

@@ -44,6 +44,8 @@ export interface SessionPointer {
   name: string;
   updatedAt: number;
   status?: string;
+  waitingFor?: string;
+  statusUpdatedAt?: number;
 }
 
 export function parseSessionPointer(text: string, keepStatus = false): SessionPointer | undefined {
@@ -53,7 +55,7 @@ export function parseSessionPointer(text: string, keepStatus = false): SessionPo
   } catch {
     return undefined;
   }
-  const o = raw as { sessionId?: unknown; cwd?: unknown; name?: unknown; updatedAt?: unknown; status?: unknown } | null;
+  const o = raw as { sessionId?: unknown; cwd?: unknown; name?: unknown; updatedAt?: unknown; status?: unknown; waitingFor?: unknown; statusUpdatedAt?: unknown } | null;
   if (!o || typeof o.sessionId !== 'string' || typeof o.cwd !== 'string') return undefined;
   const stamp = typeof o.updatedAt === 'number' ? o.updatedAt : Date.parse(String(o.updatedAt ?? ''));
   const pointer: SessionPointer = {
@@ -62,7 +64,11 @@ export function parseSessionPointer(text: string, keepStatus = false): SessionPo
     name: typeof o.name === 'string' ? o.name : '',
     updatedAt: Number.isFinite(stamp) ? (stamp as number) : 0,
   };
-  if (keepStatus && typeof o.status === 'string') pointer.status = o.status;
+  if (keepStatus) {
+    if (typeof o.status === 'string') pointer.status = o.status;
+    if (typeof o.waitingFor === 'string') pointer.waitingFor = o.waitingFor;
+    if (typeof o.statusUpdatedAt === 'number' && Number.isFinite(o.statusUpdatedAt)) pointer.statusUpdatedAt = o.statusUpdatedAt;
+  }
   return pointer;
 }
 

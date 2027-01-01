@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { routeEntry, computeNudges, formatNudge, describeChanges, mergeNudgeItems } = require('../out-test/nudge');
+const { routeEntry, computeNudges, formatNudge, formatContextNotice, CONTEXT_NOTICE_OPENING, describeChanges, mergeNudgeItems } = require('../out-test/nudge');
 
 let seq = 0;
 function entry(over = {}) {
@@ -452,4 +452,12 @@ test('a Backlog re-pick still nudges the claim', () => {
   const backlog = entry({ phase: 'backlog', model: 'sonnet', raw: '- [ ] B\n  - phase: backlog\n  - model: sonnet' });
   const repicked = { ...backlog, model: 'haiku', raw: '- [ ] B\n  - phase: backlog\n  - model: haiku' };
   assert.deepStrictEqual(computeNudges([backlog], [repicked]).map((i) => i.reason), ['backlog']);
+});
+
+test('the context limit line: exact text, one line, the measured percentage', () => {
+  assert.strictEqual(
+    formatContextNotice(37),
+    'LoopBoard: context limit reached (37%). Take no new tasks: finish only the task In Progress and let running groomers finish, then end the pass. LoopBoard restarts you once you are idle.',
+  );
+  assert.ok(formatContextNotice(37).startsWith(CONTEXT_NOTICE_OPENING + ' ('));
 });

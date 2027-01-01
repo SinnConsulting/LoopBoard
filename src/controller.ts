@@ -24,15 +24,15 @@ import {
   parseMinutes, isLoopAction, supportsForce, appliesTo, MAX_DELAY_MS, busyLoops,
 } from './schedule';
 import {
-  IdleState, IdleFireContext, IDLE_WARN_MS, resetIdle, observeIdle, idleWarnAt, markWarned, keepRunning,
+  IdleState, IdleFireContext, RoleIdleOutcome, IdleGround, IDLE_WARN_MS, resetIdle, observeIdle, observeRoleIdle, pauseIdle, idleWarnAt, markWarned, keepRunning,
   describeIdle, describeIdleStop, sanitizeIdleMinutes, decideIdleWarn, decideIdleStop,
 } from './idle';
-import { computeNudges, formatNudge, mergeNudgeItems, NudgeItem } from './nudge';
+import { computeNudges, formatContextNotice, formatNudge, mergeNudgeItems, NudgeItem } from './nudge';
 import { ModelsCheck, checkModels, describeModelsEdge, legacyLoopTerminals, modelsHint, parseModelsFile } from './loop';
 import {
   RoleLoopEntry, configuredRoleIds, contextActionFor, contextStep, contextWaitNote, describeContextFire, describeLoopContext, diffRoleLoops, isStartable,
   resolveRoleLoop, roleEntry, roleLoopEntries, oneLine, UnitHold, unitHold, heldRoleLoops, midUnitRoleLoops, turnOver, describeUnit, roleBusyReason, describeRoleIdleBasis,
-  describeRoleIdleStop, describeLoopSchedule, ClickAction, clickStep, describeWaitingClick, WAITING_FOR_YOU, ContextLimit, effectiveContextLimit,
+  describeRoleIdleStop, describeRoleIdleHold, RoleUnit, idleGround, idleHold, roleIdleView, statusText, describeLoopSchedule, ClickAction, clickStep, describeWaitingClick, WAITING_FOR_YOU, ContextLimit, effectiveContextLimit,
   describeContextLimit, limitOver, limitRearmed, limitZone, sanitizeColdCacheMinutes, coldCacheStep, COLD_CACHE_FLOOR,
 } from './roleloops';
 import { ContextReader, ContextReading } from './contextreader';
@@ -88,7 +88,7 @@ export class Controller {
   private pendingNudges: NudgeItem[] = [];
   private contextUsage = new Map<LoopId, ContextReading>();
   private contextTripped = new Map<LoopId, string>();
-  private contextPending = new Set<LoopId>();
+  private contextPending = new Map<LoopId, { noticeDue?: number }>();
   private contextSkipped = new Map<LoopId, string>();
   private contextEnded = new Map<LoopId, string>();
   private agentBusy = new Set<LoopId>();
@@ -105,12 +105,14 @@ export class Controller {
   private roleStatus = new Map<LoopId, string | undefined>();
   private roleHolds = new Map<LoopId, UnitHold>();
   private roleJobs = new Map<LoopId, UnitJobs | undefined>();
+  private roleUnits = new Map<LoopId, RoleUnit>();
   private waitingClicks = new Map<LoopId, ClickAction>();
   private coldSince = new Map<LoopId, number>();
   private firstUsed = new Map<LoopId, { sessionId: string; used: number }>();
   private coldSkipped = new Map<LoopId, string>();
   private contextTimer: ReturnType<typeof setInterval> | undefined;
   private contextPolling = false;
+  private contextRead: Promise<void> = Promise.resolve();
   private activationStamp: Promise<BuildStamp> | undefined;
   private buildMismatchWarned = false;
   private autoPromoteArms = new Map<string, AutoPromoteArm>();
@@ -316,12 +318,16 @@ export class Controller {
 
   private async pollContext(): Promise<void> {
     if (!this.contextReader || this.contextPolling) return;
+    await this.readExclusively(() => this.pollContextOnce());
+  }
+
+  private async readExclusively(read: () => Promise<void>): Promise<void> {
     this.contextPolling = true;
-    try {
-      await this.pollContextOnce();
-    } finally {
+    const reading = read().finally(() => {
       this.contextPolling = false;
-    }
+    });
+    this.contextRead = reading.catch(() => undefined);
+    await reading;
   }
 
   private async pollContextOnce(): Promise<void> {
@@ -349,9 +355,9 @@ export class Controller {
         busyChanged = true;
       }
       if (!isBuiltinLoop(loop)) {
-        const status = await this.contextReader.readStatus(loop);
-        const jobs = status === 'shell' ? await this.contextReader.readJobs(loop, Date.now()) : undefined;
-        const unit = this.observeUnit(loop, status, jobs);
+        const session = await this.contextReader.readStatus(loop);
+        const jobs = await this.contextReader.readJobs(loop, Date.now());
+        const unit = this.observeUnit(loop, { ...session, live: this.agentBusy.has(loop), jobs });
         if (unit.held) busyChanged = true;
         if (unit.held || unit.mark) changed = true;
       }
@@ -385,9 +391,10 @@ export class Controller {
       this.contextTripped.set(loop, reading.sessionId);
       this.store.debugLog('info', 'context-trip', `${loop} ${reached}`);
       if (step === 'defer') {
-        this.contextPending.add(loop);
+        this.contextPending.set(loop, isBuiltinLoop(loop) ? { noticeDue: reading.percent } : {});
         const why = this.lastBoard ? this.describeBusy(loop, this.lastBoard) : 'board not loaded yet';
         this.store.debugLog('info', 'context-defer', `${loop}: ${why}, waiting for idle`);
+        if (this.lastBoard) this.sendContextNotice(loop);
         changed = true;
         continue;
       }
@@ -494,6 +501,7 @@ export class Controller {
 
   private recycleForContext(loop: LoopId, reason: string): void {
     this.coldSince.delete(loop);
+    this.roleUnits.delete(loop);
     this.resetIdleClock(loop, reason);
     this.terminals.recycle(loop, true);
   }
@@ -548,8 +556,12 @@ export class Controller {
     return this.agentBusy.has(loop) ? 'subagent' : this.roleHolds.get(loop) ?? 'unknown';
   }
 
-  private observeUnit(loop: LoopId, status: string | undefined, jobs?: UnitJobs): { held: boolean; mark: boolean } {
-    const hold = unitHold(status, this.agentBusy.has(loop), jobs);
+  private observeUnit(loop: LoopId, unit: RoleUnit): { held: boolean; mark: boolean } {
+    const { status, jobs } = unit;
+    const hold = unitHold(status, unit.live, jobs);
+    const unitBefore = this.roleUnits.get(loop);
+    const question = idleGround(unit, true) === 'question';
+    const questionBefore = unitBefore !== undefined && idleGround(unitBefore, true) === 'question';
     const before = this.roleHolds.get(loop);
     const beforeStatus = this.roleStatus.get(loop);
     const hadStatus = this.roleStatus.has(loop);
@@ -558,9 +570,10 @@ export class Controller {
     this.roleHolds.set(loop, hold);
     this.roleStatus.set(loop, status);
     this.roleJobs.set(loop, jobs);
+    this.roleUnits.set(loop, unit);
     const held = before !== hold && (turnOver(before) || turnOver(hold));
-    if (before === undefined || held || (hold === 'unknown') !== (before === 'unknown') || jobsNow !== jobsBefore) {
-      this.store.debugLog('verbose', 'loop-unit', `${loop} ${describeUnit(status, hold, this.describeAgents(loop, false), jobsNow)}`);
+    if (before === undefined || held || (hold === 'unknown') !== (before === 'unknown') || jobsNow !== jobsBefore || question !== questionBefore) {
+      this.store.debugLog('verbose', 'loop-unit', `${loop} ${describeUnit(status, hold, this.describeAgents(loop, false), jobsNow, question)}`);
     }
     if (hold === 'none') {
       if (!this.coldSince.has(loop)) this.coldSince.set(loop, Date.now());
@@ -577,6 +590,7 @@ export class Controller {
     this.roleStatus.delete(loop);
     this.roleHolds.delete(loop);
     this.roleJobs.delete(loop);
+    this.roleUnits.delete(loop);
     this.coldSince.delete(loop);
     this.coldSkipped.delete(loop);
     this.dropWaitingClick(loop, reason);
@@ -595,15 +609,25 @@ export class Controller {
     if (this.contextPending.size === 0) return;
     const busy = this.midUnitLoops(board);
     const configured = this.config().contextAction;
-    for (const loop of [...this.contextPending]) {
+    for (const loop of [...this.contextPending.keys()]) {
       if (!busy.includes(loop)) this.fireContextRestart(loop, configured);
+      else this.sendContextNotice(loop);
     }
+  }
+
+  private sendContextNotice(loop: LoopId): void {
+    const percent = this.contextPending.get(loop)?.noticeDue;
+    if (percent === undefined) return;
+    this.contextPending.set(loop, {});
+    const sent = this.terminals.nudge(loop, formatContextNotice(percent));
+    this.store.debugLog('info', 'context-notice', `${loop}: ${sent ? `sent at ${percent}%` : 'no terminal, not sent'}`);
   }
 
   private clearContextTrip(loop: LoopId, reason: string): void {
     const ended = this.rememberEndedSession(loop);
     this.contextSkipped.delete(loop);
     this.coldSince.delete(loop);
+    this.roleUnits.delete(loop);
     if (!this.contextPending.has(loop) && !this.contextTripped.has(loop)) return;
     this.contextPending.delete(loop);
     this.contextTripped.delete(loop);
@@ -678,7 +702,12 @@ export class Controller {
 
   private busyLoops(board: Board): LoopId[] {
     const running = this.terminals.status().filter((l) => l.running).map((l) => l.id);
-    return busyLoops(board.tasks, [...this.agentBusy, ...heldRoleLoops(running, this.roleHolds)]);
+    return busyLoops(board.tasks, [...this.agentBusy, ...heldRoleLoops(running, this.idleHolds())]);
+  }
+
+  private idleHolds(): Map<LoopId, UnitHold> {
+    const orchestrator = this.isRunning('orchestrator');
+    return new Map([...this.roleUnits].map(([loop, unit]) => [loop, idleHold(unit, orchestrator)]));
   }
 
   private midUnitLoops(board: Board): LoopId[] {
@@ -864,6 +893,10 @@ export class Controller {
         this.resetIdleClock(loop, 'loop is not running');
         continue;
       }
+      if (!isBuiltinLoop(loop)) {
+        this.observeRoleIdleClock(loop, busy.includes(loop), cfg.idleStopMinutes, now);
+        continue;
+      }
       const before = this.idleStates.get(loop) ?? resetIdle();
       const after = observeIdle(before, loop, busy, now);
       if (after.idleSince === undefined) {
@@ -881,6 +914,39 @@ export class Controller {
     }
   }
 
+  private roleIdle(loop: LoopId, held: boolean, now: number): RoleIdleOutcome {
+    return observeRoleIdle(this.idleStates.get(loop) ?? resetIdle(), roleIdleView(this.roleUnits.get(loop), this.isRunning('orchestrator'), held), now);
+  }
+
+  private observeRoleIdleClock(loop: LoopId, held: boolean, minutes: number, now: number): void {
+    const warned = this.idleStates.get(loop)?.warnedAt !== undefined;
+    const { step, state, why, quietTurn } = this.roleIdle(loop, held, now);
+    if (step === 'none') return;
+    if (quietTurn) this.store.debugLog('verbose', 'idle-keep', `${loop}: turn opened only by a monitor's expiry notice or start snapshot, clock kept`);
+    if (step === 'pause') {
+      this.pauseIdleClock(loop, state);
+      return;
+    }
+    if (step === 'reset' || step === 'restart') {
+      const reason = why || this.idleBusyReason(loop);
+      if (warned) this.store.debugLog('info', 'idle-hold', `${loop}: ${reason} during the idle warning, stop cancelled`);
+      this.resetIdleClock(loop, reason);
+      if (step === 'reset') return;
+    }
+    if (step !== 'keep') this.store.debugLog('verbose', 'idle-start', `${loop}: ${this.idleBasis(loop)}; stop at ${minutes}m`);
+    this.idleStates.set(loop, state);
+    if (state.warnedAt === undefined) this.armIdleTimer(loop, state, minutes);
+  }
+
+  private pauseIdleClock(loop: LoopId, state: IdleState): void {
+    if (this.idleWarnings.has(loop)) {
+      this.store.debugLog('info', 'idle-hold', `${loop}: a monitor's expiry or start snapshot during the idle warning, warning closed, clock kept`);
+    }
+    this.clearIdleTimer(loop);
+    this.settleIdleWarning(loop, 'superseded');
+    this.idleStates.set(loop, state);
+  }
+
   private idleCoveredLoops(): LoopId[] {
     return this.loopIds().filter((loop) => this.terminals.canSpawn(loop));
   }
@@ -888,7 +954,12 @@ export class Controller {
   private idleBasis(loop: LoopId): string {
     return isBuiltinLoop(loop)
       ? `no task in progress, ${this.describeAgents(loop, false)}`
-      : describeRoleIdleBasis(this.roleStatus.get(loop), this.agentsUnreadable.has(loop));
+      : describeRoleIdleBasis(this.roleUnits.get(loop)?.status, this.agentsUnreadable.has(loop), this.roleGround(loop));
+  }
+
+  private roleGround(loop: LoopId): IdleGround | undefined {
+    const unit = this.roleUnits.get(loop);
+    return unit && idleGround(unit, this.isRunning('orchestrator'));
   }
 
   private armIdleTimer(loop: LoopId, state: IdleState, minutes: number): void {
@@ -926,17 +997,24 @@ export class Controller {
 
   private idleFireContext(loop: LoopId): IdleFireContext {
     const cfg = this.config();
+    const now = Date.now();
+    const held = !this.lastBoard || this.busyLoops(this.lastBoard).includes(loop);
+    const step = isBuiltinLoop(loop) ? undefined : this.roleIdle(loop, held, now).step;
     return {
       enabled: cfg.idleStopEnabled,
       running: this.terminals.status().some((l) => l.id === loop && l.running) && this.terminals.canSpawn(loop),
-      busy: !this.lastBoard || this.busyLoops(this.lastBoard).includes(loop),
+      busy: held || step === 'restart' || step === 'reset',
+      paused: step === 'pause',
       minutes: cfg.idleStopMinutes,
-      now: Date.now(),
+      now,
     };
   }
 
   private idleBusyReason(loop: LoopId): string {
-    return this.lastBoard ? this.describeBusy(loop, this.lastBoard) : 'board not loaded yet';
+    if (!this.lastBoard) return 'board not loaded yet';
+    if (isBuiltinLoop(loop)) return this.describeBusy(loop, this.lastBoard);
+    const held = this.busyLoops(this.lastBoard).includes(loop);
+    return this.roleIdle(loop, held, Date.now()).why || describeRoleIdleHold(this.roleUnits.get(loop), this.isRunning('orchestrator'));
   }
 
   private onIdleWarnDue(loop: LoopId): void {
@@ -953,6 +1031,10 @@ export class Controller {
       this.store.debugLog('info', 'idle-hold', `${loop}: ${this.idleBusyReason(loop)}, idle warning skipped`);
       this.resetIdleClock(loop, 'busy at warning time');
       void this.postBoard();
+      return;
+    }
+    if (decision.act === 'pause') {
+      this.pauseIdleClock(loop, pauseIdle(state));
       return;
     }
     if (decision.act === 'rearm') {
@@ -974,7 +1056,7 @@ export class Controller {
     this.clearIdleTimer(loop);
     this.idleTimers.set(loop, setTimeout(() => {
       this.idleTimers.delete(loop);
-      this.onIdleStopDue(loop, stamp);
+      void this.onIdleStopDue(loop, stamp);
     }, IDLE_WARN_MS));
     const title = `LoopBoard: the ${loop} loop has been idle for ${minutes} min. Cancel keeps it running.`;
     this.store.debugLog('info', 'popup', `warning — ${title}`);
@@ -1000,7 +1082,26 @@ export class Controller {
     void this.postBoard();
   }
 
-  private onIdleStopDue(loop: LoopId, stamp: number): void {
+  private async rereadUnit(loop: LoopId, stamp: number): Promise<void> {
+    while (this.contextPolling) await this.contextRead;
+    await this.readExclusively(async () => {
+      const now = Date.now();
+      const session = await this.contextReader?.readStatus(loop);
+      const jobs = await this.contextReader?.readJobs(loop, now);
+      const agents = await this.contextReader?.readSubagents(loop, now);
+      if (this.idleWarnings.get(loop)?.stamp !== stamp) return;
+      this.roleUnits.set(loop, { ...session, live: !!agents?.rows.length, jobs });
+      if (agents) this.agentsUnreadable.delete(loop);
+      else this.agentsUnreadable.add(loop);
+    }).catch(() => {
+      this.roleUnits.delete(loop);
+    });
+    this.store.debugLog('verbose', 'idle-recheck', `${loop}: session read again before the stop, ${statusText(this.roleUnits.get(loop)?.status)}`);
+  }
+
+  private async onIdleStopDue(loop: LoopId, stamp: number): Promise<void> {
+    if (this.idleWarnings.get(loop)?.stamp !== stamp) return;
+    if (!isBuiltinLoop(loop)) await this.rereadUnit(loop, stamp);
     const warning = this.idleWarnings.get(loop);
     if (!warning || warning.stamp !== stamp) return;
     const state = this.idleStates.get(loop);
@@ -1008,6 +1109,11 @@ export class Controller {
     const decision = decideIdleStop(state, stamp, ctx);
     if (decision === 'superseded') {
       this.resetIdleClock(loop, !ctx.enabled ? 'disabled' : !ctx.running ? 'loop is not running' : 'superseded');
+      void this.postBoard();
+      return;
+    }
+    if (decision === 'pause') {
+      this.pauseIdleClock(loop, pauseIdle(state ?? resetIdle()));
       void this.postBoard();
       return;
     }
@@ -1021,7 +1127,7 @@ export class Controller {
     this.settleIdleWarning(loop, 'timeout');
     const basis = isBuiltinLoop(loop)
       ? describeIdleStop(state ?? resetIdle(), ctx.now, this.agentsUnreadable.has(loop))
-      : describeRoleIdleStop(state ?? resetIdle(), ctx.now, this.roleStatus.get(loop), this.agentsUnreadable.has(loop));
+      : describeRoleIdleStop(state ?? resetIdle(), ctx.now, this.roleUnits.get(loop)?.status, this.agentsUnreadable.has(loop), this.roleGround(loop));
     this.store.debugLog('info', 'idle-stop', `${loop} ${basis}`);
     this.stopLoop(loop, 'idle stop', `idle stop: ${this.describeAgents(loop, true)}`);
   }

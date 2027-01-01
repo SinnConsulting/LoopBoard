@@ -14,7 +14,7 @@ test('Rule 10 and step (4): fold by the groomer, then Backlog LAST; hold, fresh 
   assert.match(r10, /Feedback task is folded only when EVERY index `question:` has a filled `answer:`/);
   assert.match(r10, /while another task may be In Progress/);
   assert.match(r10, /never `phase: inprogress`/);
-  assert.match(r10, /no code, no git, nothing under `\.loopboard\/`/);
+  assert.match(r10, /no code, no git, no write under `\.loopboard\/`/);
   assert.match(r10, /sets `phase: backlog` LAST/);
   assert.match(r10, /`groomer: none` is not folded/);
   assert.match(r10, /fresh GROOM subagent, never a SendMessage resume/);
@@ -73,6 +73,6 @@ test('the re-groom request is ONE question, blank answer, two suggestions, never
   assert.match(r6, /writes no `question:` or `suggestion:` naming a worker or reviewer effort or model/);
 });
 
-test('the Draft grammar sentence allows a titled draft and says the GROOM brief carries both', () => {
-  assert.match(flat(tpl), /`DRAFT: <title>` with the raw text in the task file's `## Description` \(the GROOM brief carries both\)/);
+test('the Draft grammar sentence allows a titled draft and says what the GROOM brief carries', () => {
+  assert.match(flat(tpl), /`DRAFT: <title>` with the raw text in the task file's `## Description` \(the GROOM brief carries the index text, Rule 16\)/);
 });
