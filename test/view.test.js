@@ -25,7 +25,10 @@ const WAITS = [
   ['an unanswered question in New', { phase: 'new', questions: [GIVEN, OPEN] }, 'questions'],
   ['an unanswered question in Feedback', { phase: 'feedback', questions: [OPEN] }, 'questions'],
   ['an unanswered question on a draft', { phase: 'new', isDraft: true, questions: [OPEN] }, 'questions'],
-  ['an unanswered question on a story on hold', { phase: 'new', groomer: 'none', questions: [OPEN] }, 'questions'],
+  ['an unanswered question on a New story on hold', { phase: 'new', groomer: 'none', questions: [OPEN] }, null],
+  ['an unanswered question on a draft on hold', { phase: 'new', isDraft: true, groomer: 'none', questions: [GIVEN, OPEN] }, null],
+  ['an unanswered question on a Feedback story on hold', { phase: 'feedback', groomer: 'none', questions: [OPEN] }, 'questions'],
+  ['an unanswered question beside feedback on a Feedback story on hold', { phase: 'feedback', groomer: 'none', questions: [OPEN], feedback: ['x'] }, 'questions'],
   ['an unanswered question beside pending feedback', { phase: 'feedback', questions: [OPEN], feedback: ['x'] }, 'questions'],
   ['a delivery in Review', { phase: 'review' }, 'review'],
   ['a groomed New story with nothing open', { phase: 'new' }, 'promote'],
@@ -33,6 +36,11 @@ const WAITS = [
   ['a New story with answers that are not folded in', { phase: 'new', questions: [GIVEN] }, null],
   ['a New story with pending feedback', { phase: 'new', feedback: ['x'] }, null],
   ['a New story on hold', { phase: 'new', groomer: 'none' }, null],
+  ['a New story on hold with every answer given', { phase: 'new', groomer: 'none', questions: [GIVEN] }, null],
+  ['a New story on hold with pending feedback', { phase: 'new', groomer: 'none', feedback: ['x'] }, null],
+  ['a Feedback story on hold with every answer given', { phase: 'feedback', groomer: 'none', questions: [GIVEN] }, null],
+  ['a Feedback story on hold with pending feedback', { phase: 'feedback', groomer: 'none', feedback: ['x'] }, null],
+  ['a delivery in Review whose groomer is none', { phase: 'review', groomer: 'none' }, 'review'],
   ['a draft without a question', { phase: 'new', isDraft: true }, null],
   ['a Feedback story with every answer given', { phase: 'feedback', questions: [GIVEN] }, null],
   ['a Backlog story', { phase: 'backlog' }, null],
@@ -47,7 +55,7 @@ test('waitsFor: each of the three rules and each reason not to wait', () => {
 test('the badge counts exactly the waiting stories, and the payload carries the same answer per story', () => {
   const board = { preamble: '', done: parseDone('## Tasks\n\n- [x] D\n  - id: t-done\n'), tasks: WAITS.map(([, over], i) => task({ id: `t-${i}`, ...over })) };
   const b = computeBadge(board);
-  assert.deepEqual(b, { count: 7, questions: 5, review: 1, promote: 1 });
+  assert.deepEqual(b, { count: 9, questions: 6, review: 2, promote: 1 });
   const web = toWebviewBoard(board, 'ws', D, []);
   assert.deepEqual(web.badge, b);
   const sent = Object.values(web.phases).flat();

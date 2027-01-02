@@ -140,11 +140,12 @@ export interface BadgeInfo {
 }
 
 export function waitsFor(t: Task): WaitsFor {
+  if (t.phase === 'new' && t.groomer === GROOMER_HOLD) return null;
   const open = t.questions.some((q) => q.answer.trim().length === 0);
   if (open && (t.phase === 'new' || t.phase === 'feedback')) return 'questions';
   if (t.feedback.length > 0) return null;
   if (t.phase === 'review') return 'review';
-  if (t.phase === 'new' && !t.isDraft && t.questions.length === 0 && t.groomer !== GROOMER_HOLD) return 'promote';
+  if (t.phase === 'new' && !t.isDraft && t.questions.length === 0) return 'promote';
   return null;
 }
 

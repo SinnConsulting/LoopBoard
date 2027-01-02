@@ -870,12 +870,13 @@
   const WAIT_ICON = { questions: 'comment-discussion', review: 'eye', promote: 'check-all' };
   function cardStatus(t) {
     const waits = t.waitsFor;
+    const open = openQuestionCount(t);
     const armed = t.autoPromote && waits !== 'promote'
       ? h('span', { class: 'card-armed', title: 'Promotes automatically once every question is answered and folded in' }, icon(SVG.spinner, 'spin')) : null;
     const words = [waits ? h('span', { class: 'codicon codicon-' + WAIT_ICON[waits] }) : null,
-      h('span', {}, waits ? waitsLabel(t) : nextLine(t))];
+      h('span', {}, open ? questionsLabel(t, open) : waits ? waitsLabel(t) : nextLine(t))];
     return h('div', { class: 'card-status' + (waits ? ' waits' : '') },
-      waits === 'questions'
+      open
         ? h('button', { class: 'card-questions', type: 'button', title: 'Open the questions', 'data-focus': 'questions:' + t.id, onclick: () => openQuestions(t.id) }, words)
         : words, armed);
   }
@@ -889,11 +890,15 @@
     }, 30);
   }
   function waitsLabel(t) {
-    if (t.waitsFor === 'review') return 'Read and approve';
-    if (t.waitsFor === 'promote') return 'Ready';
+    return t.waitsFor === 'review' ? 'Read and approve' : 'Ready';
+  }
+  function openQuestionCount(t) {
+    if (t.phase !== 'new' && t.phase !== 'feedback') return 0;
     const s = questionStatus(t);
-    const open = Math.max(1, s.total - s.answered);
-    return open + (open === 1 ? ' question' : ' questions');
+    return Math.max(t.waitsFor === 'questions' ? 1 : 0, s.total - s.answered);
+  }
+  function questionsLabel(t, open) {
+    return (isHeld(t) ? 'On hold · ' : '') + open + (open === 1 ? ' question' : ' questions');
   }
   function isHeld(t) { return t.groomer === GROOMER_HOLD && (t.phase === 'new' || t.phase === 'feedback'); }
   function nextLine(t) {
@@ -1682,7 +1687,6 @@
       },
     });
   }
-  // `null` is the end of the shown group; the index holds all groups of New in one list, so it becomes the entry after the last peer.
   function postReorder(taskId, phase, group, anchor) {
     if (anchor === undefined || gateInFlight) return;
     let beforeId = anchor;
@@ -2086,10 +2090,12 @@
     return held != null ? held : t.questions[j].answer;
   }
   function questionStatus(t) {
-    return summarizeQuestions(t.questions.map((q, j) => effectiveAnswer(t, j)), t.phase);
+    const s = summarizeQuestions(t.questions.map((q, j) => effectiveAnswer(t, j)), t.phase);
+    return { ...s, regroomPending: s.regroomPending && !isHeld(t) };
   }
   const REGROOM_TIP = 'Answers not folded into the story yet — the groomer loop still owes this a pass.';
   function questionWaitTip(t) {
+    if (isHeld(t)) return 'On hold: the answers are folded into the story after you pick a groomer. They are held on the board until every question is answered.';
     return t.phase === 'new'
       ? 'The groomer waits until every question is answered — answers are held on the board and written to the index only when all ' + t.questions.length + ' are filled.'
       : 'The groomer folds the answers into the story once every question is answered, then the task returns to Backlog. Answers are held on the board until then.';
@@ -2215,6 +2221,7 @@
     if (!u.answerDrafts) u.answerDrafts = {};
     if (!u.qaEditOpen) u.qaEditOpen = {};
     const isNew = t.phase === 'new';
+    const onHold = t.groomer === GROOMER_HOLD && (isNew || t.phase === 'feedback');
     const panel = h('div', { class: 'qa-panel' });
     const head = h('div', { class: 'qa-head' });
     const list = h('div', { class: 'qa-list' });
@@ -2303,7 +2310,9 @@
       body.append(qLine);
 
       const editor = h('div', { class: 'qa-editor' });
-      const ta = h('textarea', { class: 'field qa-input', 'data-field': 'answer', 'data-qindex': String(i), rows: '2', placeholder: isNew
+      const ta = h('textarea', { class: 'field qa-input', 'data-field': 'answer', 'data-qindex': String(i), rows: '2', placeholder: onHold
+        ? 'Type your answer. On hold: it is folded into the story after you pick a groomer.'
+        : isNew
         ? 'Type your answer — it guides how this story is groomed and executed.'
         : 'Type your answer. The groomer folds the answers into the story once all are answered, then the task returns to Backlog.' });
       ta.value = u.answerDrafts[i] != null ? u.answerDrafts[i] : answerAt(i);

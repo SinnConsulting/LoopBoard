@@ -594,6 +594,7 @@ New v2 checklist (from REFACTORING.md Phase 8):
     **Groom with** offers `On hold` after the model ids (**Work with** does NOT). Picking it
     on a draft writes `- groomer: none` into that entry in `.loopboard/TODO.md`, the opened draft shows
     an amber "on hold — not groomed" badge and its small card reads `On hold`;
+    with open questions the card reads `On hold · N questions` (item 99);
     picking `default (<model>)` again removes the `groomer:` line entirely and both disappear.
     Creating a new draft with On hold selected in the form writes `groomer: none` from the
     start. A New or Feedback story whose entry has `groomer: none` shows the same badge in its chip
@@ -2325,7 +2326,8 @@ and likewise cannot be verified headless.
       one phase back to the whole board. A search shows
       matches of a folded group. Drag a card within its group: the line marks the place and the card lands there;
       another group does not take it. After the last answer is saved the story leaves Needs answers.
-    - A card that reads "On hold" has a dashed outline, no fill and a regular grey title; hover fills it. A draft
+    - A card that reads "On hold" has a dashed outline, no fill and a regular grey title; hover fills it. So has
+      one in New that reads "On hold · N questions"; in Feedback that card has the yellow stripe (item 99). A draft
       that "Will be planned" looks like the others. Setting or lifting the hold in Models changes the card at once.
     - A click on "N questions" of a small card opens the story with Open questions unfolded and in view below the
       sticky head, on a story that is already open and scrolled down too; the rest of the card opens it as before.
@@ -2417,3 +2419,18 @@ and likewise cannot be verified headless.
     - In the Orchestrator's transcript no `groom.md`, `delivered.md` or task file is printed whole. After a
       copy `git diff --no-index` (or a compare by eye) of the story sections and the task file shows no lost
       line, and the board flags no unknown text under Delivered.
+99. **Stories on hold with open questions or feedback (t-73ef): UNTESTED in the F5 host and in a live loop
+    (headless session).** Groups, numbers, card words, chips and the change hint are unit-tested in Docker
+    (`test/view.test.js`, `test/board-groups.test.js`, `test/board-flow.test.js`, `test/sidebar-waits.test.js`,
+    `test/nudge.test.js`), the loop rules only as text (`test/loop.test.js`). In a dark and in a light theme:
+    - Set a New story with open questions to **Groom with: On hold**: the card says `On hold · N questions` at
+      once. After the focus leaves the select it stands in the On hold group (folded at first), dashed and without
+      yellow, and the switch, the sidebar and the LoopBoard icon count one less. A click on the line opens the
+      story at its questions. Pick a groomer: everything is back.
+    - The same on a Feedback story: `On hold · N questions` with the yellow stripe, and the numbers stay.
+    - In both opened stories no chip says "re-groom pending", also with every answer given, and the tooltip of
+      the count and the hint in the answer field say that the answers are folded in after you pick a groomer.
+    - With the Orchestrator running and `loopBoard.nudgeLoops` on, write feedback on a Feedback story on hold: no
+      line is pasted, and after two passes the `feedback:` line, the phase and the branch are unchanged. Pick a
+      groomer: the terminal gets the "board changed" line and the feedback is worked on.
+    - Feedback on a Backlog story with `groomer: none` is worked on as before.

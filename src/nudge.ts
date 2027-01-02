@@ -19,10 +19,10 @@ export function routeEntry(entry: IndexEntry): NudgeReason | null {
     return null;
   }
 
+  if (entry.phase === 'feedback' && entry.groomer === GROOMER_HOLD) return null;
   if (entry.feedback.length > 0) return 'feedback';
   if (entry.phase === 'backlog') return 'backlog';
   if (entry.phase === 'feedback') {
-    if (entry.groomer === GROOMER_HOLD) return null;
     if (entry.questions.length > 0 && entry.questions.every(answered)) return 'answers';
     return null;
   }

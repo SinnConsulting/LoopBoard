@@ -50,12 +50,14 @@ recordings are simulated, because VS Code cannot read a terminal; the board and 
   count. Done starts folded; a click on a heading folds or unfolds that column.
 - **New in four groups.** **Ready to promote**, **Needs answers**, **Being planned** and **On hold** (starts
   folded) stand below each other, each with its count. A click on a group's heading folds it, and a story
-  changes its group by itself. A search shows matches of a folded group too.
+  changes its group by itself. A search shows matches of a folded group too. A story with
+  **Groom with: On hold** stands in **On hold** also while it has open questions, until you pick a groomer.
 - **Small cards.** A card shows title, id, what it depends on, tags and one line that says what happens
   next. A click on a dependency opens that story. A muted yellow stripe and a yellow icon mean the story
   **waits on you**: a question to answer, a delivery to approve or a plan to promote. The switch
   **Waits on you** keeps only those, and the sidebar and the LoopBoard icon show the same number. A dashed
-  card is on hold.
+  card is on hold. With open questions it says **On hold · 2 questions**; in New it does not count as waiting
+  on you, in Feedback it does and keeps the yellow stripe.
 - **Decide without opening.** A story that is ready has **Promote** on its card (a right-click arms the
   automatic promote), every Backlog card has **Demote**, and a delivery without open feedback has
   **Approve**, which accepts it at once. A click on **2 questions** opens the story right at its questions.
@@ -566,6 +568,8 @@ is a subagent with its own `model` and `effort`, passed per spawn, which needs *
   the subagent models: Opus, Sonnet, Fable, Haiku, or `none` for grooming (on hold) and review (no
   review). An effort select sits beside each of them (`low`…`xhigh`). Unset
   fields use the role defaults on the settings page. LoopBoard never picks a model or effort for you.
+  On hold in New and Feedback means that nobody works on the story: the loops leave its answers and its
+  feedback alone until you pick a groomer. In the other phases it has no effect.
 - **Effort range per model.** A model's lowest and highest effort (settings page) clamp every spawn
   on it, whether the effort came from the task or a default.
 - **Model check.** Each Orchestrator start writes the model ids and effort ranges to
