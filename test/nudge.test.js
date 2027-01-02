@@ -103,6 +103,22 @@ test('Feedback routes only when EVERY question is answered and it is not on hold
   assert.deepStrictEqual(routeEntry(picked), 'answers');
 });
 
+test('feedback on a Feedback task on hold gives no hint until a groomer is picked; later phases know no hold (t-73ef)', () => {
+  for (const questions of [[], [q('a')], [q('a', 'yes')]]) {
+    const before = entry({ phase: 'feedback', groomer: 'none', questions, raw: 'on hold' });
+    const held = { ...before, feedback: ['do this'], raw: 'on hold, feedback' };
+    assert.strictEqual(routeEntry(held), null);
+    assert.deepStrictEqual(computeNudges([before], [held]), []);
+    const picked = { ...held, groomer: 'sonnet', raw: 'picked' };
+    assert.deepStrictEqual(computeNudges([held], [picked]).map((i) => [i.reason, i.changes]), [['feedback', ['groomer → sonnet']]]);
+  }
+  for (const phase of ['backlog', 'inprogress', 'review']) {
+    const before = entry({ phase, groomer: 'none', raw: 'before' });
+    const next = { ...before, feedback: ['do this'], raw: 'after' };
+    assert.deepStrictEqual(computeNudges([before], [next]).map((i) => i.reason), ['feedback'], phase);
+  }
+});
+
 test('a fully answered Feedback task whose change is confined to the task file nudges nobody (t-9ddd)', () => {
   const before = entry({ phase: 'feedback', groomer: 'fable', questions: [q('pick', 'this')], raw: 'index block' });
   assert.deepStrictEqual(routeEntry(before), 'answers');

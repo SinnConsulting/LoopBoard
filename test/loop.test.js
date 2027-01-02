@@ -452,6 +452,16 @@ test('template: code-touching feedback on Backlog/Feedback runs through In Progr
 });
 
 
+test('template: feedback on a Feedback task on hold stays untouched, in Rule 13, Rule 14 and step (6) (t-73ef)', () => {
+  const tpl = readMedia('template-loop.md');
+  const flat = (from, to) => tpl.slice(tpl.indexOf(from), tpl.indexOf(to)).replace(/\s+/g, ' ');
+  assert.match(flat('\n13. ', '\n14. '), /A Feedback task with `groomer: none` keeps its `feedback:` untouched until the human picks a groomer \(Rule 14\)\./);
+  assert.match(flat('\n14. ', '\n15. '), /`groomer: none` = ON HOLD: never groom, re-groom or answer-fold it or touch its `feedback:` \(New or Feedback\)/);
+  const fence = automationFence(tpl);
+  const step6 = fence.slice(fence.indexOf('(6) '), fence.indexOf('(7) '));
+  assert.match(step6, /on a Feedback task whose `groomer:` is `none` it stays untouched until the human picks a groomer, Rule 14\): on an In Progress task/);
+});
+
 test('the only loop terminal is Claude Orchestrator, and the per-model names are recognised as legacy', () => {
   const { loopTerminalName, legacyLoopTerminals, LEGACY_LOOP_TERMINALS } = require('../out-test/loop.js');
   const { LOOP_IDS } = require('../out-test/model.js');

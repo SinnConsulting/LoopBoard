@@ -156,6 +156,64 @@ test('a story groomed without some sections keeps the outline and says which are
   assert.deepEqual(outline(), ['Description']);
 });
 
+const HELD = (phase, over) => entry('t-1', 'One', phase, { groomer: 'none', ...over });
+const look = (page) => [status(page, 't-1'), ...['waits', 'on-hold'].filter((c) => page.card('t-1').classes.includes(c))];
+
+test('a story on hold with open questions says both on its card, and a click opens it at the questions (t-73ef)', () => {
+  const four = ['a', 'b', 'c', 'd'].map((text) => question(text));
+  for (const [phase, over, edge] of [['new', {}, 'on-hold'], ['new', { isDraft: true }, 'on-hold'], ['feedback', {}, 'waits'], ['feedback', { feedback: ['x'] }, 'waits']]) {
+    const page = openBoard([HELD(phase, { questions: four, ...over })], [], { folds: { 'new:hold': false } });
+    assert.deepEqual(look(page), ['On hold \u00b7 4 questions', edge]);
+    page.card('t-1').querySelector('.card-questions').dispatch('click');
+    assert.equal(sectionsOf(page).find(([title]) => title === 'Open questions')[1], true);
+    page.send({ type: 'board', board: payload([HELD(phase, { questions: [question('a', 'yes'), question('b')], ...over })]) });
+    assert.equal(status(page, 't-1'), 'On hold \u00b7 1 question');
+  }
+});
+
+test('a Feedback story on hold without an open question reads "On hold" and is dashed, also with feedback (t-73ef)', () => {
+  for (const over of [{}, { feedback: ['x'] }, { questions: [question('a', 'yes')] }, { questions: [question('a', 'yes')], feedback: ['x'] }]) {
+    const page = openBoard([HELD('feedback', over)]);
+    assert.deepEqual(look(page), ['On hold', 'on-hold']);
+    assert.equal(page.card('t-1').querySelector('.card-questions'), null);
+  }
+});
+
+test('a pick in Groom with changes the words of the card at once, before the file says so (t-73ef)', () => {
+  const page = openBoard([HELD('new', { questions: [question('a'), question('b')] })], [], { openId: 't-1', folds: { 'new:hold': false }, sections: { 't-1': { models: false } } });
+  const pick = (value) => {
+    const select = page.all('select').find((s) => s.dataset.field === 'groomer');
+    select.value = value;
+    select.dispatch('change', { target: select });
+  };
+  pick('default (opus)');
+  assert.equal(status(page, 't-1'), '2 questions');
+  assert.ok(page.card('t-1').querySelector('.card-questions'));
+  pick('On hold');
+  assert.equal(status(page, 't-1'), 'On hold \u00b7 2 questions');
+});
+
+test('an opened story on hold never says "re-groom pending" and promises no groomer; count and badge stay (t-73ef)', () => {
+  const texts = (page) => [page.story.textContent, ...page.story.querySelectorAll('span, div, textarea, button').flatMap((e) => [e.getAttribute('title'), e.getAttribute('placeholder')])].filter(Boolean).join('\n');
+  const shown = (page) => page.story.querySelectorAll('.qa-pending').filter((e) => !e.hidden).map((e) => e.textContent);
+  for (const phase of ['new', 'feedback']) {
+    for (const answer of ['yes', '']) {
+      const story = (groomer) => openBoard([HELD(phase, { groomer, questions: [question('a', answer)] })], [], { openId: 't-1', sections: { 't-1': { questions: false } } });
+      const held = story('none');
+      const count = (answer ? '1' : '0') + ' / 1 answered';
+      assert.deepEqual(shown(held), answer ? ['on hold \u2014 not groomed'] : [count, 'on hold \u2014 not groomed']);
+      assert.equal(held.story.querySelector('.qa-count').textContent, count);
+      assert.equal(held.story.querySelector('.chips').querySelectorAll('.chip, .qa-pending').filter((e) => e.textContent === count).length, 1);
+      assert.doesNotMatch(texts(held), /The groomer (folds|waits|loop)|the groomer loop|guides how this story is groomed/);
+      assert.match(texts(held), /after you pick a groomer/);
+      const planned = story('opus');
+      assert.equal(shown(planned).includes('re-groom pending'), !!answer);
+      assert.match(texts(planned), /groomer/);
+      assert.doesNotMatch(texts(planned), /after you pick a groomer/);
+    }
+  }
+});
+
 test('the Models head names all three picks, also on hold and without a review', () => {
   const page = openBoard([entry('t-1', 'One', 'new', { groomer: 'none', model: 'fable', effort: 'high', reviewer: 'none' })], [], { folds: { 'new:hold': false } });
   page.open('t-1');

@@ -257,6 +257,18 @@ test('a story changes its group with the refresh, counts included, and an emptie
   assert.deepEqual(groups(page), { ready: '3 r1 r2 r3', ask: '3 q1 q2 p1', hold: '2' });
 });
 
+test('on hold a New story stands in On hold in every state; with a groomer again it stands where it belongs (t-73ef)', () => {
+  const given = { questions: [{ text: 'Why?', answer: 'So', suggestions: [] }] };
+  const states = { bare: {}, blank: ask(), given, fed: { feedback: ['x'] } };
+  const stories = (groomer) => Object.entries(states).flatMap(([id, over]) => [
+    entry(id, 'Story', 'new', { groomer, ...over }), entry('d-' + id, 'DRAFT: Idea', 'new', { groomer, isDraft: true, ...over }),
+  ]);
+  const page = openBoard(stories('none'), [], { folds: { 'new:hold': false } });
+  assert.deepEqual(groups(page), { hold: '8 bare d-bare blank d-blank given d-given fed d-fed' });
+  refresh(page, stories('opus'));
+  assert.deepEqual(groups(page), { ready: '1 bare', ask: '2 blank d-blank', plan: '5 d-bare given d-given fed d-fed' });
+});
+
 test('while an answer is typed no story changes its group; after the field is left it does, and the text is still there', () => {
   const page = openBoard(TASKS());
   page.open('q1');

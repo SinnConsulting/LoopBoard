@@ -33,6 +33,25 @@ test('sidebar, board switch and icon show the same number, and no story is liste
   assert.ok(!page.all('.sb')[0].textContent.includes('Ready to promote'));
 });
 
+test('New stories and drafts on hold with open questions are in none of the three numbers; a Feedback story on hold is', () => {
+  const quiet = [
+    entry('t-h', 'Held', 'new', { groomer: 'none', questions: [ask] }),
+    entry('t-i', 'DRAFT: Held idea', 'new', { isDraft: true, groomer: 'none', questions: [ask, ask] }),
+  ];
+  const numbers = (tasks) => [
+    payload(tasks).badge.count,
+    sidebar(tasks).all('.phase-waits.short').reduce((sum, e) => sum + parseInt(e.textContent, 10), 0),
+    Number((openBoard(tasks).all('.waits-count')[0] || { textContent: '0' }).textContent),
+  ];
+  assert.deepEqual(numbers(quiet), [0, 0, 0]);
+  assert.equal(sidebar(quiet).all('.sb-attn-title')[0].textContent, 'You are all set');
+  assert.deepEqual(numbers([...quiet, ...TASKS()]), numbers(TASKS()));
+  const parked = [...quiet, entry('t-k', 'Parked on hold', 'feedback', { groomer: 'none', questions: [ask] })];
+  assert.deepEqual(numbers(parked), [1, 1, 1]);
+  assert.equal(sidebar(parked).all('.sb-attn-title').length, 0);
+  assert.deepEqual(openBoard(parked, [], { waitingOnly: true }).ids(), ['t-k'], 'the switch shows only the story that waits');
+});
+
 test('from top to bottom: board, tags, loops, in progress, agents, thank-you card, links, New Story', () => {
   const page = sidebar(TASKS());
   const labels = page.all('.sb-label, .love-card, .sb-links, .btn-primary').map((e) => {
